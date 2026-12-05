@@ -1,0 +1,89 @@
+"""Phase 0 step 3: rejected-CVE handling and the collector exit-code signal."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from valid import db
+from valid.collectors import failed_sources, run_collectors
+from valid.enrich.nvd import parse_nvd
+from valid.pipeline import run_scoring, since_iso
+
+
+def _iso_days_ago(days: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+
+
+def test_rejected_cve_is_marked_not_analyzed():
+    raw = {
+        "id": "CVE-2026-7777", "vulnStatus": "Rejected",
+        "descriptions": [{"lang": "en", "value": "** REJECT ** withdrawn."}],
+        "metrics": {}, "references": [], "configurations": [],
+    }
+    info = parse_nvd("CVE-2026-7777", raw)
+    assert info.rejected is True
+    assert info.analyzed is False
+
+
+def test_rejected_non_kev_cve_is_not_scored(cfg, conn):
+    conn.execute(
+        "INSERT INTO items (cve_id, first_seen, origins, last_activity) VALUES (?,?,?,?)",
+        ("CVE-2026-7777", _iso_days_ago(1), '["testfeed"]', _iso_days_ago(1)),
+    )
+    db.save_nvd(conn, "CVE-2026-7777", {"id": "CVE-2026-7777", "vulnStatus": "Rejected",
+                                        "descriptions": [], "metrics": {}, "references": [],
+                                        "configurations": []})
+    conn.commit()
+    scored = {a["cve_id"]: a for a in run_scoring(conn, cfg, ["CVE-2026-7777"])}
+    assert "CVE-2026-7777" not in scored
+
+
+def test_rejected_cve_drops_a_stale_assessment_from_the_report(cfg, conn):
+    # The CVE was scored while valid, then withdrawn by NVD. Its old assessment
+    # must not keep surfacing in the report window.
+    cve = "CVE-2026-7777"
+    conn.execute(
+        "INSERT INTO items (cve_id, first_seen, origins, last_activity) VALUES (?,?,?,?)",
+        (cve, _iso_days_ago(1), '["testfeed"]', _iso_days_ago(1)),
+    )
+    db.save_assessment(conn, {
+        "cve_id": cve, "scored_at": _iso_days_ago(2), "total": 40, "tier": "Prioritize",
+    })
+    conn.commit()
+    assert cve in {a["cve_id"] for a in db.latest_assessments(conn, since_iso(7))}
+    # NVD now withdraws it.
+    db.save_nvd(conn, cve, {"id": cve, "vulnStatus": "Rejected", "descriptions": [],
+                            "metrics": {}, "references": [], "configurations": []})
+    conn.commit()
+    assert cve not in {a["cve_id"] for a in db.latest_assessments(conn, since_iso(7))}
+
+
+def test_kev_listed_rejected_cve_is_scored_but_flagged(cfg, conn):
+    cve = "CVE-2026-7777"
+    conn.execute(
+        "INSERT INTO items (cve_id, first_seen, origins, last_activity) VALUES (?,?,?,?)",
+        (cve, _iso_days_ago(1), '["cisa-kev"]', _iso_days_ago(1)),
+    )
+    db.upsert_kev(conn, {"cveID": cve, "vendorProject": "V", "product": "P",
+                         "vulnerabilityName": "n", "dateAdded": _iso_days_ago(1)[:10],
+                         "dueDate": _iso_days_ago(1)[:10], "knownRansomwareCampaignUse": "Unknown"})
+    db.save_nvd(conn, cve, {"id": cve, "vulnStatus": "Rejected", "descriptions": [],
+                            "metrics": {}, "references": [], "configurations": []})
+    conn.commit()
+    scored = {a["cve_id"]: a for a in run_scoring(conn, cfg, [cve])}
+    assert cve in scored  # KEV keeps it in scope
+    assert any("Rejected" in f and "KEV" in f for f in scored[cve]["flags"])
+    # The misleading "scores may change after analysis" message is not used.
+    assert not any("may change after analysis" in f for f in scored[cve]["flags"])
+    # It still reaches the report because KEV lists it.
+    assert cve in {a["cve_id"] for a in db.latest_assessments(conn, since_iso(7))}
+
+
+def test_failed_sources_detects_a_broken_source(cfg, conn, client):
+    # The mock transport 404s any host it does not recognize.
+    bad = [{"id": "broken", "name": "Broken", "type": "rss", "enabled": True,
+            "reliability": None, "url": "https://broken.example/feed",
+            "options": {"fetch_full_text": False, "max_items": 5}}]
+    results = run_collectors(bad, conn, client, cfg.defaults)
+    assert "error" in results["broken"]
+    assert failed_sources(results) == ["broken"]

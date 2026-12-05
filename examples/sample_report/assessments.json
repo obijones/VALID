@@ -1,0 +1,354 @@
+[
+  {
+    "cve_id": "CVE-2026-11111",
+    "total": 55,
+    "max_total": 60,
+    "tier": "Act now",
+    "tier_meaning": "Confirmed exploitation of a high-criticality product",
+    "dimensions": [
+      {
+        "dimension": "Criticality",
+        "score": 9,
+        "rule": "Category 'Edge and perimeter'",
+        "evidence": [
+          "Criticality assumes the affected product is deployed.",
+          "Matched keywords: vpn, ssl vpn, fortios"
+        ],
+        "confidence": "high"
+      },
+      {
+        "dimension": "Accessibility",
+        "score": 10,
+        "rule": "attack vector NETWORK = 8; no privileges required +2",
+        "evidence": [
+          "CVSS 3.1: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        ],
+        "confidence": "high"
+      },
+      {
+        "dimension": "Recuperability",
+        "score": 6,
+        "rule": "patch reference found; high integrity impact +2; high availability impact +1",
+        "evidence": [
+          "Patch: https://fortiguard.example/psirt/FG-IR-26-001"
+        ],
+        "confidence": "high"
+      },
+      {
+        "dimension": "Vulnerability",
+        "score": 10,
+        "rule": "Listed in CISA KEV (exploitation confirmed)",
+        "evidence": [
+          "KEV date added: 2026-12-01",
+          "KEV due date: 2026-12-22"
+        ],
+        "confidence": "high"
+      },
+      {
+        "dimension": "Effect",
+        "score": 10,
+        "rule": "impact C:HIGH I:HIGH A:HIGH (sum 6) = 9; KEV notes known ransomware use +1",
+        "evidence": [
+          "CVSS 3.1: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        ],
+        "confidence": "high"
+      },
+      {
+        "dimension": "Recognizability",
+        "score": 10,
+        "rule": "category 'Edge and perimeter' discoverability = 9; public exploit reference +1",
+        "evidence": [
+          "Placeholder until internet exposure data is added"
+        ],
+        "confidence": "medium"
+      }
+    ],
+    "classification": {
+      "category": "Edge and perimeter",
+      "criticality": 9,
+      "recognizability": 9,
+      "matched_keywords": [
+        "vpn",
+        "ssl vpn",
+        "fortios"
+      ],
+      "weight": 9,
+      "method": "keyword",
+      "product_text": "fortinet | fortios | fortinet fortios ssl vpn heap-based buffer overflow vulnerability | fortinet fortios",
+      "flagged": false
+    },
+    "flags": [],
+    "scored_at": "2026-12-05T01:29:09.088048+00:00",
+    "facts": {
+      "title": "Fortinet FortiOS SSL VPN Heap-Based Buffer Overflow Vulnerability",
+      "vendor": "Fortinet",
+      "product": "FortiOS",
+      "description": "A heap-based buffer overflow in FortiOS SSL VPN allows a remote unauthenticated attacker to execute code.",
+      "nvd_status": "Analyzed",
+      "nvd_published": "2026-11-20T10:00:00.000",
+      "cvss": {
+        "version": "3.1",
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "base_score": 9.8,
+        "attack_vector": "NETWORK",
+        "attack_complexity": "LOW",
+        "privileges_required": "NONE",
+        "user_interaction": "NONE",
+        "confidentiality": "HIGH",
+        "integrity": "HIGH",
+        "availability": "HIGH",
+        "scope_changed": false,
+        "source": "nvd@nist.gov"
+      },
+      "kev": {
+        "date_added": "2026-12-01",
+        "due_date": "2026-12-22",
+        "required_action": "Apply mitigations per vendor instructions.",
+        "known_ransomware_use": "Known"
+      },
+      "epss": {
+        "score": 0.93412,
+        "percentile": 0.9981,
+        "date": "2026-12-04"
+      },
+      "patch_refs": [
+        "https://fortiguard.example/psirt/FG-IR-26-001"
+      ],
+      "vendor_advisories": [
+        "https://fortiguard.example/psirt/FG-IR-26-001"
+      ],
+      "exploit_refs": [
+        "https://exploit.example/poc"
+      ],
+      "articles": [
+        {
+          "source": "BleepingComputer",
+          "reliability": null,
+          "title": "Fortinet warns of FortiOS SSL VPN flaw exploited in attacks (CVE-2026-11111)",
+          "url": "https://news.example/fortinet-flaw",
+          "published": "Wed, 02 Dec 2026 14:00:00 +0000"
+        }
+      ]
+    }
+  },
+  {
+    "cve_id": "CVE-2026-33333",
+    "total": 35,
+    "max_total": 60,
+    "tier": "Prioritize",
+    "tier_meaning": "Confirmed exploitation of a lower-criticality product, or a high total",
+    "dimensions": [
+      {
+        "dimension": "Criticality",
+        "score": 5,
+        "rule": "No category matched; default score used. Analyst review needed.",
+        "evidence": [
+          "Criticality assumes the affected product is deployed.",
+          "Product text: acme | widget server | acme widget server command injection vulnerability"
+        ],
+        "confidence": "low"
+      },
+      {
+        "dimension": "Accessibility",
+        "score": 5,
+        "rule": "No CVSS vector available; default used",
+        "evidence": [
+          "NVD has no CVSS for this CVE yet"
+        ],
+        "confidence": "low"
+      },
+      {
+        "dimension": "Recuperability",
+        "score": 5,
+        "rule": "patch status unknown (NVD analysis pending)",
+        "evidence": [],
+        "confidence": "low"
+      },
+      {
+        "dimension": "Vulnerability",
+        "score": 10,
+        "rule": "Listed in CISA KEV (exploitation confirmed)",
+        "evidence": [
+          "KEV date added: 2026-12-03",
+          "KEV due date: 2026-12-24"
+        ],
+        "confidence": "high"
+      },
+      {
+        "dimension": "Effect",
+        "score": 5,
+        "rule": "No CVSS impact data; default used",
+        "evidence": [],
+        "confidence": "low"
+      },
+      {
+        "dimension": "Recognizability",
+        "score": 5,
+        "rule": "category 'unclassified' discoverability = 5",
+        "evidence": [
+          "Placeholder until internet exposure data is added"
+        ],
+        "confidence": "low"
+      }
+    ],
+    "classification": {
+      "category": null,
+      "criticality": 5,
+      "recognizability": 5,
+      "matched_keywords": [],
+      "weight": 0,
+      "method": "unclassified",
+      "product_text": "acme | widget server | acme widget server command injection vulnerability",
+      "flagged": true
+    },
+    "flags": [
+      "Product category not recognized; Criticality uses the default",
+      "NVD status 'Awaiting Analysis'; scores may change after analysis",
+      "No CVSS vector; Accessibility and Effect use defaults",
+      "Low-confidence dimensions: Criticality, Accessibility, Recuperability, Effect, Recognizability"
+    ],
+    "scored_at": "2026-12-05T01:29:09.088048+00:00",
+    "facts": {
+      "title": "Acme Widget Server Command Injection Vulnerability",
+      "vendor": "Acme",
+      "product": "Widget Server",
+      "description": "Acme Widget Server allows command injection via the admin API.",
+      "nvd_status": "Awaiting Analysis",
+      "nvd_published": "2026-12-01T10:00:00.000",
+      "cvss": null,
+      "kev": {
+        "date_added": "2026-12-03",
+        "due_date": "2026-12-24",
+        "required_action": "Apply mitigations per vendor instructions.",
+        "known_ransomware_use": "Unknown"
+      },
+      "epss": null,
+      "patch_refs": [],
+      "vendor_advisories": [],
+      "exploit_refs": [],
+      "articles": []
+    }
+  },
+  {
+    "cve_id": "CVE-2026-22222",
+    "total": 32,
+    "max_total": 60,
+    "tier": "Routine",
+    "tier_meaning": "Handle in the normal remediation cycle",
+    "dimensions": [
+      {
+        "dimension": "Criticality",
+        "score": 6,
+        "rule": "Category 'Developer libraries and components'",
+        "evidence": [
+          "Criticality assumes the affected product is deployed.",
+          "Matched keywords: openssl"
+        ],
+        "confidence": "high"
+      },
+      {
+        "dimension": "Accessibility",
+        "score": 10,
+        "rule": "attack vector NETWORK = 8; no privileges required +2",
+        "evidence": [
+          "CVSS 4.0: CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N"
+        ],
+        "confidence": "high"
+      },
+      {
+        "dimension": "Recuperability",
+        "score": 4,
+        "rule": "patch reference found; high availability impact +1",
+        "evidence": [
+          "Patch: https://openssl.example/news/secadv"
+        ],
+        "confidence": "high"
+      },
+      {
+        "dimension": "Vulnerability",
+        "score": 5,
+        "rule": "EPSS 61.0th percentile = 4; low attack complexity +1",
+        "evidence": [
+          "EPSS 0.0041 (61.0th percentile) on 2026-12-04"
+        ],
+        "confidence": "high"
+      },
+      {
+        "dimension": "Effect",
+        "score": 4,
+        "rule": "impact C:NONE I:NONE A:HIGH (sum 2) = 4",
+        "evidence": [
+          "CVSS 4.0: CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N"
+        ],
+        "confidence": "high"
+      },
+      {
+        "dimension": "Recognizability",
+        "score": 3,
+        "rule": "category 'Developer libraries and components' discoverability = 3",
+        "evidence": [
+          "Placeholder until internet exposure data is added"
+        ],
+        "confidence": "medium"
+      }
+    ],
+    "classification": {
+      "category": "Developer libraries and components",
+      "criticality": 6,
+      "recognizability": 3,
+      "matched_keywords": [
+        "openssl"
+      ],
+      "weight": 3,
+      "method": "keyword",
+      "product_text": "openssl openssl",
+      "flagged": false
+    },
+    "flags": [],
+    "scored_at": "2026-12-05T01:29:09.088048+00:00",
+    "facts": {
+      "title": "Issue in OpenSSL certificate parsing could lead to denial of service.",
+      "vendor": null,
+      "product": null,
+      "description": "Issue in OpenSSL certificate parsing could lead to denial of service.",
+      "nvd_status": "Analyzed",
+      "nvd_published": "2026-11-25T10:00:00.000",
+      "cvss": {
+        "version": "4.0",
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+        "base_score": 8.7,
+        "attack_vector": "NETWORK",
+        "attack_complexity": "LOW",
+        "privileges_required": "NONE",
+        "user_interaction": "NONE",
+        "confidentiality": "NONE",
+        "integrity": "NONE",
+        "availability": "HIGH",
+        "scope_changed": false,
+        "source": "openssl-security@openssl.org"
+      },
+      "kev": null,
+      "epss": {
+        "score": 0.0041,
+        "percentile": 0.61,
+        "date": "2026-12-04"
+      },
+      "patch_refs": [
+        "https://openssl.example/news/secadv"
+      ],
+      "vendor_advisories": [
+        "https://openssl.example/news/secadv"
+      ],
+      "exploit_refs": [],
+      "articles": [
+        {
+          "source": "BleepingComputer",
+          "reliability": null,
+          "title": "OpenSSL fixes denial of service bug",
+          "url": "https://news.example/openssl-dos",
+          "published": "Tue, 01 Dec 2026 09:00:00 +0000"
+        }
+      ]
+    }
+  }
+]

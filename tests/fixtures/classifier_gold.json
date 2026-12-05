@@ -1,0 +1,618 @@
+[
+ {
+  "cveID": "CVE-2025-68686",
+  "vendorProject": "Fortinet",
+  "product": "FortiOS",
+  "vulnerabilityName": "Fortinet FortiOS Exposure of Sensitive Information to an Unauthorized Actor Vulnerability",
+  "shortDescription": "Fortinet FortiOS contains an exposure of sensitive information to an unauthorized actor vulnerability. This may allow a remote unauthenticated attacker to bypass the patch developed for the symbolic link persistency mechanism observed in some post-exploit cases, via crafted HTTP requests. An attacker would need first to have compromised the product via another vulnerability, at filesystem level.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2025-24472",
+  "vendorProject": "Fortinet",
+  "product": "FortiOS and FortiProxy",
+  "vulnerabilityName": "Fortinet FortiOS and FortiProxy Authentication Bypass Vulnerability",
+  "shortDescription": "Fortinet FortiOS and FortiProxy contain an authentication bypass vulnerability that allows a remote attacker to gain super-admin privileges via crafted CSF proxy requests.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2026-104286",
+  "vendorProject": "Fortinet",
+  "product": "FortiMail",
+  "vulnerabilityName": "Fortinet FortiMail Path Traversal Vulnerability",
+  "shortDescription": "Fortinet FortiMail contains a path traversal and an improper neutralization of NULL byte or NULL character vulnerability that may allow an unauthenticated attacker to write arbitrary files on the underlying system via crafted HTTP or HTTPS requests.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2025-58034",
+  "vendorProject": "Fortinet",
+  "product": "FortiWeb",
+  "vulnerabilityName": "Fortinet FortiWeb OS Command Injection Vulnerability",
+  "shortDescription": "Fortinet FortiWeb contains an OS command Injection vulnerability that may allow an authenticated attacker to execute unauthorized code on the underlying system via crafted HTTP requests or CLI commands.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2026-118527",
+  "vendorProject": "Ivanti",
+  "product": "Connect Secure",
+  "vulnerabilityName": "Ivanti Connect Secure Generation of Predictable Numbers or Identifiers Vulnerability",
+  "shortDescription": "Ivanti Connect Secure contains a generation of predictable numbers or identifiers vulnerability that allows a remote authenticated attacker to upload files with attacker-controlled content to a known location on disk. This vulnerability can be chained with CVE-2026-104935 and CVE-2026-111357.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2021-22893",
+  "vendorProject": "Ivanti",
+  "product": "Pulse Connect Secure",
+  "vulnerabilityName": "Ivanti Pulse Connect Secure Use-After-Free Vulnerability",
+  "shortDescription": "Ivanti Pulse Connect Secure contains a use-after-free vulnerability that allow a remote, unauthenticated attacker to execute code via license services.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2026-8452",
+  "vendorProject": "Citrix",
+  "product": "NetScaler ADC and NetScaler Gateway",
+  "vulnerabilityName": "Citrix NetScaler ADC and NetScaler Gateway Improper Restriction of Operations within the Bounds of a Memory Buffer Vulnerability",
+  "shortDescription": "Citrix NetScaler ADC and NetScaler Gateway contain an improper restriction of operations within the bounds of a memory buffer vulnerability which could lead to denial of service.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2026-0322",
+  "vendorProject": "Palo Alto Networks",
+  "product": "PAN-OS",
+  "vulnerabilityName": "Palo Alto Networks PAN-OS Code Injection Vulnerability",
+  "shortDescription": "Palo Alto Networks PAN-OS contains a code injection vulnerability that could allow an authenticated attacker with network access to execute arbitrary code with root privileges on the firewall.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2026-76418",
+  "vendorProject": "Cisco",
+  "product": "Secure Firewall ASA Software and Cisco Secure FTD Software",
+  "vulnerabilityName": "Cisco Secure Firewall ASA Software and Cisco Secure FTD Software Unchecked Return Value to NULL Pointer Dereference Vulnerability",
+  "shortDescription": "Cisco Secure Firewall ASA Software and Cisco Secure FTD Software contains an unchecked return value to NULL pointer dereference vulnerability that could allow an unauthenticated, remote attacker to cause the device to reload unexpectedly, resulting in a denial of service (DoS) condition.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2014-2120",
+  "vendorProject": "Cisco",
+  "product": "Adaptive Security Appliance (ASA)",
+  "vulnerabilityName": "Cisco Adaptive Security Appliance (ASA) Cross-Site Scripting (XSS) Vulnerability",
+  "shortDescription": "Cisco Adaptive Security Appliance (ASA) contains a cross-site scripting (XSS) vulnerability in the WebVPN login page. This vulnerability allows remote attackers to inject arbitrary web script or HTML via an unspecified parameter.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2008-4128",
+  "vendorProject": "Cisco",
+  "product": "IOS",
+  "vulnerabilityName": "Cisco IOS Cross-Site Request Forgery Vulnerability",
+  "shortDescription": "Cisco IOS 12.4 contains multiple cross-site forgery vulnerabilities that allows remote attackers to execute arbitrary commands via (1) a certain \"show privilege\" command to the /level/15/exec/- URI, and (2) a certain \"alias exec\" command to the /level/15/exec/-/configure/http URI.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2025-20352",
+  "vendorProject": "Cisco",
+  "product": "IOS and IOS XE",
+  "vulnerabilityName": "Cisco IOS and IOS XE Software SNMP Denial of Service and Remote Code Execution Vulnerability",
+  "shortDescription": "Cisco IOS and IOS XE contains a stack-based buffer overflow vulnerability in the Simple Network Management Protocol (SNMP) subsystem that could allow for denial of service or remote code execution. A successful exploit could allow a low-privileged attacker to cause the affected system to reload, resulting in a DoS condition, or allow a high-privileged attacker to execute arbitrary code as the root user and obtain full control of the affected system.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2024-20399",
+  "vendorProject": "Cisco",
+  "product": "NX-OS",
+  "vulnerabilityName": "Cisco NX-OS Command Injection Vulnerability",
+  "shortDescription": "Cisco NX-OS contains a command injection vulnerability in the command line interface (CLI) that could allow an authenticated, local attacker to execute commands as root on the underlying operating system of an affected device.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2024-53704",
+  "vendorProject": "SonicWall",
+  "product": "SonicOS",
+  "vulnerabilityName": "SonicWall SonicOS SSLVPN Improper Authentication Vulnerability",
+  "shortDescription": "SonicWall SonicOS contains an improper authentication vulnerability in the SSLVPN authentication mechanism that allows a remote attacker to bypass authentication.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2026-116606",
+  "vendorProject": "Barracuda Networks",
+  "product": "Barracuda Email Security Gateway (ESG)",
+  "vulnerabilityName": "Barracuda Networks Email Security Gateway (ESG) Authentication Bypass Using an Alternate Path or Channel Vulnerability",
+  "shortDescription": "Barracuda Networks Email Security Gateway (ESG) contains an authentication bypass using an alternate path or channel that could allow an unauthenticated remote attacker to invoke a configuration-import function and restore a crafted, compatible backup archive, resulting in unauthorized modification of the appliance\u2019s global configuration. This vulnerability can be chained with CVE-2026-111560.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2025-21590",
+  "vendorProject": "Juniper",
+  "product": "Junos OS",
+  "vulnerabilityName": "Juniper Junos OS Improper Isolation or Compartmentalization Vulnerability",
+  "shortDescription": "Juniper Junos OS contains an improper isolation or compartmentalization vulnerability. This vulnerability could allows a local attacker with high privileges to inject arbitrary code.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2015-7755",
+  "vendorProject": "Juniper",
+  "product": "ScreenOS",
+  "vulnerabilityName": "Juniper ScreenOS Improper Authentication Vulnerability",
+  "shortDescription": "Juniper ScreenOS contains an improper authentication vulnerability that could allow unauthorized remote administrative access to the device.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2026-103406",
+  "vendorProject": "Hewlett Packard Enterprise (HPE)",
+  "product": "Juniper Session Smart Conductor and Session Smart Router",
+  "vulnerabilityName": "Hewlett Packard Enterprise (HPE) Juniper Session Smart Conductor and Session Smart Router OS Command Injection Vulnerability",
+  "shortDescription": "Hewlett Packard Enterprise (HPE) Juniper Session Smart Conductor and Session Smart Router contain an OS command injection vulnerability that could allow a remote attacker to execute arbitrary commands as root via a specially crafted salt minion ID.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2026-67279",
+  "vendorProject": "MikroTik",
+  "product": "RouterOS",
+  "vulnerabilityName": "Mikrotik RouterOS Improper Enforcement of Behavioral Workflow Vulnerability",
+  "shortDescription": "Mikrotik RouterOS contains an improper enforcement of behavioral workflow vulnerability that could allow an unauthenticated client to open a session channel and send an exec request. This vulnerability can be chained to achieve unauthenticated exploitation of CVE-2026-86060.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2026-50751",
+  "vendorProject": "Check Point",
+  "product": "Security Gateway",
+  "vulnerabilityName": "Check Point Security Gateway Improper Authentication Vulnerability",
+  "shortDescription": "Check Point Security Gateway contains an improper authentication vulnerability in IKEv1 key exchange that could allow an unauthenticated remote attacker to bypass user authentication and establish a remote access VPN connection without a valid user password.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2023-34362",
+  "vendorProject": "Progress",
+  "product": "MOVEit Transfer",
+  "vulnerabilityName": "Progress MOVEit Transfer SQL Injection Vulnerability",
+  "shortDescription": "Progress MOVEit Transfer contains a SQL injection vulnerability that could allow an unauthenticated attacker to gain unauthorized access to MOVEit Transfer's database. Depending on the database engine being used (MySQL, Microsoft SQL Server, or Azure SQL), an attacker may be able to infer information about the structure and contents of the database in addition to executing SQL statements that alter or delete database elements.",
+  "expected": "Edge and perimeter"
+ },
+ {
+  "cveID": "CVE-2026-84869",
+  "vendorProject": "ConnectWise",
+  "product": "ScreenConnect",
+  "vulnerabilityName": "ConnectWise ScreenConnect Improper Privilege Management and Missing Authorization Vulnerability",
+  "shortDescription": "ConnectWise ScreenConnect contains both an improper privilege management and missing authorization vulnerability that may allow an attacker to transfer and execute files through an active remote session without authorization or host confirmation.",
+  "expected": "Remote management and orchestration"
+ },
+ {
+  "cveID": "CVE-2017-18362",
+  "vendorProject": "Kaseya",
+  "product": "Virtual System/Server Administrator (VSA)",
+  "vulnerabilityName": "Kaseya VSA SQL Injection Vulnerability",
+  "shortDescription": "ConnectWise ManagedITSync integration for Kaseya VSA is vulnerable to unauthenticated remote commands that allow full direct access to the Kaseya VSA database.",
+  "expected": "Remote management and orchestration"
+ },
+ {
+  "cveID": "CVE-2020-10148",
+  "vendorProject": "SolarWinds",
+  "product": "Orion",
+  "vulnerabilityName": "SolarWinds Orion Authentication Bypass Vulnerability",
+  "shortDescription": "SolarWinds Orion API contains an authentication bypass vulnerability that could allow a remote attacker to execute API commands.",
+  "expected": "Remote management and orchestration"
+ },
+ {
+  "cveID": "CVE-2026-123890",
+  "vendorProject": "Broadcom",
+  "product": "VMware vCenter",
+  "vulnerabilityName": "VMWare vCenter Authentication Bypass Using an Alternate Path or Channel Vulnerability",
+  "shortDescription": "Broadcom VMware vCenter contains an authentication bypass using an alternate path or channel vulnerability in the VMware Directory Service that allows an unauthenticated attacker with network access to vCenter to bypass authentication and gain unauthorized access to the system.",
+  "expected": "Remote management and orchestration"
+ },
+ {
+  "cveID": "CVE-2025-22225",
+  "vendorProject": "VMware",
+  "product": "ESXi",
+  "vulnerabilityName": "VMware ESXi Arbitrary Write Vulnerability",
+  "shortDescription": "VMware ESXi contains an arbitrary write vulnerability. Successful exploitation allows an attacker with privileges within the VMX process to trigger an arbitrary kernel write leading to an escape of the sandbox.",
+  "expected": "Remote management and orchestration"
+ },
+ {
+  "cveID": "CVE-2024-40711",
+  "vendorProject": "Veeam",
+  "product": "Backup & Replication",
+  "vulnerabilityName": "Veeam Backup and Replication Deserialization Vulnerability",
+  "shortDescription": "Veeam Backup and Replication contains a deserialization vulnerability allowing an unauthenticated user to perform remote code execution.",
+  "expected": "Remote management and orchestration"
+ },
+ {
+  "cveID": "CVE-2022-28810",
+  "vendorProject": "Zoho",
+  "product": "ManageEngine",
+  "vulnerabilityName": "Zoho ManageEngine ADSelfService Plus Remote Code Execution Vulnerability",
+  "shortDescription": "Zoho ManageEngine ADSelfService Plus contains an unspecified vulnerability allowing for remote code execution when performing a password change or reset.",
+  "expected": "Remote management and orchestration"
+ },
+ {
+  "cveID": "CVE-2026-34926",
+  "vendorProject": "Trend Micro",
+  "product": "Apex One",
+  "vulnerabilityName": "Trend Micro Apex One (On-Premise) Directory Traversal Vulnerability",
+  "shortDescription": "Trend Micro Apex One (on-premise) contains a directory traversal vulnerability that could allow a pre-authenticated local attacker to modify a key table on the server to inject malicious code to deploy to agents on affected installations.",
+  "expected": "Security tooling with high privilege"
+ },
+ {
+  "cveID": "CVE-2026-41091",
+  "vendorProject": "Microsoft",
+  "product": "Defender",
+  "vulnerabilityName": "Microsoft Defender Link Following Vulnerability",
+  "shortDescription": "Microsoft Defender contains a link following vulnerability that allows an authorized attacker to elevate privileges locally.",
+  "expected": "Security tooling with high privilege"
+ },
+ {
+  "cveID": "CVE-2022-26923",
+  "vendorProject": "Microsoft",
+  "product": "Active Directory",
+  "vulnerabilityName": "Microsoft Active Directory Domain Services Privilege Escalation Vulnerability",
+  "shortDescription": "An authenticated user could manipulate attributes on computer accounts they own or manage, and acquire a certificate from Active Directory Certificate Services that would allow for privilege escalation to SYSTEM.",
+  "expected": "Identity and access"
+ },
+ {
+  "cveID": "CVE-2026-56155",
+  "vendorProject": "Microsoft",
+  "product": "Active Directory Federation Services",
+  "vulnerabilityName": "Microsoft Active Directory Federation Services Insufficient Granularity of Access Control Vulnerability",
+  "shortDescription": "Microsoft Active Directory Federation Services contains an insufficient granularity of access control vulnerability that allows an authorized attacker to elevate privileges locally.",
+  "expected": "Identity and access"
+ },
+ {
+  "cveID": "CVE-2020-1472",
+  "vendorProject": "Microsoft",
+  "product": "Netlogon",
+  "vulnerabilityName": "Microsoft Netlogon Privilege Escalation Vulnerability",
+  "shortDescription": "Microsoft's Netlogon Remote Protocol (MS-NRPC) contains a privilege escalation vulnerability when an attacker establishes a vulnerable Netlogon secure channel connection to a domain controller. An attacker who successfully exploits the vulnerability could run a specially crafted application on a device on the network. The vulnerability is also known under the moniker of Zerologon.",
+  "expected": "Identity and access"
+ },
+ {
+  "cveID": "CVE-2025-42884",
+  "vendorProject": "SAP",
+  "product": "NetWeaver",
+  "vulnerabilityName": "SAP NetWeaver Improper Neutralization of Special Elements in Data Query Logic Vulnerability",
+  "shortDescription": "SAP NetWeaver Enterprise Portal contains an improper neutralization of special elements in data query logic vulnerability that allows an unauthenticated attacker to disclose or modify server information via injected JNDI environment properties or a URL used during JNDI lookup operations.",
+  "expected": "Core business platforms"
+ },
+ {
+  "cveID": "CVE-2024-21182",
+  "vendorProject": "Oracle",
+  "product": "WebLogic Server",
+  "vulnerabilityName": "Oracle WebLogic Server Unspecified Vulnerability",
+  "shortDescription": "Oracle WebLogic contains an unspecified vulnerability that could allow an unauthenticated attacker with network access via T3, IIOP to compromise Oracle WebLogic Server. Successful attacks of this vulnerability can result in unauthorized access to critical data or complete access to all Oracle WebLogic Server accessible data.",
+  "expected": "Core business platforms"
+ },
+ {
+  "cveID": "CVE-2026-46817",
+  "vendorProject": "Oracle",
+  "product": "E-Business Suite",
+  "vulnerabilityName": "Oracle E-Business Suite Improper Privilege Management Vulnerability",
+  "shortDescription": "Oracle E-Business Suite contains an improper privilege management vulnerability that allows an unauthenticated attacker with network access via HTTP to compromise Oracle Payments. Successful attacks of this vulnerability can result in takeover of Oracle Payments.",
+  "expected": "Core business platforms"
+ },
+ {
+  "cveID": "CVE-2026-35273",
+  "vendorProject": "Oracle",
+  "product": "PeopleSoft Enterprise PeopleTools",
+  "vulnerabilityName": "Oracle PeopleSoft Enterprise PeopleTools Missing Authentication for Critical Function Vulnerability",
+  "shortDescription": "Oracle PeopleSoft Enterprise PeopleTools contains a missing authentication for critical function vulnerability which could allow an unauthenticated attacker to obtain takeover of PeopleSoft Enterprise PeopleTools.",
+  "expected": "Core business platforms"
+ },
+ {
+  "cveID": "CVE-2019-1068",
+  "vendorProject": "Microsoft",
+  "product": "SQL Server",
+  "vulnerabilityName": "Microsoft SQL Server Remote Code Execution Vulnerability",
+  "shortDescription": "Microsoft SQL Server contains a remote code execution vulnerability that could allow an attacker to execute code in the context of the SQL Server Database Engine service account.",
+  "expected": "Core business platforms"
+ },
+ {
+  "cveID": "CVE-2023-21529",
+  "vendorProject": "Microsoft",
+  "product": "Exchange Server",
+  "vulnerabilityName": "Microsoft Exchange Server Deserialization of Untrusted Data Vulnerability",
+  "shortDescription": "Microsoft Exchange Server contains a deserialization of untrusted data that allows an authenticated attacker to achieve remote code execution.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2026-65660",
+  "vendorProject": "Microsoft",
+  "product": "SharePoint",
+  "vulnerabilityName": "Microsoft SharePoint Code Injection Vulnerability",
+  "shortDescription": "Microsoft SharePoint contains a code injection vulnerability which could allow an authorized attacker to execute code over a network.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2023-22527",
+  "vendorProject": "Atlassian",
+  "product": "Confluence Data Center and Server",
+  "vulnerabilityName": "Atlassian Confluence Data Center and Server Template Injection Vulnerability",
+  "shortDescription": "Atlassian Confluence Data Center and Server contain an unauthenticated OGNL template injection vulnerability that can lead to remote code execution.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2026-73570",
+  "vendorProject": "Synacor",
+  "product": "Zimbra Collaboration Suite (ZCS)",
+  "vulnerabilityName": "Zimbra Collaboration Suite (ZCS) OS Command Injection Vulnerability",
+  "shortDescription": "Zimbra Collaboration Suite (ZCS) contains an OS command injection vulnerability which could allow an unauthenticated attacker to send specially crafted SMTP requests that may result in execution of arbitrary operating system commands as the Zimbra user.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2026-133324",
+  "vendorProject": "Mitel",
+  "product": "MiCollab",
+  "vulnerabilityName": "Mitel MiCollab Not Failing Securely Vulnerability",
+  "shortDescription": "Mitel MiCollab contains a not failing securely vulnerability in the Audio, Web and Video Conferencing (AWV) component that could allow an unauthenticated attacker to bypass authentication controls and perform unauthorized actions.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2026-96951",
+  "vendorProject": "Microsoft",
+  "product": "Windows",
+  "vulnerabilityName": "Microsoft Windows Command Injection Vulnerability",
+  "shortDescription": "Microsoft Windows Shell contains a command injection vulnerability that allows an unauthorized attacker to bypass a security feature over a network.",
+  "expected": "Operating systems and browsers"
+ },
+ {
+  "cveID": "CVE-2026-65400",
+  "vendorProject": "Apple",
+  "product": "macOS",
+  "vulnerabilityName": "Apple macOS Improper Authentication Vulnerability",
+  "shortDescription": "Apple macOS contains an improper authentication vulnerability that could allow an attacker on the network to authenticate to Screen Sharing without valid credentials.",
+  "expected": "Operating systems and browsers"
+ },
+ {
+  "cveID": "CVE-2023-41974",
+  "vendorProject": "Apple",
+  "product": "iOS and iPadOS",
+  "vulnerabilityName": "Apple iOS and iPadOS Use-After-Free Vulnerability",
+  "shortDescription": "Apple iOS and iPadOS contain a use-after-free vulnerability. An app may be able to execute arbitrary code with kernel privileges.",
+  "expected": "Operating systems and browsers"
+ },
+ {
+  "cveID": "CVE-2026-125350",
+  "vendorProject": "Google",
+  "product": "Chromium",
+  "vulnerabilityName": "Google Chromium Use-After-Free Vulnerability",
+  "shortDescription": "Google Chromium contains a use-after-free vulnerability in the XML component that could allow a remote attacker to execute arbitrary code inside the sandbox via a specially crafted webpage. This vulnerability could affect multiple web browsers that utilize Chromium, including, but not limited to, Google Chrome, Microsoft Edge, and Opera.",
+  "expected": "Operating systems and browsers"
+ },
+ {
+  "cveID": "CVE-2026-46300",
+  "vendorProject": "Linux",
+  "product": "Kernel",
+  "vulnerabilityName": "Linux Kernel Missing Initialization of a Variable Vulnerability",
+  "shortDescription": "Linux Kernel contains a missing initialization of a variable vulnerability that could allow for unintended modification of page-cache-backed data via failure to preserve the shared-fragment marker during socket buffer coalescing, causing ESP input processing to decrypt shared fragments in place. This vulnerability can be chained with CVE-2026-109618 and CVE-2026-109619 to implant PHP webshells and run commands as root.",
+  "expected": "Operating systems and browsers"
+ },
+ {
+  "cveID": "CVE-2021-45046",
+  "vendorProject": "Apache",
+  "product": "Log4j2",
+  "vulnerabilityName": "Apache Log4j2 Deserialization of Untrusted Data Vulnerability",
+  "shortDescription": "Apache Log4j2 contains a deserialization of untrusted data vulnerability due to the incomplete fix of CVE-2021-44228, where the Thread Context Lookup Pattern is vulnerable to remote code execution in certain non-default configurations.",
+  "expected": "Developer libraries and components"
+ },
+ {
+  "cveID": "CVE-2014-0160",
+  "vendorProject": "OpenSSL",
+  "product": "OpenSSL",
+  "vulnerabilityName": "OpenSSL Information Disclosure Vulnerability",
+  "shortDescription": "The TLS and DTLS implementations in OpenSSL do not properly handle Heartbeat Extension packets, which allows remote attackers to obtain sensitive information.",
+  "expected": "Developer libraries and components"
+ },
+ {
+  "cveID": "CVE-2016-3081",
+  "vendorProject": "Apache",
+  "product": "Struts",
+  "vulnerabilityName": "Apache Struts Command Injection Vulnerability",
+  "shortDescription": "Apache Struts contains a command injection vulnerability that could allow remote attackers to execute arbitrary code via method:prefix when Dynamic Method Invocation is enabled.",
+  "expected": "Developer libraries and components"
+ },
+ {
+  "cveID": "CVE-2025-6218",
+  "vendorProject": "RARLAB",
+  "product": "WinRAR",
+  "vulnerabilityName": "RARLAB WinRAR Path Traversal Vulnerability",
+  "shortDescription": "RARLAB WinRAR contains a path traversal vulnerability allowing an attacker to execute code in the context of the current user.",
+  "expected": "Desktop and consumer software"
+ },
+ {
+  "cveID": "CVE-2009-3459",
+  "vendorProject": "Adobe",
+  "product": "Acrobat and Reader",
+  "vulnerabilityName": "Adobe Acrobat and Reader Heap-Based Buffer Overflow Vulnerability",
+  "shortDescription": "Adobe Acrobat and Reader contain a heap-based buffer overflow vulnerability which could allow remote attackers to execute arbitrary code via a crafted PDF file that triggers memory corruption.",
+  "expected": "Desktop and consumer software"
+ },
+ {
+  "cveID": "CVE-2024-0769",
+  "vendorProject": "D-Link",
+  "product": "DIR-859 Router",
+  "vulnerabilityName": "D-Link DIR-859 Router Path Traversal Vulnerability",
+  "shortDescription": "D-Link DIR-859 routers contain a path traversal vulnerability in the file /hedwig.cgi of the component HTTP POST Request Handler. Manipulation of the argument service with the input ../../../../htdocs/webinc/getcfg/DHCPS6.BRIDGE-1.xml allows for the leakage of session data potentially enabling privilege escalation and unauthorized control of the device. This vulnerability affects legacy D-Link products. All associated hardware revisions have reached their end-of-life (EOL) or end-of-service (EOS) life cycle and should be retired and replaced per vendor instructions.",
+  "expected": "Consumer devices and Internet of Things"
+ },
+ {
+  "cveID": "CVE-2016-6277",
+  "vendorProject": "NETGEAR",
+  "product": "Multiple Routers",
+  "vulnerabilityName": "NETGEAR Multiple Routers Remote Code Execution Vulnerability",
+  "shortDescription": "NETGEAR confirmed multiple routers allow unauthenticated web pages to pass form input directly to the command-line interface, permitting remote code execution.",
+  "expected": "Consumer devices and Internet of Things"
+ },
+ {
+  "cveID": "CVE-2023-1389",
+  "vendorProject": "TP-Link",
+  "product": "Archer AX21",
+  "vulnerabilityName": "TP-Link Archer AX-21 Command Injection Vulnerability",
+  "shortDescription": "TP-Link Archer AX-21 contains a command injection vulnerability that allows for remote code execution.",
+  "expected": "Consumer devices and Internet of Things"
+ },
+ {
+  "cveID": "CVE-2021-36260",
+  "vendorProject": "Hikvision",
+  "product": "Security cameras web server",
+  "vulnerabilityName": "Hikvision Improper Input Validation",
+  "shortDescription": "A command injection vulnerability in the web server of some Hikvision product. Due to the insufficient input validation.",
+  "expected": "Consumer devices and Internet of Things"
+ },
+ {
+  "cveID": "CVE-2018-7600",
+  "vendorProject": "Drupal",
+  "product": "Drupal Core",
+  "vulnerabilityName": "Drupal Core Remote Code Execution Vulnerability",
+  "shortDescription": "Drupal Core contains a remote code execution vulnerability that could allow an attacker to exploit multiple attack vectors on a Drupal site, resulting in complete site compromise.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2026-119977",
+  "vendorProject": "WordPress",
+  "product": "WordPress Core",
+  "vulnerabilityName": "WordPress WordPress Core Time-of-check Time-of-use (TOCTOU) Race Condition Vulnerability",
+  "shortDescription": "WordPress WordPress Core contains a time-of-check time-of-use (TOCTOU) race condition vulnerability that could allow unauthenticated attackers to execute code on the server during the upgrade window. This is due to predictable, web-accessible staging paths used during full-package core upgrades.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2026-125160",
+  "vendorProject": "TYPO3",
+  "product": "TYPO3 CMS",
+  "vulnerabilityName": "TYPO3 CMS Information Disclosure Vulnerability",
+  "shortDescription": "TYPO3 CMS contains a generation of error message containing sensitive information vulnerability that could allow an unauthenticated remote attacker to disclose upload storage paths and determine the public URL of attacker-uploaded files, potentially enabling cross-site scripting under affected configurations.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2024-36401",
+  "vendorProject": "OSGeo",
+  "product": "GeoServer",
+  "vulnerabilityName": "OSGeo GeoServer GeoTools Eval Injection Vulnerability",
+  "shortDescription": "OSGeo GeoServer GeoTools contains an improper neutralization of directives in dynamically evaluated code vulnerability due to unsafely evaluating property names as XPath expressions. This allows unauthenticated attackers to conduct remote code execution via specially crafted input.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2026-129448",
+  "vendorProject": "Apache",
+  "product": "Roller",
+  "vulnerabilityName": "Apache Roller Deserialization of Untrusted Data Vulnerability",
+  "shortDescription": "Apache Roller contains a deserialization of untrusted data vulnerability that allows an unauthenticated remote attacker to execute arbitrary code via the XML-RPC endpoint, which accepts and deserializes vendor extension types before authentication. This CVE covers the same underlying vulnerability as CVE-2026-82384 but applies to a broader range of affected versions.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2023-23752",
+  "vendorProject": "Joomla!",
+  "product": "Joomla!",
+  "vulnerabilityName": "Joomla! Improper Access Control Vulnerability",
+  "shortDescription": "Joomla! contains an improper access control vulnerability that allows unauthorized access to webservice endpoints.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2022-24086",
+  "vendorProject": "Adobe",
+  "product": "Commerce and Magento Open Source",
+  "vulnerabilityName": "Adobe Commerce and Magento Open Source Improper Input Validation Vulnerability",
+  "shortDescription": "Adobe Commerce and Magento Open Source contain an improper input validation vulnerability which can allow for arbitrary code execution.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2019-9874",
+  "vendorProject": "Sitecore",
+  "product": "CMS and Experience Platform (XP)",
+  "vulnerabilityName": "Sitecore CMS and Experience Platform (XP) Deserialization Vulnerability",
+  "shortDescription": "Sitecore CMS and Experience Platform (XP) contain a deserialization vulnerability in the Sitecore.Security.AntiCSRF module that allows an unauthenticated attacker to execute arbitrary code by sending a serialized .NET object in the HTTP POST parameter __CSRFTOKEN.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2020-7961",
+  "vendorProject": "Liferay",
+  "product": "Liferay Portal",
+  "vulnerabilityName": "Liferay Portal Deserialization of Untrusted Data Vulnerability",
+  "shortDescription": "Liferay Portal contains a deserialization of untrusted data vulnerability that allows remote attackers to execute code via JSON web services.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2025-2747",
+  "vendorProject": "Kentico",
+  "product": "Xperience CMS",
+  "vulnerabilityName": "Kentico Xperience CMS Authentication Bypass Using an Alternate Path or Channel Vulnerability",
+  "shortDescription": "Kentico Xperience CMS contains an authentication bypass using an alternate path or channel vulnerability that could allow an attacker to control administrative objects.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2025-23209",
+  "vendorProject": "Craft CMS",
+  "product": "Craft CMS",
+  "vulnerabilityName": "Craft CMS Code Injection Vulnerability",
+  "shortDescription": "Craft CMS contains a code injection vulnerability caused by improper validation of the database backup path, ultimately enabling remote code execution.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2017-9822",
+  "vendorProject": "DotNetNuke (DNN)",
+  "product": "DotNetNuke (DNN)",
+  "vulnerabilityName": "DotNetNuke (DNN) Remote Code Execution Vulnerability",
+  "shortDescription": "DotNetNuke (DNN) contains a vulnerability that may allow for remote code execution via cookie deserialization.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2026-132224",
+  "vendorProject": "Optimizely",
+  "product": "Web Experimentation",
+  "vulnerabilityName": "Optimizely Web Experimentation External Control of Critical State Data Vulnerability",
+  "shortDescription": "Optimizely Web Experimentation contains an external control of critical state data vulnerability in its account signup flow that could allow an attacker to impersonate existing customer users and modify Project JavaScript. Successful exploitation can result in attacker-controlled JavaScript being distributed through Optimizely-hosted assets and executed in browsers visiting affected customer websites.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2024-10441",
+  "vendorProject": "Synology",
+  "product": "DiskStation Manager (DSM)",
+  "vulnerabilityName": "Synology DiskStation Manager (DSM) Improper Encoding or Escaping of Output Vulnerability",
+  "shortDescription": "Synology DSM contains an improper encoding or escaping of output vulnerability in the system plugin daemon in Synology BeeStation OS (BSM) that could allow a remote attacker to execute arbitrary code via unspecified vectors.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2019-7193",
+  "vendorProject": "QNAP",
+  "product": "QTS",
+  "vulnerabilityName": "QNAP QTS Improper Input Validation Vulnerability",
+  "shortDescription": "QNAP QTS contains an improper input validation vulnerability allowing remote attackers to inject code on the system.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2021-28799",
+  "vendorProject": "QNAP",
+  "product": "Network Attached Storage (NAS)",
+  "vulnerabilityName": "QNAP NAS Improper Authorization Vulnerability",
+  "shortDescription": "QNAP NAS running HBS 3 contains an improper authorization vulnerability which can allow remote attackers to log in to a device.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2022-24990",
+  "vendorProject": "TerraMaster",
+  "product": "TerraMaster OS",
+  "vulnerabilityName": "TerraMaster OS Remote Command Execution Vulnerability",
+  "shortDescription": "TerraMaster OS contains a remote command execution vulnerability that allows an unauthenticated user to execute commands on the target endpoint.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2018-14839",
+  "vendorProject": "LG",
+  "product": "N1A1 NAS",
+  "vulnerabilityName": "LG N1A1 NAS Remote Command Execution Vulnerability",
+  "shortDescription": "LG N1A1 NAS 3718.510 is affected by a remote code execution vulnerability.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2020-28949",
+  "vendorProject": "PEAR",
+  "product": "Archive_Tar",
+  "vulnerabilityName": "PEAR Archive_Tar Deserialization of Untrusted Data Vulnerability",
+  "shortDescription": "PEAR Archive_Tar allows an unserialization attack because phar: is blocked but PHAR: is not blocked. PEAR stands for PHP Extension and Application Repository and it is an open-source framework and distribution system for reusable PHP components with known usage in third-party products such as Drupal Core and Red Hat Linux.",
+  "expected": "Developer libraries and components"
+ },
+ {
+  "cveID": "CVE-2024-58136",
+  "vendorProject": "Yiiframework",
+  "product": "Yii",
+  "vulnerabilityName": "Yiiframework Yii Improper Protection of Alternate Path Vulnerability",
+  "shortDescription": "Yii Framework contains an improper protection of alternate path vulnerability that may allow a remote attacker to execute arbitrary code. This vulnerability could affect other products that implement Yii, including\u2014but not limited to\u2014Craft CMS, as represented by CVE-2025-32432.",
+  "expected": "Developer libraries and components"
+ }
+]

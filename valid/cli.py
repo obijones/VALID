@@ -1,0 +1,102 @@
+"""Command line entry point.
+
+    python -m valid run              # collect, enrich, score, report
+    python -m valid collect [--source ID]
+    python -m valid enrich  [--days N]
+    python -m valid score   [--days N]
+    python -m valid report  [--days N] [--out reports]
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+
+from . import db
+from .collectors import failed_sources, run_collectors
+from .config import ConfigError, load_config
+from .http import make_client
+from .pipeline import dumps, item_ids, run_enrichment, run_scoring, since_iso
+from .report import write_reports
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="valid", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--config-dir", default="config")
+    p.add_argument("--db", default="data/valid.db")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    c = sub.add_parser("collect", help="pull enabled sources")
+    c.add_argument("--source", help="run only this source id (even if disabled)")
+
+    for name, helptext in (("enrich", "NVD and EPSS lookups"), ("score", "rule-based CARVER")):
+        s = sub.add_parser(name, help=helptext)
+        s.add_argument("--days", type=int, default=30, help="items first seen in the last N days (0 = all)")
+
+    r = sub.add_parser("report", help="write Markdown and JSON")
+    r.add_argument("--days", type=int, default=30)
+    r.add_argument("--out", default="reports")
+
+    a = sub.add_parser("run", help="collect, enrich, score, report")
+    a.add_argument("--days", type=int, default=30)
+    a.add_argument("--out", default="reports")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(
+        level=logging.INFO if args.verbose else logging.WARNING,
+        format="%(levelname)s %(name)s: %(message)s",
+    )
+    try:
+        cfg = load_config(args.config_dir)
+    except ConfigError as exc:
+        print(f"Config error: {exc}", file=sys.stderr)
+        return 2
+
+    conn = db.connect(args.db)
+    nvd_key = os.environ.get("NVD_API_KEY")
+    days = getattr(args, "days", 30) or None
+    exit_code = 0
+
+    with make_client(cfg.defaults) as client:
+        if args.command in ("collect", "run"):
+            res = run_collectors(cfg.enabled_sources(getattr(args, "source", None)), conn, client, cfg.defaults)
+            print("Collect:", dumps(res))
+            failed = failed_sources(res)
+            if failed:
+                print(f"Source(s) failed: {', '.join(failed)}", file=sys.stderr)
+                exit_code = 1
+
+        if args.command in ("enrich", "run"):
+            ids = item_ids(conn, days)
+            if not nvd_key and len(ids) > 10:
+                print(f"No NVD_API_KEY set: {len(ids)} NVD lookups at about 6.5 s each.", file=sys.stderr)
+            print("Enrich:", dumps(run_enrichment(conn, client, ids, nvd_key)))
+
+    if args.command in ("score", "run"):
+        scored = run_scoring(conn, cfg, item_ids(conn, days))
+        tiers: dict[str, int] = {}
+        for a in scored:
+            tiers[a["tier"]] = tiers.get(a["tier"], 0) + 1
+        print(f"Scored {len(scored)} items:", dumps(tiers))
+
+    if args.command in ("report", "run"):
+        assessments = db.latest_assessments(conn, since_iso(days))
+        if not assessments:
+            print("Nothing to report. Run collect, enrich and score first.")
+        else:
+            out = write_reports(assessments, cfg.rubric, args.out)
+            print(f"Report: {out / 'index.md'}")
+
+    conn.close()
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

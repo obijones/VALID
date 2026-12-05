@@ -1,0 +1,129 @@
+# VALID (minimum viable product)
+
+**VALID** — Verified Assessment of Likelihood, Impact, and Damage.
+
+A cyber news aggregator that collects vulnerability reporting, enriches it
+from authoritative sources, and scores each item with a rule-based
+Criticality, Accessibility, Recuperability, Vulnerability, Effect,
+Recognizability (CARVER) matrix for a human analyst to review.
+
+This version is fully deterministic: no language model is involved yet. The
+unit of assessment is one Common Vulnerabilities and Exposures (CVE) ID.
+
+## Pipeline
+
+```
+collect  ->  enrich  ->  score  ->  report
+ KEV          NVD         rule-based   Markdown + JSON
+ RSS feeds    EPSS        CARVER
+```
+
+- **collect**: CISA Known Exploited Vulnerabilities (KEV) catalog plus RSS
+  feeds from `config/sources.yaml`. CVE IDs are pulled from article titles,
+  summaries, and (optionally) full article text. Articles are deduplicated by
+  canonical URL and by content hash.
+- **enrich**: National Vulnerability Database (NVD) API 2.0 for description,
+  Common Vulnerability Scoring System (CVSS) vector, reference tags (Patch,
+  Mitigation, Exploit, Vendor Advisory), and affected product names (CPE).
+  FIRST Exploit Prediction Scoring System (EPSS) for exploitation likelihood.
+- **score**: classifies the product into a role category
+  (`config/criticality.yaml`), then applies `config/carver_rubric.yaml`.
+  Every dimension records its score, the rule that fired, the evidence, and a
+  confidence level. Every run is kept, so score and tier changes show up.
+- **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
+  one Markdown file per CVE, and `assessments.json`.
+
+## Setup (Ubuntu)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+pytest                      # 42 offline tests, no network needed
+```
+
+Optional but recommended: a free NVD API key raises the rate limit from about
+5 to about 50 requests per 30 seconds.
+
+```bash
+export NVD_API_KEY="your-key"
+```
+
+## Run
+
+```bash
+valid run                       # collect, enrich, score, report (last 30 days)
+valid -v run --days 7           # verbose, items first seen in the last 7 days
+valid collect --source thehackernews
+valid score --days 0            # rescore everything (0 = no date filter)
+valid report --out reports
+```
+
+Data lives in `data/valid.db` (SQLite). Delete it to start over.
+
+## How the scores work
+
+| Dimension | Inputs | Notes |
+|---|---|---|
+| Criticality | Product role category | Assumes the product is deployed. No organizational data. |
+| Accessibility | CVSS attack vector, privileges, user interaction | Network, no privileges scores highest |
+| Recuperability | NVD Patch and Mitigation reference tags, CVSS integrity and availability impact | Patch status is "unknown" (middle score, low confidence) while NVD analysis is pending |
+| Vulnerability | KEV listing, EPSS percentile, attack complexity, public exploit references | KEV = 10; anything else caps at 9 |
+| Effect | CVSS confidentiality, integrity, availability impact; scope; KEV ransomware use | |
+| Recognizability | Category discoverability, public exploit references | Placeholder until internet exposure data is added |
+
+Tiers (first match wins, set in `carver_rubric.yaml`):
+
+1. **Act now**: KEV listed and Criticality 8 or higher
+2. **Prioritize**: KEV listed, or total 42 or higher
+3. **Routine**: total 30 or higher
+4. **Awareness**: everything else
+
+All numbers are starting values. Calibrate them against past items you have
+already triaged before relying on the tiers.
+
+## Correcting a category
+
+When an item is flagged "Product category not recognized," or the category is
+wrong, add an override to `config/criticality.yaml`:
+
+```yaml
+overrides:
+  CVE-2026-33333: Edge and perimeter
+```
+
+Then run `valid score --days 0`. The report shows the tier change.
+
+Adding keywords to a category fixes the same product for future CVEs. Keywords
+match as whole words, so `nas` does not match `nasdaq`.
+
+## Adding a source
+
+RSS or Atom: add an entry to `config/sources.yaml` with `type: rss`. The file
+already holds disabled entries for GBHackers, Dark Reading, and CISA
+advisories; confirm each feed URL, then set `enabled: true`.
+
+A new source type: write a function with the signature
+`(source, conn, client, defaults) -> dict` in `valid/collectors/`,
+register it in `COLLECTORS` in `collectors/__init__.py`, and add the type
+name to `VALID_SOURCE_TYPES` in `config.py`.
+
+## Known limits of this version
+
+- Articles with no CVE ID (phishing campaigns, breaches, new social
+  engineering tactics) are stored but not scored. They need the Claude
+  extraction stage.
+- No story clustering beyond the CVE ID, no circular-reporting detection,
+  and no fear, uncertainty, and doubt (FUD) filtering yet.
+- The essential elements of information (EEI) paragraphs are a placeholder.
+- NVD analysis lags for new CVEs. Items in that state are flagged and their
+  defaults are marked low confidence. Adding CISA Vulnrichment as a fallback
+  source of CVSS data is a good next step.
+- Some news sites block automated full-text fetches. When that happens the
+  RSS summary is used, which may leave out CVE IDs that are only in the body.
+
+## Next stage
+
+Claude extraction on the linked API key (Option A): claim extraction with
+source-sentence grounding checks, FUD labels, clustering for non-CVE stories,
+and the two-paragraph EEI writer.
