@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from valid import db
 from valid.llm.budget import BudgetGuard
-from valid.llm.client import Client
+from valid.llm.client import API_KEY_ENV, Client
 from valid.llm.config import load_llm_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,8 +33,8 @@ class Triage(BaseModel):
 
 @pytest.mark.live
 def test_live_triage_call_returns_and_logs():
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        pytest.skip("set ANTHROPIC_API_KEY to run the live smoke test")
+    if not os.environ.get(API_KEY_ENV):
+        pytest.skip(f"set {API_KEY_ENV} to run the live smoke test")
     cfg = load_llm_config(ROOT / "config")
     conn = db.connect(":memory:")
     guard = BudgetGuard(cfg, conn, now_fn=lambda: datetime.now(timezone.utc))
