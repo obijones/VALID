@@ -117,6 +117,9 @@ def run_scoring(conn: sqlite3.Connection, cfg: Config, cve_ids: list[str]) -> li
             assessment["previous"] = {
                 "scored_at": prev["scored_at"], "total": prev["total"], "tier": prev["tier"]
             }
+            # A genuine score change is activity; a re-run with the same result is not.
+            if prev["total"] != assessment["total"] or prev["tier"] != assessment["tier"]:
+                db.bump_item_activity(conn, cve, scored_at)
         db.save_assessment(conn, assessment)
         out.append(assessment)
     conn.commit()

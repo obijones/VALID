@@ -34,7 +34,7 @@ def collect_kev(
         if not entry.get("cveID"):
             continue
         # Store every entry so news CVEs can be checked against KEV.
-        db.upsert_kev(conn, entry)
+        changed = db.upsert_kev(conn, entry)
         try:
             added = date.fromisoformat(entry.get("dateAdded", ""))
         except ValueError:
@@ -44,7 +44,14 @@ def collect_kev(
             existed = conn.execute("SELECT 1 FROM items WHERE cve_id = ?", (cve,)).fetchone()
             db.upsert_item(conn, cve, source["id"])
             if not existed:
+                # A new item already gets last_activity from upsert_item.
                 stats["new_items"] += 1
+            elif changed:
+                # Existing item, but the catalog content changed (for example a
+                # new ransomware flag): count it as activity. Unchanged re-upserts
+                # of the lookback window do not bump, so items do not stay active
+                # forever.
+                db.bump_item_activity(conn, cve)
 
     conn.commit()
     return stats

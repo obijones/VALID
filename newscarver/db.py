@@ -179,16 +179,26 @@ def link_article_cves(conn: sqlite3.Connection, article_id: int, cves: Iterable[
 
 
 def articles_for_cve(conn: sqlite3.Connection, cve_id: str) -> list[sqlite3.Row]:
+    # Sort on the normalized ISO date, not the raw RFC 822 string. SQLite orders
+    # NULL last under DESC, so undated articles fall to the bottom by id.
     return conn.execute(
         """SELECT a.* FROM articles a JOIN article_cves ac ON ac.article_id = a.id
-           WHERE ac.cve_id = ? ORDER BY a.published DESC, a.id DESC""",
+           WHERE ac.cve_id = ? ORDER BY a.published_iso DESC, a.id DESC""",
         (cve_id,),
     ).fetchall()
 
 
 # ---- KEV ----
 
-def upsert_kev(conn: sqlite3.Connection, entry: dict[str, Any]) -> None:
+def upsert_kev(conn: sqlite3.Connection, entry: dict[str, Any]) -> bool:
+    """Store (or refresh) a KEV entry. Returns True when the catalog content for
+    this CVE is new or changed, so callers can treat it as fresh activity. The
+    `updated_at` stamp is written every run and is deliberately not part of the
+    comparison."""
+    cve = entry["cveID"].upper()
+    new_raw = json.dumps(entry)
+    existing = conn.execute("SELECT raw_json FROM kev WHERE cve_id = ?", (cve,)).fetchone()
+    changed = existing is None or existing["raw_json"] != new_raw
     conn.execute(
         """INSERT INTO kev (cve_id, vendor_project, product, vulnerability_name, date_added,
                short_description, required_action, due_date, known_ransomware_use, raw_json,
@@ -206,7 +216,7 @@ def upsert_kev(conn: sqlite3.Connection, entry: dict[str, Any]) -> None:
                raw_json = excluded.raw_json,
                updated_at = excluded.updated_at""",
         (
-            entry["cveID"].upper(),
+            cve,
             entry.get("vendorProject"),
             entry.get("product"),
             entry.get("vulnerabilityName"),
@@ -215,10 +225,11 @@ def upsert_kev(conn: sqlite3.Connection, entry: dict[str, Any]) -> None:
             entry.get("requiredAction"),
             entry.get("dueDate"),
             entry.get("knownRansomwareCampaignUse"),
-            json.dumps(entry),
+            new_raw,
             utcnow(),
         ),
     )
+    return changed
 
 
 def get_kev(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
@@ -230,9 +241,10 @@ def get_kev(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
 def upsert_item(conn: sqlite3.Connection, cve_id: str, origin: str) -> None:
     row = conn.execute("SELECT origins FROM items WHERE cve_id = ?", (cve_id,)).fetchone()
     if row is None:
+        now = utcnow()
         conn.execute(
-            "INSERT INTO items (cve_id, first_seen, origins) VALUES (?, ?, ?)",
-            (cve_id, utcnow(), json.dumps([origin])),
+            "INSERT INTO items (cve_id, first_seen, origins, last_activity) VALUES (?, ?, ?, ?)",
+            (cve_id, now, json.dumps([origin]), now),
         )
         return
     origins = json.loads(row["origins"])
@@ -243,10 +255,25 @@ def upsert_item(conn: sqlite3.Connection, cve_id: str, origin: str) -> None:
         )
 
 
+def bump_item_activity(conn: sqlite3.Connection, cve_id: str, when: str | None = None) -> None:
+    """Mark fresh activity on an item (new article, KEV change, or score change).
+    Only ever moves the stamp forward, so repeated no-op runs cannot keep an item
+    permanently inside the window."""
+    when = when or utcnow()
+    conn.execute(
+        "UPDATE items SET last_activity = ? "
+        "WHERE cve_id = ? AND (last_activity IS NULL OR last_activity < ?)",
+        (when, cve_id, when),
+    )
+
+
 def list_items(conn: sqlite3.Connection, since: str | None = None) -> list[sqlite3.Row]:
+    # Filter on last_activity so a dormant CVE that newly lands in KEV or in the
+    # news re-enters the window. COALESCE guards rows migrated before the column.
     if since:
         return conn.execute(
-            "SELECT * FROM items WHERE first_seen >= ? ORDER BY cve_id", (since,)
+            "SELECT * FROM items WHERE COALESCE(last_activity, first_seen) >= ? ORDER BY cve_id",
+            (since,),
         ).fetchall()
     return conn.execute("SELECT * FROM items ORDER BY cve_id").fetchall()
 
@@ -310,7 +337,7 @@ def latest_assessments(conn: sqlite3.Connection, since: str | None = None) -> li
              JOIN items i ON i.cve_id = a.cve_id"""
     params: tuple[Any, ...] = ()
     if since:
-        sql += " WHERE i.first_seen >= ?"
+        sql += " WHERE COALESCE(i.last_activity, i.first_seen) >= ?"
         params = (since,)
     return [json.loads(r["data_json"]) for r in conn.execute(sql, params).fetchall()]
 

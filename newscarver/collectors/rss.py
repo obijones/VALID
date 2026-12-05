@@ -11,7 +11,7 @@ import feedparser
 import httpx
 
 from .. import db
-from ..extract import canonicalize_url, content_hash, extract_cves, html_to_text
+from ..extract import canonicalize_url, content_hash, extract_cves, html_to_text, to_iso_utc
 from ..http import get_with_retry
 
 log = logging.getLogger(__name__)
@@ -67,6 +67,9 @@ def collect_rss(
         title = html_to_text(entry.get("title"))
         summary = html_to_text(entry.get("summary") or entry.get("description"))
         published = entry.get("published") or entry.get("updated")
+        published_iso = to_iso_utc(
+            entry.get("published_parsed") or entry.get("updated_parsed"), raw=published
+        )
 
         full_text = None
         if fetch_full:
@@ -85,6 +88,7 @@ def collect_rss(
             url=url,
             title=title,
             published=published,
+            published_iso=published_iso,
             summary=summary,
             full_text=full_text,
             content_hash=digest,
@@ -93,8 +97,12 @@ def collect_rss(
         if cves:
             stats["with_cves"] += 1
             db.link_article_cves(conn, article_id, cves)
+            now = db.utcnow()
             for cve in cves:
+                # A new article that cleared dedup is real activity, whether or
+                # not this source has covered the CVE before.
                 db.upsert_item(conn, cve, source["id"])
+                db.bump_item_activity(conn, cve, now)
         stats["new"] += 1
 
     conn.commit()
