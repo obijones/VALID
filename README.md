@@ -1,4 +1,6 @@
-# sift (minimum viable product)
+# VALID (minimum viable product)
+
+**VALID** — Verified Assessment of Likelihood, Impact, and Damage.
 
 A cyber news aggregator that collects vulnerability reporting, enriches it
 from authoritative sources, and scores each item with a rule-based
@@ -37,7 +39,7 @@ collect  ->  enrich  ->  score  ->  report
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 14 offline tests, no network needed
+pytest                      # 42 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
@@ -50,14 +52,14 @@ export NVD_API_KEY="your-key"
 ## Run
 
 ```bash
-sift run                       # collect, enrich, score, report (last 30 days)
-sift -v run --days 7           # verbose, items first seen in the last 7 days
-sift collect --source thehackernews
-sift score --days 0            # rescore everything (0 = no date filter)
-sift report --out reports
+valid run                       # collect, enrich, score, report (last 30 days)
+valid -v run --days 7           # verbose, items first seen in the last 7 days
+valid collect --source thehackernews
+valid score --days 0            # rescore everything (0 = no date filter)
+valid report --out reports
 ```
 
-Data lives in `data/sift.db` (SQLite). Delete it to start over.
+Data lives in `data/valid.db` (SQLite). Delete it to start over.
 
 ## How the scores work
 
@@ -90,7 +92,7 @@ overrides:
   CVE-2026-33333: Edge and perimeter
 ```
 
-Then run `sift score --days 0`. The report shows the tier change.
+Then run `valid score --days 0`. The report shows the tier change.
 
 Adding keywords to a category fixes the same product for future CVEs. Keywords
 match as whole words, so `nas` does not match `nasdaq`.
@@ -102,7 +104,7 @@ already holds disabled entries for GBHackers, Dark Reading, and CISA
 advisories; confirm each feed URL, then set `enabled: true`.
 
 A new source type: write a function with the signature
-`(source, conn, client, defaults) -> dict` in `sift/collectors/`,
+`(source, conn, client, defaults) -> dict` in `valid/collectors/`,
 register it in `COLLECTORS` in `collectors/__init__.py`, and add the type
 name to `VALID_SOURCE_TYPES` in `config.py`.
 

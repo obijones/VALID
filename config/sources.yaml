@@ -9,11 +9,11 @@
 # until you rate it. It is carried into the report next to each article.
 #
 # To add a source: copy an entry, give it a new id, set enabled: true.
-# A new source type needs a collector in sift/collectors/ registered in
-# sift/collectors/__init__.py.
+# A new source type needs a collector in valid/collectors/ registered in
+# valid/collectors/__init__.py.
 
 defaults:
-  user_agent: "sift/0.1 (cyber news CARVER aggregator)"
+  user_agent: "valid/0.1 (cyber news CARVER aggregator)"
   timeout_seconds: 30
   # Seconds to wait between full-text page fetches from the same feed
   polite_delay_seconds: 2

@@ -10,7 +10,7 @@ import httpx
 
 def make_client(defaults: dict[str, Any], transport: httpx.BaseTransport | None = None) -> httpx.Client:
     return httpx.Client(
-        headers={"User-Agent": defaults.get("user_agent", "sift/0.1")},
+        headers={"User-Agent": defaults.get("user_agent", "valid/0.1")},
         timeout=defaults.get("timeout_seconds", 30),
         follow_redirects=True,
         transport=transport,

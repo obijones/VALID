@@ -1,7 +1,7 @@
-from sift.carver import assign_tier
-from sift.criticality import classify, point_score
-from sift.cvss import parse_vector
-from sift.extract import canonicalize_url, extract_cves
+from valid.carver import assign_tier
+from valid.criticality import classify, point_score
+from valid.cvss import parse_vector
+from valid.extract import canonicalize_url, extract_cves
 
 
 def test_extract_cves_dedupes_and_uppercases():

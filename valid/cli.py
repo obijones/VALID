@@ -1,10 +1,10 @@
 """Command line entry point.
 
-    python -m sift run              # collect, enrich, score, report
-    python -m sift collect [--source ID]
-    python -m sift enrich  [--days N]
-    python -m sift score   [--days N]
-    python -m sift report  [--days N] [--out reports]
+    python -m valid run              # collect, enrich, score, report
+    python -m valid collect [--source ID]
+    python -m valid enrich  [--days N]
+    python -m valid score   [--days N]
+    python -m valid report  [--days N] [--out reports]
 """
 
 from __future__ import annotations
@@ -23,10 +23,10 @@ from .report import write_reports
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="sift", description=__doc__,
+    p = argparse.ArgumentParser(prog="valid", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config-dir", default="config")
-    p.add_argument("--db", default="data/sift.db")
+    p.add_argument("--db", default="data/valid.db")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="command", required=True)
 

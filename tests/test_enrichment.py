@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import httpx
 
-from sift import db
-from sift.enrich.nvd import enrich_nvd
+from valid import db
+from valid.enrich.nvd import enrich_nvd
 
 
 def test_nvd_non_json_response_is_handled_not_crashed(conn):

@@ -9,10 +9,10 @@ an item with neither KEV nor CPE is flagged so the analyst reads the description
 
 from __future__ import annotations
 
-from sift.carver import Inputs, score_item
-from sift.criticality import Classification
-from sift.pipeline import facts_for
-from sift.report import render_item
+from valid.carver import Inputs, score_item
+from valid.criticality import Classification
+from valid.pipeline import facts_for
+from valid.report import render_item
 
 
 def _unclassified(product_text: str) -> Inputs:

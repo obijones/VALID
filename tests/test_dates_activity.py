@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 
-from sift import db
-from sift.collectors import run_collectors
-from sift.extract import to_iso_utc
-from sift.pipeline import item_ids, run_enrichment, run_scoring, since_iso
+from valid import db
+from valid.collectors import run_collectors
+from valid.extract import to_iso_utc
+from valid.pipeline import item_ids, run_enrichment, run_scoring, since_iso
 
 from .conftest import EDGE_CVE, PENDING_CVE
 
@@ -82,7 +82,7 @@ def test_new_article_reactivates_dormant_item_through_collector(cfg, conn, clien
 def test_unchanged_kev_reupsert_does_not_bump_activity(conn, cfg, client):
     today = date.today()
     src = next(s for s in cfg.enabled_sources() if s["type"] == "kev")
-    from sift.collectors.kev import collect_kev
+    from valid.collectors.kev import collect_kev
 
     collect_kev(src, conn, client, cfg.defaults, today=today)
     before = conn.execute(
@@ -98,7 +98,7 @@ def test_unchanged_kev_reupsert_does_not_bump_activity(conn, cfg, client):
 
 def test_changed_kev_entry_bumps_activity(conn, cfg):
     import httpx
-    from sift.collectors.kev import collect_kev
+    from valid.collectors.kev import collect_kev
 
     today = date.today()
     added = (today - timedelta(days=2)).isoformat()

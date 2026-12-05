@@ -1,9 +1,9 @@
 """End to end on fixtures: collect, enrich, score, report. No network."""
 
-from sift import db
-from sift.collectors import run_collectors
-from sift.pipeline import item_ids, run_enrichment, run_scoring
-from sift.report import write_reports
+from valid import db
+from valid.collectors import run_collectors
+from valid.pipeline import item_ids, run_enrichment, run_scoring
+from valid.report import write_reports
 
 from .conftest import EDGE_CVE, LIB_CVE, PENDING_CVE
 
