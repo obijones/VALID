@@ -1,0 +1,189 @@
+"""Load and validate config/llm.yaml into typed settings.
+
+Kept separate from valid.config.load_config so the deterministic pipeline never
+needs llm.yaml to exist. Load this only when model work runs.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ..config import ConfigError
+
+EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+
+
+@dataclass(frozen=True)
+class ModelPrices:
+    """United States dollars per million tokens, by token kind."""
+
+    input: float
+    output: float
+    cache_write: float
+    cache_read: float
+    input_over_100k: float | None = None
+    output_over_100k: float | None = None
+    fallback: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskSpec:
+    model: str
+    effort: str
+    max_tokens: int
+
+
+@dataclass(frozen=True)
+class BudgetSettings:
+    amount_usd: float
+    reset_day: int
+    pause_bulk_at: float
+    fast_only_at: float
+    max_retries: int
+
+
+@dataclass(frozen=True)
+class LLMConfig:
+    tasks: dict[str, TaskSpec]
+    models: dict[str, ModelPrices]
+    batch_discount: float
+    budget: BudgetSettings
+    refusal_fallback: bool
+
+    def task(self, name: str) -> TaskSpec:
+        try:
+            return self.tasks[name]
+        except KeyError:
+            raise ConfigError(
+                f"Unknown task '{name}'. Known tasks: {sorted(self.tasks)}"
+            ) from None
+
+    def prices(self, model: str) -> ModelPrices:
+        try:
+            return self.models[model]
+        except KeyError:
+            raise ConfigError(
+                f"No prices for model '{model}'. Known models: {sorted(self.models)}"
+            ) from None
+
+    def fallback_of(self, model: str) -> str | None:
+        """The next model to try on a refusal, or None at the top of the chain."""
+        return self.prices(model).fallback
+
+
+def _require(data: dict[str, Any], key: str, where: str) -> Any:
+    if key not in data:
+        raise ConfigError(f"llm.yaml {where} is missing '{key}'")
+    return data[key]
+
+
+def _parse_models(raw: dict[str, Any]) -> dict[str, ModelPrices]:
+    models: dict[str, ModelPrices] = {}
+    for name, spec in raw.items():
+        if not isinstance(spec, dict):
+            raise ConfigError(f"llm.yaml models.{name} must be a mapping")
+        for key in ("input", "output", "cache_write", "cache_read"):
+            _require(spec, key, f"models.{name}")
+        models[name] = ModelPrices(
+            input=float(spec["input"]),
+            output=float(spec["output"]),
+            cache_write=float(spec["cache_write"]),
+            cache_read=float(spec["cache_read"]),
+            input_over_100k=(
+                float(spec["input_over_100k"]) if "input_over_100k" in spec else None
+            ),
+            output_over_100k=(
+                float(spec["output_over_100k"]) if "output_over_100k" in spec else None
+            ),
+            fallback=spec.get("fallback"),
+        )
+    if not models:
+        raise ConfigError("llm.yaml must define at least one model")
+    # Every fallback target must itself be a known model, so the refusal chain
+    # cannot point at a model with no prices.
+    for name, prices in models.items():
+        if prices.fallback is not None and prices.fallback not in models:
+            raise ConfigError(
+                f"models.{name} fallback '{prices.fallback}' is not a defined model"
+            )
+    return models
+
+
+def _parse_tasks(raw: dict[str, Any], models: dict[str, ModelPrices]) -> dict[str, TaskSpec]:
+    tasks: dict[str, TaskSpec] = {}
+    for name, spec in raw.items():
+        if not isinstance(spec, dict):
+            raise ConfigError(f"llm.yaml tasks.{name} must be a mapping")
+        for key in ("model", "effort", "max_tokens"):
+            _require(spec, key, f"tasks.{name}")
+        if spec["model"] not in models:
+            raise ConfigError(
+                f"tasks.{name} uses model '{spec['model']}', which has no prices"
+            )
+        if spec["effort"] not in EFFORTS:
+            raise ConfigError(
+                f"tasks.{name} effort '{spec['effort']}' must be one of {sorted(EFFORTS)}"
+            )
+        max_tokens = int(spec["max_tokens"])
+        if max_tokens < 1:
+            raise ConfigError(f"tasks.{name} max_tokens must be at least 1")
+        tasks[name] = TaskSpec(model=spec["model"], effort=spec["effort"], max_tokens=max_tokens)
+    if not tasks:
+        raise ConfigError("llm.yaml must define at least one task")
+    return tasks
+
+
+def _parse_budget(raw: dict[str, Any]) -> BudgetSettings:
+    for key in ("amount_usd", "reset_day", "pause_bulk_at", "fast_only_at"):
+        _require(raw, key, "budget")
+    amount = float(raw["amount_usd"])
+    if amount <= 0:
+        raise ConfigError("budget.amount_usd must be positive")
+    reset_day = int(raw["reset_day"])
+    # Clamp to 1 to 28 so the cycle boundary exists in every month (February
+    # included). A day past 28 would silently skip short months.
+    if not 1 <= reset_day <= 28:
+        raise ConfigError("budget.reset_day must be between 1 and 28")
+    pause = float(raw["pause_bulk_at"])
+    fast_only = float(raw["fast_only_at"])
+    for frac, key in ((pause, "pause_bulk_at"), (fast_only, "fast_only_at")):
+        if not 0.0 < frac <= 1.0:
+            raise ConfigError(f"budget.{key} must be between 0 and 1")
+    if pause > fast_only:
+        raise ConfigError("budget.pause_bulk_at must be at or below budget.fast_only_at")
+    return BudgetSettings(
+        amount_usd=amount,
+        reset_day=reset_day,
+        pause_bulk_at=pause,
+        fast_only_at=fast_only,
+        max_retries=int(raw.get("max_retries", 2)),
+    )
+
+
+def load_llm_config(config_dir: str | Path = "config") -> LLMConfig:
+    path = Path(config_dir) / "llm.yaml"
+    if not path.exists():
+        raise ConfigError(f"Missing config file: {path}")
+    with path.open("r", encoding="utf-8") as fh:
+        data = yaml.safe_load(fh) or {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} must contain a YAML mapping at the top level")
+
+    models = _parse_models(_require(data, "models", "top level"))
+    tasks = _parse_tasks(_require(data, "tasks", "top level"), models)
+    budget = _parse_budget(_require(data, "budget", "top level"))
+    discount = float(data.get("batch_discount", 0.5))
+    if not 0.0 < discount <= 1.0:
+        raise ConfigError("batch_discount must be between 0 and 1")
+
+    return LLMConfig(
+        tasks=tasks,
+        models=models,
+        batch_discount=discount,
+        budget=budget,
+        refusal_fallback=bool(data.get("refusal_fallback", True)),
+    )

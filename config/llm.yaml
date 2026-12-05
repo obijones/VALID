@@ -1,0 +1,66 @@
+# Model and cost configuration for the Claude client layer (Phase 1).
+#
+# Every model name, price, budget number, and lane rule lives here, never in
+# code (HANDOFF section 7). Prices are United States dollars per million tokens,
+# researched December 2026; re-check them against https://docs.claude.com before
+# relying on them, and verify against real token logs (the llm_usage table) once
+# the tool has run live.
+
+# Which model runs each task, with its thinking effort and output-token cap.
+# Model tiers follow the owner's decision in HANDOFF section 2: Claude Haiku for
+# triage and classification, Claude Sonnet for claim extraction, fear uncertainty
+# and doubt (FUD) labeling, and the essential elements of information (EEI)
+# writer. Claude Opus is reserved as a refusal fallback only (see refusal_fallback
+# below), not as a primary task model.
+tasks:
+  triage:        {model: claude-haiku-5-5,  effort: low,    max_tokens: 1024}
+  classify:      {model: claude-haiku-5-5,  effort: low,    max_tokens: 1024}
+  claim_extract: {model: claude-sonnet-5-5, effort: medium, max_tokens: 8000}
+  fud_label:     {model: claude-sonnet-5-5, effort: medium, max_tokens: 4000}
+  eei_writer:    {model: claude-sonnet-5-5, effort: high,   max_tokens: 8000}
+
+# Per-model prices and the refusal fallback target. cache_write is about 1.25
+# times the input price; cache_read is about 0.1 times it. Claude Haiku 5.5 has a
+# higher price tier for prompts over 100,000 tokens (input_over_100k,
+# output_over_100k). A model with no `fallback` is the top of the chain.
+models:
+  claude-haiku-5-5:
+    input: 0.10
+    output: 0.50
+    cache_write: 0.125
+    cache_read: 0.01
+    input_over_100k: 0.50
+    output_over_100k: 2.50
+    fallback: claude-sonnet-5-5
+  claude-sonnet-5-5:
+    input: 2.00
+    output: 10.00
+    cache_write: 2.50
+    cache_read: 0.10
+    fallback: claude-opus-5-5
+  claude-opus-5-5:
+    input: 4.00
+    output: 20.00
+    cache_write: 5.00
+    cache_read: 0.20
+
+# The Message Batches API runs at half price. Stored as a multiplier applied to
+# every price above when a call runs in the bulk lane.
+batch_discount: 0.5
+
+# Monthly credit guard. The linked Claude Console organization grants a credit
+# each cycle (default 100 dollars), resetting about the 23rd; it does not roll
+# over, and auto-reload stays off, so calls fail rather than charge once it runs
+# out. Thresholds are the fraction of the credit already spent this cycle.
+budget:
+  amount_usd: 100.0
+  reset_day: 23        # day of month the credit resets (1 to 28)
+  pause_bulk_at: 0.70  # bulk lane pauses; the fast lane keeps running
+  fast_only_at: 0.95   # louder alert state; lane gating is the same as 0.70
+  max_retries: 2       # passed to the SDK; it retries transient errors itself
+
+# On a safety refusal (exploit reporting can trip the model's cyber classifier),
+# re-issue the call on the model's `fallback` target above, chaining upward until
+# a model answers or none is left, then route the item to analyst review. Set to
+# false to route straight to review with no model substitution.
+refusal_fallback: true
