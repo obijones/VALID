@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from newscarver import db
+from sift import db
 
 
 def test_fresh_db_is_at_latest_version_with_new_columns(conn):

@@ -1,4 +1,4 @@
-# newscarver (minimum viable product)
+# sift (minimum viable product)
 
 A cyber news aggregator that collects vulnerability reporting, enriches it
 from authoritative sources, and scores each item with a rule-based
@@ -50,14 +50,14 @@ export NVD_API_KEY="your-key"
 ## Run
 
 ```bash
-newscarver run                       # collect, enrich, score, report (last 30 days)
-newscarver -v run --days 7           # verbose, items first seen in the last 7 days
-newscarver collect --source thehackernews
-newscarver score --days 0            # rescore everything (0 = no date filter)
-newscarver report --out reports
+sift run                       # collect, enrich, score, report (last 30 days)
+sift -v run --days 7           # verbose, items first seen in the last 7 days
+sift collect --source thehackernews
+sift score --days 0            # rescore everything (0 = no date filter)
+sift report --out reports
 ```
 
-Data lives in `data/newscarver.db` (SQLite). Delete it to start over.
+Data lives in `data/sift.db` (SQLite). Delete it to start over.
 
 ## How the scores work
 
@@ -90,7 +90,7 @@ overrides:
   CVE-2026-33333: Edge and perimeter
 ```
 
-Then run `newscarver score --days 0`. The report shows the tier change.
+Then run `sift score --days 0`. The report shows the tier change.
 
 Adding keywords to a category fixes the same product for future CVEs. Keywords
 match as whole words, so `nas` does not match `nasdaq`.
@@ -102,7 +102,7 @@ already holds disabled entries for GBHackers, Dark Reading, and CISA
 advisories; confirm each feed URL, then set `enabled: true`.
 
 A new source type: write a function with the signature
-`(source, conn, client, defaults) -> dict` in `newscarver/collectors/`,
+`(source, conn, client, defaults) -> dict` in `sift/collectors/`,
 register it in `COLLECTORS` in `collectors/__init__.py`, and add the type
 name to `VALID_SOURCE_TYPES` in `config.py`.
 

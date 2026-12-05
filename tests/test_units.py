@@ -1,7 +1,7 @@
-from newscarver.carver import assign_tier
-from newscarver.criticality import classify, point_score
-from newscarver.cvss import parse_vector
-from newscarver.extract import canonicalize_url, extract_cves
+from sift.carver import assign_tier
+from sift.criticality import classify, point_score
+from sift.cvss import parse_vector
+from sift.extract import canonicalize_url, extract_cves
 
 
 def test_extract_cves_dedupes_and_uppercases():

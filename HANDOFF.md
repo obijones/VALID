@@ -1,4 +1,4 @@
-# HANDOFF: newscarver
+# HANDOFF: sift
 
 Read this file in full before changing code. It records what the project is, every decision made so far and why, the state of the code, known defects, and the build plan with acceptance criteria. If you rename this file to `CLAUDE.md`, Claude Code loads it automatically each session; otherwise start each session with "Read HANDOFF.md."
 
@@ -6,7 +6,7 @@ Read this file in full before changing code. It records what the project is, eve
 
 ## 1. What this project is
 
-**newscarver** is a cyber news aggregator for a threat intelligence analyst. It:
+**sift** is a cyber news aggregator for a threat intelligence analyst. It:
 
 1. Collects reporting from security news sites and government advisories (BleepingComputer, GBHackers, The Hacker News, Dark Reading, CISA advisories, FBI advisories, and more over time).
 2. Finds the items that matter: vulnerable products, Common Vulnerabilities and Exposures (CVE) IDs, vendor breaches, malware campaigns, and new social engineering tactics.
@@ -55,7 +55,7 @@ The owner is a cyber threat intelligence analyst. Everything the tool writes for
 ### What works
 
 - **Collection:** CISA KEV JSON catalog and RSS/Atom feeds, driven by `config/sources.yaml`. CVE IDs are pulled from the title, summary, and (optionally) full article text through trafilatura. Articles are deduplicated by canonical URL (tracking parameters and fragments stripped) and by content hash. Each stored article also carries a hash of its feed-visible fields (`feed_hash`); a known URL whose feed hash is unchanged is a duplicate and its page is not re-fetched. When the feed entry changes and the content hash changes too, the previous version is archived in `article_revisions` and the item is marked active; a failed page fetch keeps the stored content and records no revision (defect 2). Marking an item active only pulls it back into the scoring window: it does not force a re-score of an item already in the window (see the open decision in section 6). A failing source is logged and skipped; the others continue, and the run exits non-zero so the failure is visible.
-- **Schema migrations:** `newscarver/db.py` holds a baseline schema plus an ordered `MIGRATIONS` list and a `schema_version` table. `connect()` applies pending migrations, so a fresh database and an upgraded one converge. Append new migrations; do not edit an applied one.
+- **Schema migrations:** `sift/db.py` holds a baseline schema plus an ordered `MIGRATIONS` list and a `schema_version` table. `connect()` applies pending migrations, so a fresh database and an upgraded one converge. Append new migrations; do not edit an applied one.
 - **Dates and activity windows:** article publication dates are stored as ISO 8601 UTC in `published_iso` (the raw string is kept in `published`), so reports sort correctly. Each item carries a `last_activity` stamp, bumped on a new article, a genuine KEV content change, or a genuine score change; the `--days` window and the report query both filter on it, so a dormant CVE that returns to the news or newly lands in KEV re-enters the window (defect 4).
 - **Rejected CVEs:** a CVE the NVD has withdrawn (vulnStatus `Rejected`) is dropped from scoring and from the report, including any stale pre-rejection assessment, unless CISA KEV still lists it. In that contradiction it is still scored and carries a flag asking the analyst to review the discrepancy.
 - **Enrichment:** National Vulnerability Database (NVD) API 2.0 (description, CVSS vector, reference tags, Common Platform Enumeration (CPE) product names; 24-hour cache; rate-limit spacing; `NVD_API_KEY` env var) and FIRST Exploit Prediction Scoring System (EPSS) (batched 100 per call, refreshed every run).
@@ -83,7 +83,7 @@ config/
   sources.yaml          source registry (KEV + 2 RSS on; GBHackers, Dark Reading, CISA advisories off)
   criticality.yaml      10 role categories, keywords, recognizability placeholder, overrides
   carver_rubric.yaml    every scoring number and the tier rules
-newscarver/
+sift/
   cli.py                argparse entry point: collect | enrich | score | report | run
   config.py             YAML loading and validation
   db.py                 SQLite schema and queries
@@ -100,7 +100,7 @@ tests/                  conftest.py (mock transport + fixtures), test_units.py, 
 examples/sample_report/ output from the fixture run
 ```
 
-### Data model (SQLite, `data/newscarver.db`)
+### Data model (SQLite, `data/sift.db`)
 
 `schema_version` (one row, the applied migration number), `articles` (now with `published_iso` and `feed_hash`), `article_revisions` (archived prior versions of an article, keyed by `article_id`), `article_cves`, `kev` (full catalog), `items` (one per CVE, with `first_seen`, `origins` and `last_activity`), `nvd` (raw JSON cache), `epss`, `assessments` (every run, full JSON in `data_json`). The migration system (defect 5) is in place: migration 001 added `published_iso` and `last_activity`, 002 added `article_revisions`, 003 added `feed_hash`. Add a new migration function to `MIGRATIONS` in `db.py` for any future schema change.
 
@@ -140,13 +140,13 @@ Work in phases. Finish each phase's acceptance criteria, with tests, before star
 - Defects 1, 2, 4 and 5 are fixed with tests (see section 5). Defect 3 (the classifier) is the next task. Defects 6 and 7 remain.
 - A failed source now prints to standard error and sets a non-zero exit code, so "no unhandled errors" is a real check rather than always-zero. **Open decision 1:** NVD and EPSS failures are logged and counted but do not affect the exit code (see "Enrichment failures degrade quietly" in section 4). Decide whether a wholly failed enrichment stage should also exit non-zero, or stay best-effort.
 - **Open decision 2 (settle before Phase 1):** when should a CVE be re-scored? Today `run_scoring` re-scores every item in the window on every run and writes a new `assessments` row each time. The activity window (defect 4) controls which items are in scope, not whether an in-scope item is re-scored. EPSS changes daily, so decide the trigger: re-score only when the score or tier changes, or also when the evidence changes (a new EPSS value or a changed NVD record). This matters once Phase 1 attaches model calls to each assessment.
-- Still to do: run `newscarver -v run --days 7` with `NVD_API_KEY` set, and fix whatever the real KEV JSON, feeds, NVD, and EPSS responses expose. Confirm whether full-text fetches are blocked by either news site; if so, record it per source and fall back to the summary quietly.
+- Still to do: run `sift -v run --days 7` with `NVD_API_KEY` set, and fix whatever the real KEV JSON, feeds, NVD, and EPSS responses expose. Confirm whether full-text fetches are blocked by either news site; if so, record it per source and fall back to the summary quietly.
 - **Done when:** a live run completes with no unhandled errors, the report is sensible on spot-check by the owner, and all tests pass.
 
 ### Phase 1: Claude client layer
 
 - Add `anthropic` (official Python SDK). Read the key from `ANTHROPIC_API_KEY`; never write it to disk, logs, or reports.
-- `newscarver/llm/client.py`: one wrapper that every model call goes through. It handles model choice by task (from a new `config/llm.yaml`), retries with backoff, structured output validated with Pydantic (check https://docs.claude.com for the current structured-output or tool-use approach), prompt caching on the fixed system prompt and rubric text, and **no tools enabled on any call that reads article text**.
+- `sift/llm/client.py`: one wrapper that every model call goes through. It handles model choice by task (from a new `config/llm.yaml`), retries with backoff, structured output validated with Pydantic (check https://docs.claude.com for the current structured-output or tool-use approach), prompt caching on the fixed system prompt and rubric text, and **no tools enabled on any call that reads article text**.
 - `llm_usage` table: timestamp, task, model, lane, input/output/cache tokens, estimated cost. Prices live in `config/llm.yaml`, not in code.
 - **Budget guard:** a per-cycle budget in `config/llm.yaml` (default $100, cycle reset day configurable, default the 23rd). Above 70% spent, the bulk lane pauses; above 95%, only fast-lane items run. When the credit runs out, the API returns errors; the pipeline must keep running its deterministic stages and queue model work.
 - Batch lane: submit through the Message Batches API, persist batch IDs, collect results on later runs.

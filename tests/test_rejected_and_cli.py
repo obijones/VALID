@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from newscarver import db
-from newscarver.collectors import failed_sources, run_collectors
-from newscarver.enrich.nvd import parse_nvd
-from newscarver.pipeline import run_scoring, since_iso
+from sift import db
+from sift.collectors import failed_sources, run_collectors
+from sift.enrich.nvd import parse_nvd
+from sift.pipeline import run_scoring, since_iso
 
 
 def _iso_days_ago(days: int) -> str:

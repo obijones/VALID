@@ -10,8 +10,8 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from newscarver import db
-from newscarver.collectors.rss import collect_rss
+from sift import db
+from sift.collectors.rss import collect_rss
 
 from .conftest import EDGE_CVE
 

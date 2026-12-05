@@ -7,8 +7,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from newscarver import db
-from newscarver.config import load_config
+from sift import db
+from sift.config import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).parent / "fixtures"

@@ -1,9 +1,9 @@
 """End to end on fixtures: collect, enrich, score, report. No network."""
 
-from newscarver import db
-from newscarver.collectors import run_collectors
-from newscarver.pipeline import item_ids, run_enrichment, run_scoring
-from newscarver.report import write_reports
+from sift import db
+from sift.collectors import run_collectors
+from sift.pipeline import item_ids, run_enrichment, run_scoring
+from sift.report import write_reports
 
 from .conftest import EDGE_CVE, LIB_CVE, PENDING_CVE
 

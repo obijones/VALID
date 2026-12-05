@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from newscarver.criticality import classify
+from sift.criticality import classify
 
 GOLD = json.loads((Path(__file__).parent / "fixtures" / "classifier_gold.json").read_text())
 
