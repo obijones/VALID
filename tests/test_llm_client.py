@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import anthropic
@@ -138,3 +139,17 @@ def test_create_maps_sdk_errors_to_model_unavailable(cfg, conn):
     c = _client(cfg, conn, [err])
     with pytest.raises(ModelUnavailable):
         c._create(model="claude-haiku-5-5", max_tokens=10, messages=[])
+
+
+def test_unavailable_is_logged_and_its_text_is_recorded(cfg, conn, caplog):
+    err = anthropic.APIConnectionError(request=None)  # type: ignore[arg-type]
+    c = _client(cfg, conn, [err])
+    with caplog.at_level(logging.WARNING, logger="valid.llm.client"):
+        r = c.run("triage", schema=Triage, system="S", instructions="i", item_ref="CVE-X")
+    assert r.review_reason == "unavailable"
+    # A warning was logged (class and status, not the request body).
+    assert any("unavailable" in rec.message.lower() for rec in caplog.records)
+    # The error text is stored on the queued row, so a permanent failure (bad key,
+    # mistyped model, rejected schema) is visible rather than silently requeued.
+    pending = db.list_pending(conn)
+    assert pending[0]["payload_json"] and "APIConnectionError" in pending[0]["payload_json"]

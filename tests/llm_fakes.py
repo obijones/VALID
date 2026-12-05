@@ -70,8 +70,14 @@ class FakeBatches:
         self._results = results_by_id or {}
         self._status: dict[str, str] = {}
         self._next = 0
+        # Set any of these to an exception instance to make that call raise.
+        self.raise_on_create: Exception | None = None
+        self.raise_on_retrieve: Exception | None = None
+        self.raise_on_results: Exception | None = None
 
     def create(self, *, requests: list[dict[str, Any]], **kwargs: Any) -> FakeBatch:
+        if self.raise_on_create is not None:
+            raise self.raise_on_create
         self._next += 1
         bid = f"msgbatch_{self._next:04d}"
         self.created.append(requests)
@@ -82,11 +88,15 @@ class FakeBatches:
         self._results[batch_id] = results
 
     def retrieve(self, batch_id: str) -> FakeBatch:
+        if self.raise_on_retrieve is not None:
+            raise self.raise_on_retrieve
         b = FakeBatch(batch_id)
         b.processing_status = self._status.get(batch_id, "ended")
         return b
 
     def results(self, batch_id: str) -> list[Any]:
+        if self.raise_on_results is not None:
+            raise self.raise_on_results
         return self._results.get(batch_id, [])
 
 

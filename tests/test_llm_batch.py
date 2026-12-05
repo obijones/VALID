@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import anthropic
 import pytest
 from pydantic import BaseModel
 
@@ -115,3 +116,28 @@ def test_collect_leaves_unfinished_batch_open(cfg, conn):
     report = lane.collect({"claim_extract": Claim})
     assert report.collected_batches == []
     assert [b["batch_id"] for b in db.open_batches(conn)] == [bid]
+
+
+def test_submit_when_api_unavailable_queues_and_leaves_no_batch(cfg, conn):
+    fake = FakeAnthropic()
+    fake.messages.batches.raise_on_create = anthropic.APIConnectionError(request=None)  # type: ignore[arg-type]
+    lane = BatchLane(cfg, conn, StubGuard(), anthropic_client=fake)
+    assert lane.submit("claim_extract", Claim, _specs()) is None
+    # No batch row, no orphan reservation, both items queued with the error text.
+    assert db.open_batches(conn) == []
+    assert db.llm_reserved_spend(conn) == 0.0
+    pending = db.list_pending(conn)
+    assert len(pending) == 2 and all(p["reason"] == "unavailable" for p in pending)
+    assert all(p["payload_json"] for p in pending)
+
+
+def test_collect_when_api_unavailable_leaves_batch_open(cfg, conn):
+    fake = FakeAnthropic()
+    lane = BatchLane(cfg, conn, StubGuard(), anthropic_client=fake)
+    bid = lane.submit("claim_extract", Claim, _specs())
+    fake.messages.batches.raise_on_retrieve = anthropic.APIConnectionError(request=None)  # type: ignore[arg-type]
+    report = lane.collect({"claim_extract": Claim})
+    assert report.collected_batches == [] and report.results == []
+    # Still open, reservation intact, so a later pass retries it.
+    assert [b["batch_id"] for b in db.open_batches(conn)] == [bid]
+    assert db.llm_reserved_spend(conn) > 0

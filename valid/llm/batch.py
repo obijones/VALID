@@ -16,7 +16,14 @@ from typing import Any
 from pydantic import BaseModel
 
 from .. import db
-from .client import Guard, ModelUnavailable, output_format_for, system_blocks, user_content
+from .client import (
+    Guard,
+    ModelUnavailable,
+    output_format_for,
+    sdk_unavailable,
+    system_blocks,
+    user_content,
+)
 from .config import LLMConfig
 from . import usage
 
@@ -79,18 +86,10 @@ class BatchLane:
         """Map SDK failures to ModelUnavailable, as the fast-lane client does."""
         try:
             return fn(*args, **kwargs)
-        except Exception as exc:  # noqa: BLE001 - re-raised, narrowed below
-            import anthropic
-
-            if isinstance(
-                exc,
-                (
-                    anthropic.APIStatusError,
-                    anthropic.APIConnectionError,
-                    anthropic.APITimeoutError,
-                ),
-            ):
-                raise ModelUnavailable(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - re-raised below unless mapped
+            unavailable = sdk_unavailable(exc)
+            if unavailable is not None:
+                raise unavailable from exc
             raise
 
     # ---- submit ----
@@ -143,7 +142,19 @@ class BatchLane:
                 lane_discount=self._cfg.batch_discount,
             )
 
-        batch = self._guarded(self._sdk().messages.batches.create, requests=requests)
+        try:
+            batch = self._guarded(self._sdk().messages.batches.create, requests=requests)
+        except ModelUnavailable as exc:
+            # The API could not accept the batch (credit gone, bad key, bad
+            # schema). Nothing was persisted, so no reservation is orphaned;
+            # queue the work with the error text and carry on.
+            for s in specs:
+                db.enqueue_pending(
+                    self._conn, task=task, lane="bulk", item_ref=s.item_ref,
+                    reason="unavailable", payload_json=str(exc),
+                )
+            return None
+
         db.record_batch(
             self._conn,
             batch_id=batch.id,
@@ -165,16 +176,23 @@ class BatchLane:
         for batch in db.open_batches(self._conn):
             bid = batch["batch_id"]
             task = batch["task"]
-            status = self._guarded(self._sdk().messages.batches.retrieve, bid).processing_status
-            if status != "ended":
-                continue
-            refs = db.batch_item_refs(self._conn, bid)
-            schema = schemas[task]
-            for res in self._guarded(self._sdk().messages.batches.results, bid):
-                item_ref = refs.get(res.custom_id, "")
-                report.results.append(self._handle(task, bid, res, item_ref, schema))
-            db.mark_batch_collected(self._conn, bid)
-            report.collected_batches.append(bid)
+            try:
+                status = self._guarded(
+                    self._sdk().messages.batches.retrieve, bid
+                ).processing_status
+                if status != "ended":
+                    continue
+                refs = db.batch_item_refs(self._conn, bid)
+                schema = schemas[task]
+                for res in self._guarded(self._sdk().messages.batches.results, bid):
+                    item_ref = refs.get(res.custom_id, "")
+                    report.results.append(self._handle(task, bid, res, item_ref, schema))
+                db.mark_batch_collected(self._conn, bid)
+                report.collected_batches.append(bid)
+            except ModelUnavailable:
+                # Leave this batch open (its reservation still counts) and stop;
+                # a later pass retries it. Return what was collected so far.
+                break
         return report
 
     def _handle(

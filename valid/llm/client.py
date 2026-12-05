@@ -10,6 +10,7 @@ cannot use to analyst review.
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -19,6 +20,8 @@ from pydantic import BaseModel
 from .. import db
 from .config import LLMConfig, TaskSpec
 from . import usage
+
+log = logging.getLogger(__name__)
 
 # Wrap untrusted article text in this block so the model treats it as data. The
 # delimiter is HTML-neutralized inside the body (see wrap_untrusted), so text
@@ -32,6 +35,34 @@ class ModelUnavailable(RuntimeError):
     the SDK's own retries, or a transport failure. The caller queues the work and
     keeps its deterministic stages running. Mapped in one place (_create) so the
     exact credit-exhaustion shape can be narrowed after the first live failure."""
+
+
+def sdk_unavailable(exc: Exception) -> ModelUnavailable | None:
+    """If `exc` is an SDK failure the pipeline should treat as 'try later', log a
+    warning and return a ModelUnavailable carrying the detail; otherwise return
+    None so the caller re-raises. The mapping is deliberately broad: a low credit
+    balance surfaces as a 400 invalid_request_error, so 400s are not excluded.
+    That means permanent errors (a bad key, a mistyped model id, a schema the API
+    rejects) also map here, which is why every one is logged with its class and
+    status and its text is stored on the queued row, instead of being swallowed.
+    Narrow this only after a live failure shows the real credit-exhaustion shape."""
+    import anthropic
+
+    if isinstance(
+        exc,
+        (anthropic.APIStatusError, anthropic.APIConnectionError, anthropic.APITimeoutError),
+    ):
+        status = getattr(exc, "status_code", None)
+        request_id = getattr(exc, "request_id", None)
+        message = getattr(exc, "message", None) or str(exc)
+        # Log the class, status, request id and message only; never the request
+        # body or headers (they can carry article text or the key).
+        log.warning(
+            "Model API unavailable: %s status=%s request_id=%s: %s",
+            type(exc).__name__, status, request_id, message,
+        )
+        return ModelUnavailable(f"{type(exc).__name__} status={status}: {message}")
+    return None
 
 
 class Guard(Protocol):
@@ -117,21 +148,13 @@ class Client:
         return self._client
 
     def _create(self, **kwargs: Any) -> Any:
-        """The one place SDK failures become ModelUnavailable."""
+        """The one place a fast-lane SDK failure becomes ModelUnavailable."""
         try:
             return self._sdk().messages.create(**kwargs)
-        except Exception as exc:  # noqa: BLE001 - re-raised, narrowed below
-            import anthropic
-
-            if isinstance(
-                exc,
-                (
-                    anthropic.APIStatusError,
-                    anthropic.APIConnectionError,
-                    anthropic.APITimeoutError,
-                ),
-            ):
-                raise ModelUnavailable(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - re-raised below unless mapped
+            unavailable = sdk_unavailable(exc)
+            if unavailable is not None:
+                raise unavailable from exc
             raise
 
     # ---- request building ----
@@ -163,9 +186,10 @@ class Client:
         fmt = output_format_for(schema)
         try:
             return self._call_chain(task, lane, spec, sys_blocks, content, fmt, schema)
-        except ModelUnavailable:
+        except ModelUnavailable as exc:
             db.enqueue_pending(
-                self._conn, task=task, lane=lane, item_ref=item_ref, reason="unavailable"
+                self._conn, task=task, lane=lane, item_ref=item_ref,
+                reason="unavailable", payload_json=str(exc),
             )
             return self._deferred(task, lane, "unavailable")
 
