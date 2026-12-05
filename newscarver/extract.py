@@ -9,6 +9,9 @@ from __future__ import annotations
 import hashlib
 import html
 import re
+import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 CVE_RE = re.compile(r"\bCVE-(\d{4})-(\d{4,7})\b", re.IGNORECASE)
@@ -55,3 +58,25 @@ def html_to_text(fragment: str | None) -> str:
 def content_hash(text: str) -> str:
     normalized = _WS_RE.sub(" ", text.lower()).strip()
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def to_iso_utc(parsed: time.struct_time | None = None, raw: str | None = None) -> str | None:
+    """Normalize a publication date to an ISO 8601 UTC string (second precision).
+
+    Prefer feedparser's `published_parsed`/`updated_parsed` struct_time, which is
+    already in UTC. Fall back to parsing a raw RFC 822 date string (what RSS feeds
+    carry). Returns None when neither can be read, so sorting falls back to id.
+    """
+    if parsed is not None:
+        return datetime(*parsed[:6], tzinfo=timezone.utc).replace(microsecond=0).isoformat()
+    if raw:
+        try:
+            dt = parsedate_to_datetime(raw)
+        except (TypeError, ValueError):
+            return None
+        if dt is None:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+    return None

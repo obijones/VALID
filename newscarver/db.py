@@ -6,9 +6,15 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
+
+from .extract import to_iso_utc
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS schema_version (
+    version INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS articles (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     source_id     TEXT NOT NULL,
@@ -87,7 +93,61 @@ def connect(path: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    migrate(conn)
     return conn
+
+
+# ---- schema migrations ----
+#
+# The baseline SCHEMA above creates the version 1 table shapes. Every change
+# after that is a numbered migration below, applied in order, so a fresh
+# database and an upgraded one converge on the same schema. Append new
+# migrations; never edit an applied one.
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def _m001_published_iso_and_last_activity(conn: sqlite3.Connection) -> None:
+    """Defect 1: sortable publication dates. Defect 4: activity-based windows."""
+    if "published_iso" not in _columns(conn, "articles"):
+        conn.execute("ALTER TABLE articles ADD COLUMN published_iso TEXT")
+        for row in conn.execute(
+            "SELECT id, published FROM articles WHERE published IS NOT NULL"
+        ).fetchall():
+            iso = to_iso_utc(raw=row["published"])
+            if iso:
+                conn.execute(
+                    "UPDATE articles SET published_iso = ? WHERE id = ?", (iso, row["id"])
+                )
+    if "last_activity" not in _columns(conn, "items"):
+        conn.execute("ALTER TABLE items ADD COLUMN last_activity TEXT")
+        conn.execute(
+            "UPDATE items SET last_activity = first_seen WHERE last_activity IS NULL"
+        )
+
+
+MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
+    _m001_published_iso_and_last_activity,
+]
+
+
+def _schema_version(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT version FROM schema_version LIMIT 1").fetchone()
+    return int(row["version"]) if row else 0
+
+
+def migrate(conn: sqlite3.Connection) -> int:
+    """Apply any migrations the database has not seen. Returns the new version."""
+    current = _schema_version(conn)
+    for i, fn in enumerate(MIGRATIONS, start=1):
+        if current < i:
+            fn(conn)
+            conn.execute("DELETE FROM schema_version")
+            conn.execute("INSERT INTO schema_version (version) VALUES (?)", (i,))
+            current = i
+    conn.commit()
+    return current
 
 
 # ---- articles ----
