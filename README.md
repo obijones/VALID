@@ -1,6 +1,6 @@
 # VALID (minimum viable product)
 
-**VALID** — Verified Assessment of Likelihood, Impact, and Damage.
+**VALID** stands for Verified Assessment of Likelihood, Impact, and Damage.
 
 A cyber news aggregator that collects vulnerability reporting, enriches it
 from authoritative sources, and scores each item with a rule-based
