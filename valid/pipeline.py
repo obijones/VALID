@@ -14,7 +14,13 @@ from . import db
 from .carver import Inputs, score_item
 from .config import Config
 from .criticality import classify
-from .enrich import enrich_epss, enrich_nvd, load_nvd
+from .enrich import (
+    enrich_epss,
+    enrich_nvd,
+    enrich_vulnrichment,
+    load_nvd,
+    load_vulnrichment_cvss,
+)
 from .titles import condense_title
 
 log = logging.getLogger(__name__)
@@ -30,6 +36,13 @@ def item_ids(conn: sqlite3.Connection, days: int | None) -> list[str]:
     return [r["cve_id"] for r in db.list_items(conn, since_iso(days))]
 
 
+def _needs_cvss_fallback(conn: sqlite3.Connection, cve_id: str) -> bool:
+    """True when NVD gave us no CVSS vector for this CVE (no record, or a record
+    still awaiting analysis), so Vulnrichment is worth a look."""
+    nvd = load_nvd(conn, cve_id)
+    return nvd is None or nvd.cvss is None
+
+
 def run_enrichment(
     conn: sqlite3.Connection,
     client: httpx.Client,
@@ -37,8 +50,14 @@ def run_enrichment(
     nvd_api_key: str | None,
     sleep: bool = True,
 ) -> dict[str, Any]:
+    nvd = enrich_nvd(conn, client, cve_ids, nvd_api_key, sleep=sleep)
+    # Fall back to CISA Vulnrichment only for CVEs NVD could not score, keeping
+    # the extra fetches to the few that need them (defect 6).
+    need_fallback = [cve for cve in cve_ids if _needs_cvss_fallback(conn, cve)]
+    vulnrichment = enrich_vulnrichment(conn, client, need_fallback, sleep=sleep)
     return {
-        "nvd": enrich_nvd(conn, client, cve_ids, nvd_api_key, sleep=sleep),
+        "nvd": nvd,
+        "vulnrichment": vulnrichment,
         "epss": enrich_epss(conn, client, cve_ids),
     }
 
@@ -49,6 +68,10 @@ def build_inputs(conn: sqlite3.Connection, cfg: Config, cve_id: str) -> Inputs:
     if kev:
         kev.pop("raw_json", None)
     nvd = load_nvd(conn, cve_id)
+    # Defect 6: when NVD has no CVSS vector yet, fall back to CISA Vulnrichment.
+    fallback_cvss = None
+    if nvd is None or nvd.cvss is None:
+        fallback_cvss = load_vulnrichment_cvss(conn, cve_id)
     epss_row = db.get_epss(conn, cve_id)
     epss = dict(epss_row) if epss_row and epss_row["percentile"] is not None else None
 
@@ -60,7 +83,10 @@ def build_inputs(conn: sqlite3.Connection, cfg: Config, cve_id: str) -> Inputs:
         product_texts += nvd.cpe_vendor_products()
     description = (nvd.description if nvd else None) or (kev or {}).get("short_description")
     classification = classify(cve_id, cfg.criticality, product_texts, description)
-    return Inputs(cve_id=cve_id, kev=kev, nvd=nvd, epss=epss, classification=classification)
+    return Inputs(
+        cve_id=cve_id, kev=kev, nvd=nvd, epss=epss,
+        classification=classification, fallback_cvss=fallback_cvss,
+    )
 
 
 def facts_for(conn: sqlite3.Connection, inp: Inputs, cfg: Config) -> dict[str, Any]:

@@ -17,6 +17,8 @@ KEY_TERMS = [
     ("KEV", "CISA Known Exploited Vulnerabilities catalog"),
     ("CISA", "Cybersecurity and Infrastructure Security Agency"),
     ("NVD", "National Vulnerability Database"),
+    ("CNA", "CVE Numbering Authority"),
+    ("ADP", "Authorized Data Publisher (here, CISA Vulnrichment)"),
 ]
 
 
@@ -86,7 +88,12 @@ def render_item(a: dict[str, Any]) -> str:
         lines.append(f"- **Description (NVD or KEV):** {f['description']}")
     if f.get("cvss"):
         c = f["cvss"]
-        lines.append(f"- **CVSS {c['version']}:** {c.get('base_score')} `{c['vector']}`")
+        if c.get("origin") == "vulnrichment":
+            src = c.get("source") or "CISA-ADP"
+            provenance = f" (from CISA Vulnrichment, {src}; NVD has not published a vector)"
+        else:
+            provenance = ""
+        lines.append(f"- **CVSS {c['version']}:** {c.get('base_score')} `{c['vector']}`{provenance}")
     if f.get("kev"):
         k = f["kev"]
         lines.append(

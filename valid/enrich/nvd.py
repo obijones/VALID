@@ -82,7 +82,7 @@ def _pick_metric(metrics: dict[str, Any]) -> Cvss | None:
             if not vector:
                 continue
             try:
-                return parse_vector(vector, data.get("baseScore"), e.get("source"))
+                return parse_vector(vector, data.get("baseScore"), e.get("source"), origin="nvd")
             except ValueError:
                 continue
     return None
