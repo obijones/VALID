@@ -31,6 +31,12 @@ FEED = """<?xml version="1.0" encoding="UTF-8"?>
 </channel></rss>"""
 
 
+PAGE = """<html><head><title>Fortinet FortiOS flaw</title></head><body><article>
+<h1>Fortinet FortiOS flaw</h1>
+<p>{text}</p>
+</article></body></html>"""
+
+
 def _iso_days_ago(days: int) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
 
@@ -40,6 +46,26 @@ def _client(state):
         body = FEED.format(cve=EDGE_CVE, desc=state["desc"]).encode("utf-8")
         return httpx.Response(200, content=body, headers={"content-type": "application/rss+xml"})
     return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def _fetch_counting_client(state):
+    """Serves the feed and the article page, counting page fetches so a test can
+    assert that known-unchanged articles are not re-fetched."""
+    def handler(request):
+        url = str(request.url)
+        if url.startswith("https://feeds.example/"):
+            body = FEED.format(cve=EDGE_CVE, desc=state["desc"]).encode("utf-8")
+            return httpx.Response(200, content=body, headers={"content-type": "application/rss+xml"})
+        # Otherwise it is the article page.
+        state["page_hits"] += 1
+        if state.get("page_status", 200) != 200:
+            return httpx.Response(state["page_status"])
+        return httpx.Response(200, content=PAGE.format(text=state["page_text"]).encode("utf-8"),
+                              headers={"content-type": "text/html"})
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+FETCH_SOURCE = dict(SOURCE, options={"fetch_full_text": True, "max_items": 10})
 
 
 def _url(conn):
@@ -93,3 +119,31 @@ def test_unchanged_article_is_a_duplicate_and_not_revised(conn):
     assert conn.execute(
         "SELECT last_activity FROM items WHERE cve_id = ?", (EDGE_CVE,)
     ).fetchone()["last_activity"] == stale              # not re-assessed
+
+
+def test_known_unchanged_article_is_not_refetched(conn):
+    state = {"desc": "Fortinet patched the flaw.", "page_hits": 0,
+             "page_text": "Fortinet has released a patch for the FortiOS flaw and urges upgrades."}
+    with _fetch_counting_client(state) as client:
+        collect_rss(FETCH_SOURCE, conn, client, DEFAULTS)
+        assert state["page_hits"] == 1          # fetched once when new
+        # Identical feed on the next run: the page must not be fetched again.
+        collect_rss(FETCH_SOURCE, conn, client, DEFAULTS)
+        assert state["page_hits"] == 1
+
+
+def test_failed_refetch_keeps_content_and_records_no_revision(conn):
+    state = {"desc": "Fortinet patched the flaw.", "page_hits": 0,
+             "page_text": "Fortinet has released a patch for the FortiOS flaw and urges upgrades."}
+    with _fetch_counting_client(state) as client:
+        collect_rss(FETCH_SOURCE, conn, client, DEFAULTS)
+        art = conn.execute("SELECT id, full_text FROM articles").fetchone()
+        stored = art["full_text"]
+        assert stored and "patch" in stored.lower()     # full text was captured
+        # The feed entry changes, but the page now fails.
+        state["desc"] = "Fortinet says the flaw is now actively exploited."
+        state["page_status"] = 500
+        collect_rss(FETCH_SOURCE, conn, client, DEFAULTS)
+    art2 = conn.execute("SELECT full_text FROM articles").fetchone()
+    assert art2["full_text"] == stored               # content preserved
+    assert db.revision_count(conn, art["id"]) == 0   # no spurious revision

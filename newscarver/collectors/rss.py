@@ -68,6 +68,13 @@ def collect_rss(
             db.upsert_item(conn, cve, source["id"])
             db.bump_item_activity(conn, cve, now)
 
+    def fetch_body(link: str) -> str | None:
+        if not fetch_full:
+            return None
+        text = _fetch_full_text(client, link)
+        time.sleep(delay)
+        return text
+
     for entry in feed.entries[:max_items]:
         link = entry.get("link")
         if not link:
@@ -81,31 +88,45 @@ def collect_rss(
         published_iso = to_iso_utc(
             entry.get("published_parsed") or entry.get("updated_parsed"), raw=published
         )
-
-        full_text = None
-        if fetch_full:
-            full_text = _fetch_full_text(client, link)
-            time.sleep(delay)
-
-        body = full_text or summary
-        digest = content_hash(f"{title}\n{body}")
+        # Hash of the feed-visible fields only, computed before any page fetch, so
+        # a known article can be judged unchanged without re-fetching its page.
+        feed_digest = content_hash(f"{title}\n{summary}\n{published or ''}")
 
         existing = db.get_article_by_url(conn, url)
         if existing is not None:
-            # Seen this URL before. Defect 2: compare content, do not just skip.
-            if existing["content_hash"] == digest:
-                stats["duplicates"] += 1   # unchanged: not re-assessed
+            if existing["feed_hash"] == feed_digest:
+                stats["duplicates"] += 1   # unchanged per the feed: no fetch, not re-assessed
                 continue
-            # Changed: archive the old version and update to the new one.
+            # The feed entry moved. Fetch the page to see if the content really changed.
+            full_text = fetch_body(link)
+            if fetch_full and full_text is None and existing["full_text"] is not None:
+                # Transient fetch failure: keep the stored content, record no
+                # revision, and leave feed_hash so the next run retries.
+                log.info("Keeping stored content for %s: page fetch failed this run", url)
+                stats["duplicates"] += 1
+                continue
+            body = full_text or summary
+            digest = content_hash(f"{title}\n{body}")
+            if digest == existing["content_hash"]:
+                # Only the feed metadata moved; content is unchanged. Refresh the
+                # feed hash so the next run does not re-fetch, but record no revision.
+                db.set_article_feed_hash(conn, existing["id"], feed_digest)
+                stats["duplicates"] += 1
+                continue
+            # Genuine content change: archive the old version and update (defect 2).
             db.revise_article(
                 conn, existing, title=title, summary=summary, full_text=full_text,
-                published=published, published_iso=published_iso, content_hash=digest,
+                published=published, published_iso=published_iso,
+                content_hash=digest, feed_hash=feed_digest,
             )
             link_cves(existing["id"], title, summary, full_text)
             stats["updated"] += 1
             continue
 
         # New URL. A different URL carrying identical content is syndication: dedupe it.
+        full_text = fetch_body(link)
+        body = full_text or summary
+        digest = content_hash(f"{title}\n{body}")
         if db.content_hash_exists(conn, digest):
             stats["duplicates"] += 1
             continue
@@ -120,6 +141,7 @@ def collect_rss(
             summary=summary,
             full_text=full_text,
             content_hash=digest,
+            feed_hash=feed_digest,
         )
         link_cves(article_id, title, summary, full_text)
         stats["new"] += 1

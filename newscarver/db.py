@@ -150,9 +150,17 @@ def _m002_article_revisions(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m003_article_feed_hash(conn: sqlite3.Connection) -> None:
+    """Defect 2 follow-up: a hash of the feed-visible fields (title, summary,
+    date) so a known article can be judged unchanged without fetching its page."""
+    if "feed_hash" not in _columns(conn, "articles"):
+        conn.execute("ALTER TABLE articles ADD COLUMN feed_hash TEXT")
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
+    _m003_article_feed_hash,
 ]
 
 
@@ -216,7 +224,9 @@ def get_article_by_url(conn: sqlite3.Connection, url: str) -> sqlite3.Row | None
     return conn.execute("SELECT * FROM articles WHERE url = ?", (url,)).fetchone()
 
 
-_REVISION_FIELDS = ("content_hash", "title", "summary", "full_text", "published", "published_iso")
+_REVISION_FIELDS = (
+    "content_hash", "title", "summary", "full_text", "published", "published_iso", "feed_hash",
+)
 
 
 def revise_article(conn: sqlite3.Connection, current: sqlite3.Row, **new_fields: Any) -> None:
@@ -242,6 +252,12 @@ def revise_article(conn: sqlite3.Connection, current: sqlite3.Row, **new_fields:
         f"UPDATE articles SET {assignments} WHERE id = ?",
         (*fields.values(), current["id"]),
     )
+
+
+def set_article_feed_hash(conn: sqlite3.Connection, article_id: int, feed_hash: str) -> None:
+    """Record the latest feed-entry hash without creating a revision. Used when
+    the feed metadata changed but the fetched content did not."""
+    conn.execute("UPDATE articles SET feed_hash = ? WHERE id = ?", (feed_hash, article_id))
 
 
 def revision_count(conn: sqlite3.Connection, article_id: int) -> int:
