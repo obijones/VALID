@@ -11,6 +11,7 @@ cannot use to analyst review.
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -22,6 +23,22 @@ from .config import LLMConfig, TaskSpec
 from . import usage
 
 log = logging.getLogger(__name__)
+
+# The project reads its key from this variable (not the SDK's default
+# ANTHROPIC_API_KEY), so this project can keep its own key separate from any
+# other Anthropic work. Set it with:
+#     export ANTHROPIC_API_KEY_VALID="your-key"
+API_KEY_ENV = "ANTHROPIC_API_KEY_VALID"
+
+
+def build_sdk_client(max_retries: int) -> Any:
+    """Construct the real Anthropic client. The key comes from API_KEY_ENV; if
+    that variable is unset, api_key is None and the SDK falls back to its own
+    resolution (the default ANTHROPIC_API_KEY, then an `ant auth login`
+    profile). The key is never written to disk, logs, or reports."""
+    import anthropic
+
+    return anthropic.Anthropic(api_key=os.environ.get(API_KEY_ENV), max_retries=max_retries)
 
 # Wrap untrusted article text in this block so the model treats it as data. The
 # delimiter is HTML-neutralized inside the body (see wrap_untrusted), so text
@@ -142,9 +159,7 @@ class Client:
 
     def _sdk(self) -> Any:
         if self._client is None:
-            import anthropic
-
-            self._client = anthropic.Anthropic(max_retries=self._cfg.budget.max_retries)
+            self._client = build_sdk_client(self._cfg.budget.max_retries)
         return self._client
 
     def _create(self, **kwargs: Any) -> Any:

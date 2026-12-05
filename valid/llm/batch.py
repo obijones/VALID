@@ -19,6 +19,7 @@ from .. import db
 from .client import (
     Guard,
     ModelUnavailable,
+    build_sdk_client,
     output_format_for,
     sdk_unavailable,
     system_blocks,
@@ -77,9 +78,7 @@ class BatchLane:
 
     def _sdk(self) -> Any:
         if self._client is None:
-            import anthropic
-
-            self._client = anthropic.Anthropic(max_retries=self._cfg.budget.max_retries)
+            self._client = build_sdk_client(self._cfg.budget.max_retries)
         return self._client
 
     def _guarded(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
