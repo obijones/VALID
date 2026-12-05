@@ -253,6 +253,11 @@ def score_item(inp: Inputs, rubric: dict[str, Any]) -> dict[str, Any]:
     flags = []
     if inp.classification.flagged:
         flags.append("Product category not recognized; Criticality uses the default")
+        if not inp.classification.product_text:
+            flags.append(
+                "No structured vendor or product; identify it from the description "
+                "and source articles."
+            )
     if inp.nvd is None:
         flags.append("No NVD record found")
     elif inp.nvd.rejected:

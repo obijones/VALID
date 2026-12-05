@@ -85,6 +85,10 @@ def facts_for(conn: sqlite3.Connection, inp: Inputs, cfg: Config) -> dict[str, A
         "title": title or inp.cve_id,
         "vendor": (kev or {}).get("vendor_project"),
         "product": (kev or {}).get("product"),
+        # A searchable handle (vendor and product names from KEV and the NVD
+        # Common Platform Enumeration) so the analyst can look an unmatched item
+        # up in internal knowledge bases even when no category matched.
+        "searchable": inp.classification.product_text or None,
         "description": (nvd.description if nvd else None) or (kev or {}).get("short_description"),
         "nvd_status": nvd.status if nvd else None,
         "nvd_published": nvd.published if nvd else None,

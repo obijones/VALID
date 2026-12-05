@@ -80,6 +80,8 @@ def render_item(a: dict[str, Any]) -> str:
     lines += ["## Verified facts", ""]
     if f.get("vendor") or f.get("product"):
         lines.append(f"- **Vendor and product:** {f.get('vendor') or '?'} {f.get('product') or ''}".rstrip())
+    elif f.get("searchable"):
+        lines.append(f"- **Searchable identifiers (from NVD CPE):** {f['searchable']}")
     if f.get("description"):
         lines.append(f"- **Description (NVD or KEV):** {f['description']}")
     if f.get("cvss"):
