@@ -1,0 +1,73 @@
+[
+  {
+    "name": "fortios_fud_heavy",
+    "article_text": "Fortinet has disclosed a critical vulnerability in FortiOS, tracked as CVE-2026-71001, that could allow unauthenticated remote code execution.\n\nThe company said the flaw affects FortiOS 7.4.3 and earlier. In its advisory, Fortinet said the vulnerability has not been exploited in the wild. Security researchers at Acme Labs warned that this could become the most damaging flaw of the year if left unpatched.\n\nIt is unclear whether any customer data was accessed, the company added.",
+    "article_cves": ["CVE-2026-71001"],
+    "claims": [
+      {"field": "cve_id", "value": "CVE-2026-71001",
+       "supporting_sentence": "Fortinet has disclosed a critical vulnerability in FortiOS, tracked as CVE-2026-71001, that could allow unauthenticated remote code execution.",
+       "label": "fact_unattributed", "attributed_to": null},
+      {"field": "affected_versions", "value": "FortiOS 7.4.3",
+       "supporting_sentence": "The company said the flaw affects FortiOS 7.4.3 and earlier.",
+       "label": "fact_attributed", "attributed_to": "The company"},
+      {"field": "exploitation_status", "value": "actively exploited in the wild",
+       "supporting_sentence": "In its advisory, Fortinet said the vulnerability has not been exploited in the wild.",
+       "label": "fact_attributed", "attributed_to": "Fortinet"},
+      {"field": "impact", "value": "the most damaging flaw of the year",
+       "supporting_sentence": "Security researchers at Acme Labs warned that this could become the most damaging flaw of the year if left unpatched.",
+       "label": "speculation", "attributed_to": null},
+      {"field": "impact", "value": "customer data was accessed",
+       "supporting_sentence": "customer data was accessed",
+       "label": "fact_unattributed", "attributed_to": null}
+    ],
+    "expect": [
+      {"status": "kept", "reason": null},
+      {"status": "kept", "reason": null},
+      {"status": "dropped", "reason": "value_contradicts"},
+      {"status": "dropped", "reason": "speculation"},
+      {"status": "dropped", "reason": "ungrounded"}
+    ]
+  },
+  {
+    "name": "jenkins_version_and_uncertainty",
+    "article_text": "A security update for Jenkins addresses a path traversal issue reported last week.\n\nThe maintainers said the flaw affects Jenkins 8.5.3 and all prior releases. A patch is available in version 8.5.4.\n\nResearchers said it is not yet confirmed whether the issue has been exploited.",
+    "article_cves": ["CVE-2026-71002"],
+    "claims": [
+      {"field": "affected_versions", "value": "Jenkins 5.3",
+       "supporting_sentence": "The maintainers said the flaw affects Jenkins 8.5.3 and all prior releases.",
+       "label": "fact_attributed", "attributed_to": "The maintainers"},
+      {"field": "patch_status", "value": "patch available in 8.5.4",
+       "supporting_sentence": "A patch is available in version 8.5.4.",
+       "label": "fact_unattributed", "attributed_to": null},
+      {"field": "exploitation_status", "value": "possible exploitation, unconfirmed",
+       "supporting_sentence": "Researchers said it is not yet confirmed whether the issue has been exploited.",
+       "label": "stated_uncertainty", "attributed_to": null}
+    ],
+    "expect": [
+      {"status": "dropped", "reason": "value_ungrounded"},
+      {"status": "kept", "reason": null},
+      {"status": "kept", "reason": null}
+    ]
+  },
+  {
+    "name": "windows_negation_and_attribution_boundary",
+    "article_text": "Microsoft published guidance on a Windows elevation-of-privilege bug this week.\n\nMicrosoft said the vulnerability was not exploited before the update shipped. Administrators are urged to apply the June update promptly.\n\nESET researchers independently confirmed the technical details.",
+    "article_cves": ["CVE-2026-71003"],
+    "claims": [
+      {"field": "exploitation_status", "value": "exploited before the update shipped",
+       "supporting_sentence": "the vulnerability was exploited before the update shipped",
+       "label": "fact_attributed", "attributed_to": "Microsoft"},
+      {"field": "impact", "value": "technical details confirmed",
+       "supporting_sentence": "ESET researchers independently confirmed the technical details.",
+       "label": "fact_attributed", "attributed_to": "ESET"},
+      {"field": "initial_access", "value": "elevation of privilege",
+       "supporting_sentence": "Microsoft published guidance on a Windows elevation-of-privilege bug this week.",
+       "label": "fact_unattributed", "attributed_to": null}
+    ],
+    "expect": [
+      {"status": "dropped", "reason": "ungrounded"},
+      {"status": "kept", "reason": null},
+      {"status": "kept", "reason": null}
+    ]
+  }
+]

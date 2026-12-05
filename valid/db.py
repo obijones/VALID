@@ -231,12 +231,49 @@ def _m005_vulnrichment(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m006_claims(conn: sqlite3.Connection) -> None:
+    """Phase 2a: grounded claims extracted from articles, and a per-article
+    extraction record. Claims are stored per article, not folded into a frozen
+    assessment, so a report renders them live (joined through article_cves) and
+    a re-surfaced CVE shows the claims of whatever article brought it back. The
+    extraction record is keyed by (article_id, content_hash) so the model is
+    called again only when the article's content actually changes."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS claims (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            article_id          INTEGER NOT NULL REFERENCES articles(id),
+            field               TEXT NOT NULL,
+            value               TEXT NOT NULL,
+            supporting_sentence TEXT NOT NULL,
+            label               TEXT NOT NULL,
+            attributed_to       TEXT,
+            status              TEXT NOT NULL,
+            drop_reason         TEXT,
+            created_at          TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_claims_article ON claims(article_id);
+        CREATE TABLE IF NOT EXISTS article_extractions (
+            article_id    INTEGER PRIMARY KEY REFERENCES articles(id),
+            content_hash  TEXT,
+            model         TEXT,
+            extracted_at  TEXT NOT NULL,
+            status        TEXT NOT NULL,
+            kept_count    INTEGER NOT NULL DEFAULT 0,
+            dropped_count INTEGER NOT NULL DEFAULT 0,
+            review_reason TEXT
+        );
+        """
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
     _m003_article_feed_hash,
     _m004_llm_tables,
     _m005_vulnrichment,
+    _m006_claims,
 ]
 
 
@@ -678,3 +715,73 @@ def list_pending(conn: sqlite3.Connection, task: str | None = None) -> list[sqli
 def clear_pending(conn: sqlite3.Connection, pending_id: int) -> None:
     conn.execute("DELETE FROM llm_pending WHERE id = ?", (pending_id,))
     conn.commit()
+
+
+# ---- claims (Phase 2) ----
+
+
+def save_claims(conn: sqlite3.Connection, article_id: int, processed: Iterable[Any]) -> None:
+    """Replace this article's claims with a fresh set. `processed` is an iterable
+    of objects shaped like claims.ProcessedClaim (a `.claim` with field, value,
+    supporting_sentence, label and attributed_to, plus `.status` and `.reason`).
+    Duck-typed so storage does not depend on the claims module."""
+    created_at = utcnow()
+    conn.execute("DELETE FROM claims WHERE article_id = ?", (article_id,))
+    for pc in processed:
+        c = pc.claim
+        label = c.label.value if hasattr(c.label, "value") else str(c.label)
+        field = c.field.value if hasattr(c.field, "value") else str(c.field)
+        conn.execute(
+            "INSERT INTO claims (article_id, field, value, supporting_sentence, label, "
+            "attributed_to, status, drop_reason, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (article_id, field, c.value, c.supporting_sentence, label,
+             c.attributed_to, pc.status, pc.reason, created_at),
+        )
+    conn.commit()
+
+
+def record_extraction(
+    conn: sqlite3.Connection,
+    article_id: int,
+    *,
+    content_hash: str | None,
+    model: str | None,
+    status: str,
+    kept_count: int = 0,
+    dropped_count: int = 0,
+    review_reason: str | None = None,
+) -> None:
+    """Upsert the per-article extraction record used for idempotency."""
+    conn.execute(
+        "INSERT INTO article_extractions (article_id, content_hash, model, extracted_at, "
+        "status, kept_count, dropped_count, review_reason) VALUES (?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(article_id) DO UPDATE SET content_hash=excluded.content_hash, "
+        "model=excluded.model, extracted_at=excluded.extracted_at, status=excluded.status, "
+        "kept_count=excluded.kept_count, dropped_count=excluded.dropped_count, "
+        "review_reason=excluded.review_reason",
+        (article_id, content_hash, model, utcnow(), status,
+         kept_count, dropped_count, review_reason),
+    )
+    conn.commit()
+
+
+def get_extraction(conn: sqlite3.Connection, article_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM article_extractions WHERE article_id = ?", (article_id,)
+    ).fetchone()
+
+
+def claims_for_cve(
+    conn: sqlite3.Connection, cve_id: str, status: str = "kept"
+) -> list[sqlite3.Row]:
+    """Claims of a given status for every article linked to this CVE, newest
+    article first, with the article's source and url carried along."""
+    return conn.execute(
+        """SELECT cl.*, a.source_id, a.url, a.title AS article_title, a.published_iso
+           FROM claims cl
+           JOIN articles a ON a.id = cl.article_id
+           JOIN article_cves ac ON ac.article_id = cl.article_id
+           WHERE ac.cve_id = ? AND cl.status = ?
+           ORDER BY a.published_iso DESC, a.id DESC, cl.id""",
+        (cve_id, status),
+    ).fetchall()

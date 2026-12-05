@@ -1,0 +1,290 @@
+"""Phase 2a: claim extraction schema and the deterministic grounding and FUD
+filter.
+
+The model (Claude Sonnet) proposes atomic claims about an article; this module
+decides which survive. The split is deliberate and matches the project's "code
+decides facts, the model reads and writes" rule: nothing here calls a model or
+touches the database, so every rule is unit-testable offline. The extraction
+runner (the model call) and storage wiring live elsewhere.
+
+What the filter enforces:
+  - Grounding: the model's supporting sentence must appear in the exact article
+    text we sent, after a documented normalization (whitespace, case, curly
+    quotes, dashes, non-breaking spaces). A quote with an ellipsis is rejected
+    outright. This is what catches an injected or fabricated quote.
+  - Value grounding: any CVE id or numeric token (a version, a count) in the
+    claim value must appear verbatim in that same sentence, so the model cannot
+    attach a fabricated version or a changed CVE digit to a real sentence.
+  - Attribution grounding: a claim labelled an attributed fact must name a
+    source, and that source must appear in the sentence or the article.
+  - CVE verification: a CVE named in a claim value must be one the code already
+    linked to this article (article_cves), never one the model introduces alone.
+  - Label filter: speculation and amplification are dropped; attributed and
+    unattributed facts are kept; stated uncertainty is kept (information, not
+    fear, uncertainty and doubt), to be shown labelled unconfirmed.
+
+Dropped claims are not discarded: the caller stores them so the analyst can
+audit the filter.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from enum import Enum
+
+from pydantic import BaseModel
+
+from .extract import extract_cves
+
+# ---------------------------------------------------------------------------
+# The model's output shape. Kept strict (closed enums) so the API's structured
+# output can validate it and the model cannot invent a field or a label.
+# ---------------------------------------------------------------------------
+
+
+class ClaimLabel(str, Enum):
+    """The fear, uncertainty and doubt (FUD) taxonomy. The first three are kept;
+    speculation is dropped."""
+
+    FACT_ATTRIBUTED = "fact_attributed"
+    FACT_UNATTRIBUTED = "fact_unattributed"
+    STATED_UNCERTAINTY = "stated_uncertainty"
+    SPECULATION = "speculation"
+
+
+class ClaimField(str, Enum):
+    """What the claim is about. `other` is a catch-all so the model is never
+    forced to mislabel; it still has to ground the claim."""
+
+    AFFECTED_PRODUCT = "affected_product"
+    AFFECTED_VERSIONS = "affected_versions"
+    EXPLOITATION_STATUS = "exploitation_status"
+    PATCH_STATUS = "patch_status"
+    THREAT_ACTOR = "threat_actor"
+    INITIAL_ACCESS = "initial_access"
+    IMPACT = "impact"
+    CVE_ID = "cve_id"
+    OTHER = "other"
+
+
+class Claim(BaseModel):
+    # No field carries a default: the API's strict structured output requires
+    # every property to be required, so a default would leave a property out of
+    # the schema's `required` list and the request could be rejected. A claim
+    # with no source still sends attributed_to as null.
+    field: ClaimField
+    value: str
+    supporting_sentence: str
+    label: ClaimLabel
+    attributed_to: str | None
+
+
+class ClaimExtraction(BaseModel):
+    claims: list[Claim]
+
+
+KEPT_LABELS = {
+    ClaimLabel.FACT_ATTRIBUTED,
+    ClaimLabel.FACT_UNATTRIBUTED,
+    ClaimLabel.STATED_UNCERTAINTY,
+}
+
+# ---------------------------------------------------------------------------
+# Normalization and grounding.
+# ---------------------------------------------------------------------------
+
+# Characters that differ only typographically between a feed's text and a
+# human-readable quote. Trafilatura output is full of curly quotes, so mapping
+# them is what makes an exact substring match reliable. Dashes are folded to a
+# hyphen; a non-breaking space to a space (NFKC already does the latter, this is
+# belt and braces).
+_TYPO = str.maketrans(
+    {
+        "‘": "'",
+        "’": "'",
+        "‚": "'",
+        "‛": "'",
+        "′": "'",
+        "“": '"',
+        "”": '"',
+        "„": '"',
+        "‟": '"',
+        "″": '"',
+        "‐": "-",
+        "‑": "-",
+        "‒": "-",
+        "–": "-",
+        "—": "-",
+        "―": "-",
+        "−": "-",
+        " ": " ",
+    }
+)
+_WS = re.compile(r"\s+")
+_ELLIPSIS = ("...", "…")
+# A version or numeric token: a digit run, optionally dotted (2, 2.3, 8.3.0).
+_NUM_TOKEN = re.compile(r"\d+(?:\.\d+)*")
+# Negation markers, for the value-contradiction check on the two action fields.
+_NEG = re.compile(r"\b(?:not|no|never|none|without)\b|n't")
+# A sentence end: .!? plus an optional closing quote or bracket, then whitespace.
+# Python look-behind must be fixed width, so we mark boundaries forward instead.
+_BOUNDARY = re.compile(r"""([.!?][)"'”’\]]?)\s+""")
+# Trailing characters a quote may legitimately drop or add: sentence punctuation
+# and closing quotes or brackets. Stripped from both sides before comparison.
+_TAIL = " .!?\"')]”’"
+# Tiny stopword set: an attribution made only of these is not a real source.
+_STOPWORDS = {"the", "a", "an", "and", "of", "to", "in", "on", "for", "it", "its"}
+
+
+def normalize(text: str) -> str:
+    """Fold away differences that should not defeat an exact match: Unicode
+    compatibility forms, curly quotes and dashes, runs of whitespace, and case.
+    Digits and version dots are preserved, so a changed number never matches."""
+    folded = unicodedata.normalize("NFKC", text).translate(_TYPO)
+    return _WS.sub(" ", folded).strip().casefold()
+
+
+def has_ellipsis(text: str) -> bool:
+    return any(mark in text for mark in _ELLIPSIS)
+
+
+def _segments(text: str) -> list[str]:
+    """Split text into sentence-like segments. A sentence end or a newline is a
+    boundary; newlines matter because a feed can wrap a sentence mid-line and
+    because the canonical text joins the title to the body with a newline."""
+    marked = _BOUNDARY.sub(r"\1\n", text)
+    return [s for s in (part.strip() for part in re.split(r"\n+", marked)) if s]
+
+
+def _strip_tail(text: str) -> str:
+    return text.rstrip(_TAIL)
+
+
+def sentence_grounded(sentence: str, article_text: str) -> bool:
+    """True only when the supporting sentence equals one or more contiguous whole
+    sentences of the article we sent, after normalization and ignoring a dropped
+    or added trailing period or quote. Requiring whole sentences (not any
+    substring) is what stops the model from quoting a fragment that drops a
+    negation or a hedge, which would turn uncertainty into asserted fact. An
+    ellipsis means the quote was stitched or trimmed, so reject it outright."""
+    if not sentence or not sentence.strip():
+        return False
+    if has_ellipsis(sentence):
+        return False
+    quote = _strip_tail(normalize(sentence))
+    if not quote:
+        return False
+    segments = [normalize(s) for s in _segments(article_text)]
+    for i in range(len(segments)):
+        joined = segments[i]
+        if _strip_tail(joined) == quote:
+            return True
+        for j in range(i + 1, len(segments)):
+            joined = f"{joined} {segments[j]}"
+            if _strip_tail(joined) == quote:
+                return True
+            if len(joined) > len(quote):  # further joins only grow; stop early
+                break
+    return False
+
+
+def value_grounded(claim: Claim) -> bool:
+    """Every CVE id and every numeric token in the claim value must appear in the
+    supporting sentence. Tokens are compared whole, not as substrings, so value
+    "5.3" does not match a sentence that says "8.5.3". This stops the model from
+    pinning a fabricated version or a changed CVE digit onto a real sentence."""
+    sentence_tokens = set(_NUM_TOKEN.findall(normalize(claim.supporting_sentence)))
+    sentence_cves = set(extract_cves(claim.supporting_sentence))
+    for cve in extract_cves(claim.value):
+        if cve not in sentence_cves:
+            return False
+    for token in _NUM_TOKEN.findall(normalize(claim.value)):
+        if token not in sentence_tokens:
+            return False
+    return True
+
+
+def value_contradicts(claim: Claim) -> bool:
+    """For the two fields an analyst acts on (exploitation and patch status), a
+    stated fact must agree with its sentence on negation: the value negates if
+    and only if the sentence does. This catches value "exploited" placed next to
+    a sentence that says "was not exploited." Stated uncertainty is exempt."""
+    if claim.field not in (ClaimField.EXPLOITATION_STATUS, ClaimField.PATCH_STATUS):
+        return False
+    if claim.label not in (ClaimLabel.FACT_ATTRIBUTED, ClaimLabel.FACT_UNATTRIBUTED):
+        return False
+    sentence_neg = bool(_NEG.search(normalize(claim.supporting_sentence)))
+    value_neg = bool(_NEG.search(normalize(claim.value)))
+    return sentence_neg != value_neg
+
+
+def attribution_grounded(claim: Claim, article_text: str) -> bool:
+    """An attributed fact must name its source, and that source must appear as a
+    whole word in the sentence or the article (so "ESET" does not match "reset").
+    A source under three characters, or made only of stopwords, is not real."""
+    if claim.label is not ClaimLabel.FACT_ATTRIBUTED:
+        return True
+    source = normalize(claim.attributed_to or "").strip()
+    if len(source) < 3:
+        return False
+    if all(word in _STOPWORDS for word in source.split()):
+        return False
+    pattern = re.compile(rf"\b{re.escape(source)}\b")
+    return bool(
+        pattern.search(normalize(claim.supporting_sentence))
+        or pattern.search(normalize(article_text))
+    )
+
+
+def cve_verified(claim: Claim, article_cve_ids: set[str]) -> bool:
+    """A CVE named in the claim value must be one the code already linked to this
+    article. The model never introduces a CVE id on its own."""
+    linked = {c.upper() for c in article_cve_ids}
+    return all(cve in linked for cve in extract_cves(claim.value))
+
+
+# ---------------------------------------------------------------------------
+# The filter.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ProcessedClaim:
+    claim: Claim
+    status: str  # "kept" or "dropped"
+    reason: str | None  # drop reason when dropped, else None
+
+
+def _drop_reason(claim: Claim, article_text: str, article_cve_ids: set[str]) -> str | None:
+    """The first rule that rejects the claim, or None if it survives. Order
+    matters: label first (cheap and decisive), then grounding from the sentence
+    outward to the value, attribution and CVE."""
+    if claim.label is ClaimLabel.SPECULATION:
+        return "speculation"
+    if not sentence_grounded(claim.supporting_sentence, article_text):
+        return "ungrounded"
+    if not value_grounded(claim):
+        return "value_ungrounded"
+    if value_contradicts(claim):
+        return "value_contradicts"
+    if not attribution_grounded(claim, article_text):
+        return "attribution_ungrounded"
+    if not cve_verified(claim, article_cve_ids):
+        return "cve_unverified"
+    return None
+
+
+def process_claims(
+    extraction: ClaimExtraction,
+    article_text: str,
+    article_cve_ids: set[str],
+) -> list[ProcessedClaim]:
+    """Apply every rule to each claim. Returns one ProcessedClaim per input
+    claim, kept or dropped with a reason, in the model's original order."""
+    out: list[ProcessedClaim] = []
+    for claim in extraction.claims:
+        reason = _drop_reason(claim, article_text, article_cve_ids)
+        out.append(ProcessedClaim(claim, "dropped" if reason else "kept", reason))
+    return out

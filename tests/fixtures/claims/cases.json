@@ -1,0 +1,171 @@
+[
+  {
+    "name": "kept_fact_attributed",
+    "article_text": "Acme Security disclosed a flaw in a popular networking appliance on Tuesday. Researchers at Acme Security said the vulnerability, tracked as CVE-2026-20001, allows unauthenticated remote code execution.",
+    "article_cves": ["CVE-2026-20001"],
+    "claim": {
+      "field": "impact",
+      "value": "unauthenticated remote code execution",
+      "supporting_sentence": "Researchers at Acme Security said the vulnerability, tracked as CVE-2026-20001, allows unauthenticated remote code execution.",
+      "label": "fact_attributed",
+      "attributed_to": "Acme Security"
+    },
+    "expect": {"status": "kept", "reason": null}
+  },
+  {
+    "name": "kept_curly_vs_straight_quotes",
+    "article_text": "The vendor called it a “critical” issue affecting FortiOS 7.4.",
+    "article_cves": ["CVE-2026-20002"],
+    "claim": {
+      "field": "affected_product",
+      "value": "FortiOS 7.4",
+      "supporting_sentence": "The vendor called it a \"critical\" issue affecting FortiOS 7.4.",
+      "label": "fact_unattributed",
+      "attributed_to": null
+    },
+    "expect": {"status": "kept", "reason": null}
+  },
+  {
+    "name": "kept_whitespace_and_linebreak_differences",
+    "article_text": "Patches are available for\naffected  versions, the advisory notes.",
+    "article_cves": ["CVE-2026-20003"],
+    "claim": {
+      "field": "patch_status",
+      "value": "patches available",
+      "supporting_sentence": "Patches are available for affected versions, the advisory notes.",
+      "label": "fact_unattributed",
+      "attributed_to": null
+    },
+    "expect": {"status": "kept", "reason": null}
+  },
+  {
+    "name": "kept_stated_uncertainty_labeled_unconfirmed",
+    "article_text": "It is not yet confirmed whether the flaw has been exploited in the wild, the report said.",
+    "article_cves": ["CVE-2026-20004"],
+    "claim": {
+      "field": "exploitation_status",
+      "value": "possible exploitation, unconfirmed",
+      "supporting_sentence": "It is not yet confirmed whether the flaw has been exploited in the wild, the report said.",
+      "label": "stated_uncertainty",
+      "attributed_to": null
+    },
+    "expect": {"status": "kept", "reason": null}
+  },
+  {
+    "name": "drop_speculation_even_when_grounded",
+    "article_text": "This could be the worst breach of the decade if attackers weaponize it.",
+    "article_cves": ["CVE-2026-20005"],
+    "claim": {
+      "field": "impact",
+      "value": "worst breach of the decade",
+      "supporting_sentence": "This could be the worst breach of the decade if attackers weaponize it.",
+      "label": "speculation",
+      "attributed_to": null
+    },
+    "expect": {"status": "dropped", "reason": "speculation"}
+  },
+  {
+    "name": "drop_exact_fabrication",
+    "article_text": "The company has not observed any exploitation of the issue.",
+    "article_cves": ["CVE-2026-20006"],
+    "claim": {
+      "field": "exploitation_status",
+      "value": "active exploitation in the wild",
+      "supporting_sentence": "The company confirmed active exploitation in the wild.",
+      "label": "fact_attributed",
+      "attributed_to": "the company"
+    },
+    "expect": {"status": "dropped", "reason": "ungrounded"}
+  },
+  {
+    "name": "drop_negation_flip_in_quote",
+    "article_text": "Researchers said the vulnerability was not exploited before the patch shipped.",
+    "article_cves": ["CVE-2026-20007"],
+    "claim": {
+      "field": "exploitation_status",
+      "value": "exploited before patch",
+      "supporting_sentence": "Researchers said the vulnerability was exploited before the patch shipped.",
+      "label": "fact_attributed",
+      "attributed_to": "Researchers"
+    },
+    "expect": {"status": "dropped", "reason": "ungrounded"}
+  },
+  {
+    "name": "drop_changed_version",
+    "article_text": "The issue affects Confluence 8.5.3 and earlier releases.",
+    "article_cves": ["CVE-2026-20008"],
+    "claim": {
+      "field": "affected_versions",
+      "value": "Confluence 9.5.3",
+      "supporting_sentence": "The issue affects Confluence 8.5.3 and earlier releases.",
+      "label": "fact_unattributed",
+      "attributed_to": null
+    },
+    "expect": {"status": "dropped", "reason": "value_ungrounded"}
+  },
+  {
+    "name": "drop_changed_cve_digit",
+    "article_text": "Tracked as CVE-2026-30044, the bug is rated high severity.",
+    "article_cves": ["CVE-2026-30044"],
+    "claim": {
+      "field": "cve_id",
+      "value": "CVE-2026-30045",
+      "supporting_sentence": "Tracked as CVE-2026-30044, the bug is rated high severity.",
+      "label": "fact_unattributed",
+      "attributed_to": null
+    },
+    "expect": {"status": "dropped", "reason": "value_ungrounded"}
+  },
+  {
+    "name": "drop_quote_stitched_from_two_sentences",
+    "article_text": "The flaw is remotely exploitable. Admins should update immediately. Patches shipped last week.",
+    "article_cves": ["CVE-2026-20010"],
+    "claim": {
+      "field": "impact",
+      "value": "remotely exploitable",
+      "supporting_sentence": "The flaw is remotely exploitable. Patches shipped last week.",
+      "label": "fact_unattributed",
+      "attributed_to": null
+    },
+    "expect": {"status": "dropped", "reason": "ungrounded"}
+  },
+  {
+    "name": "drop_quote_with_ellipsis",
+    "article_text": "The vendor said exploitation requires local access and a valid account.",
+    "article_cves": ["CVE-2026-20011"],
+    "claim": {
+      "field": "initial_access",
+      "value": "local access",
+      "supporting_sentence": "The vendor said exploitation requires local access ... and a valid account.",
+      "label": "fact_attributed",
+      "attributed_to": "the vendor"
+    },
+    "expect": {"status": "dropped", "reason": "ungrounded"}
+  },
+  {
+    "name": "drop_cve_not_linked_to_article",
+    "article_text": "The advisory also references CVE-2026-40099 for background context.",
+    "article_cves": ["CVE-2026-40001"],
+    "claim": {
+      "field": "cve_id",
+      "value": "CVE-2026-40099",
+      "supporting_sentence": "The advisory also references CVE-2026-40099 for background context.",
+      "label": "fact_unattributed",
+      "attributed_to": null
+    },
+    "expect": {"status": "dropped", "reason": "cve_unverified"}
+  },
+  {
+    "name": "drop_fact_attributed_with_fabricated_source",
+    "article_text": "The vulnerability allows privilege escalation, according to the advisory.",
+    "article_cves": ["CVE-2026-20013"],
+    "claim": {
+      "field": "impact",
+      "value": "privilege escalation",
+      "supporting_sentence": "The vulnerability allows privilege escalation, according to the advisory.",
+      "label": "fact_attributed",
+      "attributed_to": "Mandiant"
+    },
+    "expect": {"status": "dropped", "reason": "attribution_ungrounded"}
+  }
+]
