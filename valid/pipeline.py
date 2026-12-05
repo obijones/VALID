@@ -15,6 +15,7 @@ from .carver import Inputs, score_item
 from .config import Config
 from .criticality import classify
 from .enrich import enrich_epss, enrich_nvd, load_nvd
+from .titles import condense_title
 
 log = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ def facts_for(conn: sqlite3.Connection, inp: Inputs, cfg: Config) -> dict[str, A
     kev, nvd, cv = inp.kev, inp.nvd, inp.cvss
     title = (kev or {}).get("vulnerability_name")
     if not title and nvd and nvd.description:
-        title = nvd.description.split(". ")[0][:160]
+        title = condense_title(nvd.description, inp.classification.product_text)
     articles = [
         {
             "source": names.get(a["source_id"], a["source_id"]),
