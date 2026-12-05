@@ -55,8 +55,9 @@ export NVD_API_KEY="your-key"
 ## Run
 
 ```bash
-valid run                       # collect, enrich, score, report (last 30 days)
-valid -v run --days 7           # verbose, items first seen in the last 7 days
+valid run                       # collect, enrich, score, report (last 24 hours)
+valid run --days 2              # a Monday run, covering the weekend
+valid -v run --days 7           # verbose, items active in the last 7 days
 valid collect --source thehackernews
 valid score --days 0            # score any not-yet-assessed items (0 = no date filter)
 valid report --out reports
@@ -95,7 +96,9 @@ overrides:
   CVE-2026-33333: Edge and perimeter
 ```
 
-Then run `valid score --days 0`. The report shows the tier change.
+An override applies the next time a CVE is scored. Because each CVE is scored
+once, add overrides before an item is first scored; an override added after a
+CVE was already scored does not change its stored assessment.
 
 Adding keywords to a category fixes the same product for future CVEs. Keywords
 match as whole words, so `nas` does not match `nasdaq`.
