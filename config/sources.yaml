@@ -53,13 +53,13 @@ sources:
       fetch_full_text: true
       max_items: 40
 
-  # ---- Ready to enable once you confirm the feed URL ----
+  # ---- Feed URLs verified 2026-12-05 (valid RSS 2.0, live content) ----
 
   - id: gbhackers
     name: GBHackers
     type: rss
-    url: https://gbhackers.com/feed/   # verify before enabling
-    enabled: false
+    url: https://gbhackers.com/feed/
+    enabled: true
     reliability: null
     options:
       fetch_full_text: true
@@ -68,18 +68,20 @@ sources:
   - id: darkreading
     name: Dark Reading
     type: rss
-    url: https://www.darkreading.com/rss.xml   # verify before enabling
-    enabled: false
+    url: https://www.darkreading.com/rss.xml
+    enabled: true
     reliability: null
     options:
-      fetch_full_text: true
+      # Verified 2026-12-05: article pages return HTTP 403 to automated fetches,
+      # so full text is off and the RSS summary is used instead.
+      fetch_full_text: false
       max_items: 40
 
   - id: cisa-advisories
     name: CISA Cybersecurity Advisories
     type: rss
-    url: https://www.cisa.gov/cybersecurity-advisories/all.xml   # verify before enabling
-    enabled: false
+    url: https://www.cisa.gov/cybersecurity-advisories/all.xml
+    enabled: true
     reliability: A
     options:
       fetch_full_text: true
