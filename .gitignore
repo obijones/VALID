@@ -7,3 +7,6 @@ __pycache__/
 data/
 reports/
 .pytest_cache/
+
+# Internal handoff notes: kept local, not published to the public repo.
+HANDOFF.md
