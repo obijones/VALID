@@ -25,6 +25,8 @@ collect  ->  enrich  ->  score  ->  report
 - **enrich**: National Vulnerability Database (NVD) API 2.0 for description,
   Common Vulnerability Scoring System (CVSS) vector, reference tags (Patch,
   Mitigation, Exploit, Vendor Advisory), and affected product names (CPE).
+  For CVEs the NVD has not scored yet, CISA Vulnrichment is a fallback CVSS
+  source, with the report recording that the vector did not come from the NVD.
   FIRST Exploit Prediction Scoring System (EPSS) for exploitation likelihood.
 - **score**: classifies the product into a role category
   (`config/criticality.yaml`), then applies `config/carver_rubric.yaml`.
@@ -39,7 +41,7 @@ collect  ->  enrich  ->  score  ->  report
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 42 offline tests, no network needed
+pytest                      # 111 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
@@ -117,7 +119,7 @@ name to `VALID_SOURCE_TYPES` in `config.py`.
   and no fear, uncertainty, and doubt (FUD) filtering yet.
 - The essential elements of information (EEI) paragraphs are a placeholder.
 - NVD analysis lags for new CVEs. Items in that state are flagged and their
-  defaults are marked low confidence. Adding CISA Vulnrichment as a fallback
-  source of CVSS data is a good next step.
+  defaults are marked low confidence. CISA Vulnrichment now supplies a fallback
+  CVSS vector for these when it has one, though its coverage is partial.
 - Some news sites block automated full-text fetches. When that happens the
   RSS summary is used, which may leave out CVE IDs that are only in the body.

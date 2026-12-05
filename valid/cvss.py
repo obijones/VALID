@@ -26,6 +26,7 @@ class Cvss:
     availability: str | None
     scope_changed: bool
     source: str | None = None             # who published the metric
+    origin: str | None = None             # which feed supplied it: "nvd" or "vulnrichment"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -44,7 +45,12 @@ def _split(vector: str) -> tuple[str, dict[str, str]]:
     return version, metrics
 
 
-def parse_vector(vector: str, base_score: float | None = None, source: str | None = None) -> Cvss:
+def parse_vector(
+    vector: str,
+    base_score: float | None = None,
+    source: str | None = None,
+    origin: str | None = None,
+) -> Cvss:
     version, m = _split(vector)
     if version.startswith("3"):
         return Cvss(
@@ -60,6 +66,7 @@ def parse_vector(vector: str, base_score: float | None = None, source: str | Non
             availability=_IMPACT.get(m.get("A", "")),
             scope_changed=m.get("S") == "C",
             source=source,
+            origin=origin,
         )
     if version.startswith("4"):
         subsequent = [m.get(k, "N") for k in ("SC", "SI", "SA")]
@@ -77,5 +84,6 @@ def parse_vector(vector: str, base_score: float | None = None, source: str | Non
             availability=_IMPACT.get(m.get("VA", "")),
             scope_changed=any(v in ("H", "L") for v in subsequent),
             source=source,
+            origin=origin,
         )
     raise ValueError(f"Unsupported CVSS version {version}")

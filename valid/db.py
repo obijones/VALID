@@ -214,11 +214,29 @@ def _m004_llm_tables(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m005_vulnrichment(conn: sqlite3.Connection) -> None:
+    """Defect 6: CISA Vulnrichment as a fallback CVSS source for CVEs the NVD has
+    not finished analyzing. One row per CVE we have looked up, mirroring the nvd
+    table: found=0 caches a 404 so we do not refetch every run, and the raw CVE
+    JSON 5.0 record is kept so the parse can improve without a refetch."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS vulnrichment (
+            cve_id      TEXT PRIMARY KEY,
+            fetched_at  TEXT NOT NULL,
+            found       INTEGER NOT NULL,
+            raw_json    TEXT
+        );
+        """
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
     _m003_article_feed_hash,
     _m004_llm_tables,
+    _m005_vulnrichment,
 ]
 
 
@@ -429,6 +447,19 @@ def save_nvd(conn: sqlite3.Connection, cve_id: str, raw: dict[str, Any] | None) 
 
 def get_nvd(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM nvd WHERE cve_id = ?", (cve_id,)).fetchone()
+
+
+def save_vulnrichment(conn: sqlite3.Connection, cve_id: str, raw: dict[str, Any] | None) -> None:
+    conn.execute(
+        """INSERT INTO vulnrichment (cve_id, fetched_at, found, raw_json) VALUES (?, ?, ?, ?)
+           ON CONFLICT(cve_id) DO UPDATE SET fetched_at = excluded.fetched_at,
+               found = excluded.found, raw_json = excluded.raw_json""",
+        (cve_id, utcnow(), 1 if raw else 0, json.dumps(raw) if raw else None),
+    )
+
+
+def get_vulnrichment(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM vulnrichment WHERE cve_id = ?", (cve_id,)).fetchone()
 
 
 def save_epss(
