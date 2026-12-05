@@ -499,6 +499,15 @@ def save_assessment(conn: sqlite3.Connection, assessment: dict[str, Any]) -> Non
     )
 
 
+def has_assessment(conn: sqlite3.Connection, cve_id: str) -> bool:
+    """True if this CVE has ever been scored. The pipeline scores each CVE once
+    (owner decision) and uses this to skip ones already scored on a later run."""
+    row = conn.execute(
+        "SELECT 1 FROM assessments WHERE cve_id = ? LIMIT 1", (cve_id,)
+    ).fetchone()
+    return row is not None
+
+
 def latest_assessments(conn: sqlite3.Connection, since: str | None = None) -> list[dict[str, Any]]:
     # Drop any CVE the NVD has since withdrawn (vulnStatus 'Rejected'), unless KEV
     # still lists it, so a stale pre-rejection assessment never reaches the report.

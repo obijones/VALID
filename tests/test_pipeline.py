@@ -63,18 +63,40 @@ def test_pending_item_flags_and_defaults(cfg, conn, client):
     assert a["tier"] == "Prioritize"
 
 
-def test_rescore_records_change_and_report(cfg, conn, client, tmp_path):
+def test_report_rendering(cfg, conn, client, tmp_path):
     _run(cfg, conn, client)
-    cfg.criticality["overrides"] = {PENDING_CVE: "Edge and perimeter"}
-    scored = {a["cve_id"]: a for a in run_scoring(conn, cfg, item_ids(conn, None))}
-    a = scored[PENDING_CVE]
-    assert a["tier"] == "Act now"
-    assert a["previous"]["tier"] == "Prioritize"
-
     out = write_reports(db.latest_assessments(conn), cfg.rubric, tmp_path)
     index = (out / "index.md").read_text()
     assert index.index(EDGE_CVE) < index.index(LIB_CVE)   # Act now sorts first
-    assert "tier changed from Prioritize" in index
     item = (out / "items" / f"{EDGE_CVE}.md").read_text()
     assert "Criticality assumes the affected product is deployed." in item
     assert "—" not in index + item                    # no em-dashes
+
+
+def test_scored_cve_is_not_rescored(cfg, conn, client):
+    # Owner decision: a CVE is scored once and not re-scored on a later run.
+    _, scored = _run(cfg, conn, client)
+    assert scored[PENDING_CVE]["tier"] == "Prioritize"
+    # An override that would flip the tier has no effect once the CVE is scored.
+    cfg.criticality["overrides"] = {PENDING_CVE: "Edge and perimeter"}
+    rescored = {a["cve_id"]: a for a in run_scoring(conn, cfg, item_ids(conn, None))}
+    assert PENDING_CVE not in rescored                    # skipped, not re-scored
+    latest = {a["cve_id"]: a for a in db.latest_assessments(conn)}
+    assert latest[PENDING_CVE]["tier"] == "Prioritize"    # stored assessment unchanged
+    n = conn.execute(
+        "SELECT COUNT(*) FROM assessments WHERE cve_id = ?", (PENDING_CVE,)
+    ).fetchone()[0]
+    assert n == 1                                         # one row, not a new one
+
+
+def test_new_cve_on_a_later_run_is_scored(cfg, conn, client):
+    _run(cfg, conn, client)
+    new = "CVE-2026-55555"
+    conn.execute(
+        "INSERT INTO items (cve_id, first_seen, origins, last_activity) VALUES (?,?,?,?)",
+        (new, db.utcnow(), '["testfeed"]', db.utcnow()),
+    )
+    conn.commit()
+    scored = {a["cve_id"]: a for a in run_scoring(conn, cfg, item_ids(conn, None))}
+    assert new in scored                                  # not yet assessed: scored now
+    assert EDGE_CVE not in scored                         # already scored: skipped

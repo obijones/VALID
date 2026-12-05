@@ -31,7 +31,8 @@ collect  ->  enrich  ->  score  ->  report
 - **score**: classifies the product into a role category
   (`config/criticality.yaml`), then applies `config/carver_rubric.yaml`.
   Every dimension records its score, the rule that fired, the evidence, and a
-  confidence level. Every run is kept, so score and tier changes show up.
+  confidence level. Each CVE is scored once, when first seen; later runs leave
+  an existing assessment unchanged and only score CVEs not yet assessed.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
   one Markdown file per CVE, and `assessments.json`.
 
@@ -41,7 +42,7 @@ collect  ->  enrich  ->  score  ->  report
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 121 offline tests, no network needed
+pytest                      # 123 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
@@ -57,7 +58,7 @@ export NVD_API_KEY="your-key"
 valid run                       # collect, enrich, score, report (last 30 days)
 valid -v run --days 7           # verbose, items first seen in the last 7 days
 valid collect --source thehackernews
-valid score --days 0            # rescore everything (0 = no date filter)
+valid score --days 0            # score any not-yet-assessed items (0 = no date filter)
 valid report --out reports
 ```
 
