@@ -67,6 +67,20 @@ def wrap_untrusted(text: str) -> str:
     return f"<{_DELIM}>\n{safe}\n</{_DELIM}>"
 
 
+def system_blocks(system: str) -> list[dict[str, Any]]:
+    """The frozen system prompt as a cached block. Keep nothing volatile here, or
+    the cached prefix is invalidated. Short prompts fall below the minimum
+    cacheable size and simply will not cache; that is not an error."""
+    return [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+
+
+def user_content(instructions: str, untrusted: str | None) -> str:
+    """Task instructions, with any untrusted article text wrapped as data."""
+    if untrusted is None:
+        return instructions
+    return f"{instructions}\n\n{wrap_untrusted(untrusted)}"
+
+
 def output_format_for(schema: type[BaseModel]) -> dict[str, Any]:
     """Turn a Pydantic model into an output_config.format value. Reuses the SDK's
     own strict-schema helper so both lanes send the identical schema; falls back
@@ -122,17 +136,6 @@ class Client:
 
     # ---- request building ----
 
-    def _system_blocks(self, system: str) -> list[dict[str, Any]]:
-        # Cache the frozen system prompt. Keep nothing volatile here, or the
-        # cached prefix is invalidated. Short prompts fall below the minimum
-        # cacheable size and simply will not cache; that is not an error.
-        return [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
-
-    def _user_content(self, instructions: str, untrusted: str | None) -> str:
-        if untrusted is None:
-            return instructions
-        return f"{instructions}\n\n{wrap_untrusted(untrusted)}"
-
     # ---- fast lane ----
 
     def run(
@@ -155,8 +158,8 @@ class Client:
             )
             return self._deferred(task, lane, "budget")
 
-        content = self._user_content(instructions, untrusted)
-        sys_blocks = self._system_blocks(system)
+        content = user_content(instructions, untrusted)
+        sys_blocks = system_blocks(system)
         fmt = output_format_for(schema)
         try:
             return self._call_chain(task, lane, spec, sys_blocks, content, fmt, schema)
