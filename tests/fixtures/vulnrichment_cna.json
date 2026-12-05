@@ -1,0 +1,90 @@
+{
+  "dataType": "CVE_RECORD",
+  "cveMetadata": {
+    "cveId": "CVE-2024-3400"
+  },
+  "containers": {
+    "cna": {
+      "providerMetadata": {
+        "orgId": "d6c1279f-00f6-4ef7-9217-f89ffe703ec0",
+        "shortName": "palo_alto",
+        "dateUpdated": "2024-04-19T22:27:27.179Z"
+      },
+      "metrics": [
+        {
+          "format": "CVSS",
+          "cvssV3_1": {
+            "scope": "CHANGED",
+            "version": "3.1",
+            "baseScore": 10,
+            "attackVector": "NETWORK",
+            "baseSeverity": "CRITICAL",
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+            "integrityImpact": "HIGH",
+            "userInteraction": "NONE",
+            "attackComplexity": "LOW",
+            "availabilityImpact": "HIGH",
+            "privilegesRequired": "NONE",
+            "confidentialityImpact": "HIGH"
+          },
+          "scenarios": [
+            {
+              "lang": "en",
+              "value": "GENERAL"
+            }
+          ]
+        }
+      ]
+    },
+    "adp": [
+      {
+        "providerMetadata": {
+          "orgId": "af854a3a-2127-422b-91ae-364da2661108",
+          "shortName": "CVE",
+          "dateUpdated": "2024-08-01T20:12:06.667Z"
+        },
+        "metrics": null
+      },
+      {
+        "providerMetadata": {
+          "orgId": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+          "shortName": "CISA-ADP",
+          "dateUpdated": "2024-05-01T15:37:18.613Z"
+        },
+        "metrics": [
+          {
+            "other": {
+              "type": "ssvc",
+              "content": {
+                "id": "CVE-2024-3400",
+                "role": "CISA Coordinator",
+                "options": [
+                  {
+                    "Exploitation": "active"
+                  },
+                  {
+                    "Automatable": "yes"
+                  },
+                  {
+                    "Technical Impact": "total"
+                  }
+                ],
+                "version": "2.0.3",
+                "timestamp": "2024-04-17T04:00:13.543064Z"
+              }
+            }
+          },
+          {
+            "other": {
+              "type": "kev",
+              "content": {
+                "dateAdded": "2024-04-12",
+                "reference": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog?field_cve=CVE-2024-3400"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

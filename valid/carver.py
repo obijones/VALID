@@ -47,10 +47,14 @@ class Inputs:
     nvd: NvdInfo | None
     epss: dict[str, Any] | None
     classification: Classification
+    # A CVSS vector from CISA Vulnrichment, used only when NVD has none (defect 6).
+    fallback_cvss: Cvss | None = None
 
     @property
     def cvss(self) -> Cvss | None:
-        return self.nvd.cvss if self.nvd else None
+        if self.nvd and self.nvd.cvss:
+            return self.nvd.cvss
+        return self.fallback_cvss
 
     @property
     def kev_listed(self) -> bool:
@@ -269,8 +273,14 @@ def score_item(inp: Inputs, rubric: dict[str, Any]) -> dict[str, Any]:
         )
     elif not inp.nvd.analyzed:
         flags.append(f"NVD status '{inp.nvd.status}'; scores may change after analysis")
-    if inp.cvss is None:
+    cv = inp.cvss
+    if cv is None:
         flags.append("No CVSS vector; Accessibility and Effect use defaults")
+    elif cv.origin == "vulnrichment":
+        flags.append(
+            f"CVSS from CISA Vulnrichment ({cv.source}); NVD has not published a vector, "
+            "so Accessibility and Effect may change after NVD analysis"
+        )
     low = [d.dimension for d in dims if d.confidence == "low"]
     if low:
         flags.append("Low-confidence dimensions: " + ", ".join(low))
