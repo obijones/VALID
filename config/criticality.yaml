@@ -188,7 +188,7 @@ categories:
       - fusion middleware
 
   - name: Collaboration and messaging servers
-    examples: Mail servers, file-sharing platforms
+    examples: Mail servers, file-sharing platforms, network-attached storage
     criticality_low: 7
     criticality_high: 7
     recognizability: 7
@@ -210,6 +210,49 @@ categories:
       - micollab
       - mivoice
       - unified communications
+      # Network-attached storage is a file-sharing platform by deployed role, so
+      # it is scored here (Criticality 7) rather than as a consumer device (3).
+      # The 'nas' keyword was moved here from the consumer-devices row.
+      - nas
+      - synology
+      - diskstation
+      - qnap
+      - terramaster
+      - truenas
+      - readynas
+
+  - name: Web applications and content management systems
+    examples: WordPress, Drupal, Adobe Experience Manager, GeoServer
+    # Role sits between developer libraries and components (5 to 7) and
+    # collaboration and messaging servers (7): a content management system or web
+    # application host runs business or public web services, a moderate role when
+    # deployed. Recognizability 8 because web platforms are trivially fingerprinted
+    # from HTTP responses and favicon hashes, more discoverable than mail servers
+    # (7) and below dedicated edge appliances (9). Criticality counts role only,
+    # not internet exposure (that is Accessibility and Recognizability).
+    criticality_low: 5
+    criticality_high: 7
+    recognizability: 8
+    keywords:
+      - wordpress
+      - drupal
+      - joomla
+      - typo3
+      - geoserver
+      - roller
+      - optimizely
+      - sitecore
+      - liferay
+      - experience manager
+      - magento
+      - adobe commerce
+      - kentico
+      - dotnetnuke
+      - sitefinity
+      - craft cms
+      - umbraco
+      - silverstripe
+      - concrete5
 
   - name: Operating systems and browsers
     examples: Windows, Linux kernel, Chrome
@@ -253,6 +296,8 @@ categories:
       - struts
       - jackson
       - apache commons
+      - pear
+      - yii
 
   - name: Desktop and consumer software
     examples: Media players, utilities
@@ -286,4 +331,3 @@ categories:
       - hikvision
       - dahua
       - iot
-      - nas

@@ -55,3 +55,21 @@ def test_network_gear_is_edge_not_consumer_or_desktop(cfg):
     assert _category_of(cfg, "mikrotik", "routeros") == "Edge and perimeter"
     assert _category_of(cfg, "juniper", "screenos") == "Edge and perimeter"
     assert _category_of(cfg, "hewlett", "session smart") == "Edge and perimeter"
+
+
+def test_content_management_systems_have_their_own_category(cfg):
+    for vendor, product in (("drupal", "core"), ("wordpress", "core"), ("osgeo", "geoserver")):
+        assert _category_of(cfg, vendor, product) == "Web applications and content management systems"
+
+
+def test_network_attached_storage_is_a_file_sharing_platform(cfg):
+    # NAS is scored as collaboration (file sharing, Criticality 7), not a consumer device.
+    assert _category_of(cfg, "synology", "diskstation") == "Collaboration and messaging servers"
+    assert _category_of(cfg, "qnap", "qts") == "Collaboration and messaging servers"
+
+
+def test_library_referenced_by_a_cms_is_not_miscategorised_as_a_cms(cfg):
+    # The KEV text for these components mentions a CMS as a downstream user; the
+    # strong product-name match must keep them in developer libraries.
+    assert _category_of(cfg, "pear", "archive_tar") == "Developer libraries and components"
+    assert _category_of(cfg, "yiiframework", "yii") == "Developer libraries and components"

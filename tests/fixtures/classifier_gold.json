@@ -454,5 +454,165 @@
   "vulnerabilityName": "Hikvision Improper Input Validation",
   "shortDescription": "A command injection vulnerability in the web server of some Hikvision product. Due to the insufficient input validation.",
   "expected": "Consumer devices and Internet of Things"
+ },
+ {
+  "cveID": "CVE-2018-7600",
+  "vendorProject": "Drupal",
+  "product": "Drupal Core",
+  "vulnerabilityName": "Drupal Core Remote Code Execution Vulnerability",
+  "shortDescription": "Drupal Core contains a remote code execution vulnerability that could allow an attacker to exploit multiple attack vectors on a Drupal site, resulting in complete site compromise.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2026-119977",
+  "vendorProject": "WordPress",
+  "product": "WordPress Core",
+  "vulnerabilityName": "WordPress WordPress Core Time-of-check Time-of-use (TOCTOU) Race Condition Vulnerability",
+  "shortDescription": "WordPress WordPress Core contains a time-of-check time-of-use (TOCTOU) race condition vulnerability that could allow unauthenticated attackers to execute code on the server during the upgrade window. This is due to predictable, web-accessible staging paths used during full-package core upgrades.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2026-125160",
+  "vendorProject": "TYPO3",
+  "product": "TYPO3 CMS",
+  "vulnerabilityName": "TYPO3 CMS Information Disclosure Vulnerability",
+  "shortDescription": "TYPO3 CMS contains a generation of error message containing sensitive information vulnerability that could allow an unauthenticated remote attacker to disclose upload storage paths and determine the public URL of attacker-uploaded files, potentially enabling cross-site scripting under affected configurations.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2024-36401",
+  "vendorProject": "OSGeo",
+  "product": "GeoServer",
+  "vulnerabilityName": "OSGeo GeoServer GeoTools Eval Injection Vulnerability",
+  "shortDescription": "OSGeo GeoServer GeoTools contains an improper neutralization of directives in dynamically evaluated code vulnerability due to unsafely evaluating property names as XPath expressions. This allows unauthenticated attackers to conduct remote code execution via specially crafted input.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2026-129448",
+  "vendorProject": "Apache",
+  "product": "Roller",
+  "vulnerabilityName": "Apache Roller Deserialization of Untrusted Data Vulnerability",
+  "shortDescription": "Apache Roller contains a deserialization of untrusted data vulnerability that allows an unauthenticated remote attacker to execute arbitrary code via the XML-RPC endpoint, which accepts and deserializes vendor extension types before authentication. This CVE covers the same underlying vulnerability as CVE-2026-82384 but applies to a broader range of affected versions.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2023-23752",
+  "vendorProject": "Joomla!",
+  "product": "Joomla!",
+  "vulnerabilityName": "Joomla! Improper Access Control Vulnerability",
+  "shortDescription": "Joomla! contains an improper access control vulnerability that allows unauthorized access to webservice endpoints.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2022-24086",
+  "vendorProject": "Adobe",
+  "product": "Commerce and Magento Open Source",
+  "vulnerabilityName": "Adobe Commerce and Magento Open Source Improper Input Validation Vulnerability",
+  "shortDescription": "Adobe Commerce and Magento Open Source contain an improper input validation vulnerability which can allow for arbitrary code execution.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2019-9874",
+  "vendorProject": "Sitecore",
+  "product": "CMS and Experience Platform (XP)",
+  "vulnerabilityName": "Sitecore CMS and Experience Platform (XP) Deserialization Vulnerability",
+  "shortDescription": "Sitecore CMS and Experience Platform (XP) contain a deserialization vulnerability in the Sitecore.Security.AntiCSRF module that allows an unauthenticated attacker to execute arbitrary code by sending a serialized .NET object in the HTTP POST parameter __CSRFTOKEN.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2020-7961",
+  "vendorProject": "Liferay",
+  "product": "Liferay Portal",
+  "vulnerabilityName": "Liferay Portal Deserialization of Untrusted Data Vulnerability",
+  "shortDescription": "Liferay Portal contains a deserialization of untrusted data vulnerability that allows remote attackers to execute code via JSON web services.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2025-2747",
+  "vendorProject": "Kentico",
+  "product": "Xperience CMS",
+  "vulnerabilityName": "Kentico Xperience CMS Authentication Bypass Using an Alternate Path or Channel Vulnerability",
+  "shortDescription": "Kentico Xperience CMS contains an authentication bypass using an alternate path or channel vulnerability that could allow an attacker to control administrative objects.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2025-23209",
+  "vendorProject": "Craft CMS",
+  "product": "Craft CMS",
+  "vulnerabilityName": "Craft CMS Code Injection Vulnerability",
+  "shortDescription": "Craft CMS contains a code injection vulnerability caused by improper validation of the database backup path, ultimately enabling remote code execution.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2017-9822",
+  "vendorProject": "DotNetNuke (DNN)",
+  "product": "DotNetNuke (DNN)",
+  "vulnerabilityName": "DotNetNuke (DNN) Remote Code Execution Vulnerability",
+  "shortDescription": "DotNetNuke (DNN) contains a vulnerability that may allow for remote code execution via cookie deserialization.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2026-132224",
+  "vendorProject": "Optimizely",
+  "product": "Web Experimentation",
+  "vulnerabilityName": "Optimizely Web Experimentation External Control of Critical State Data Vulnerability",
+  "shortDescription": "Optimizely Web Experimentation contains an external control of critical state data vulnerability in its account signup flow that could allow an attacker to impersonate existing customer users and modify Project JavaScript. Successful exploitation can result in attacker-controlled JavaScript being distributed through Optimizely-hosted assets and executed in browsers visiting affected customer websites.",
+  "expected": "Web applications and content management systems"
+ },
+ {
+  "cveID": "CVE-2024-10441",
+  "vendorProject": "Synology",
+  "product": "DiskStation Manager (DSM)",
+  "vulnerabilityName": "Synology DiskStation Manager (DSM) Improper Encoding or Escaping of Output Vulnerability",
+  "shortDescription": "Synology DSM contains an improper encoding or escaping of output vulnerability in the system plugin daemon in Synology BeeStation OS (BSM) that could allow a remote attacker to execute arbitrary code via unspecified vectors.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2019-7193",
+  "vendorProject": "QNAP",
+  "product": "QTS",
+  "vulnerabilityName": "QNAP QTS Improper Input Validation Vulnerability",
+  "shortDescription": "QNAP QTS contains an improper input validation vulnerability allowing remote attackers to inject code on the system.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2021-28799",
+  "vendorProject": "QNAP",
+  "product": "Network Attached Storage (NAS)",
+  "vulnerabilityName": "QNAP NAS Improper Authorization Vulnerability",
+  "shortDescription": "QNAP NAS running HBS 3 contains an improper authorization vulnerability which can allow remote attackers to log in to a device.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2022-24990",
+  "vendorProject": "TerraMaster",
+  "product": "TerraMaster OS",
+  "vulnerabilityName": "TerraMaster OS Remote Command Execution Vulnerability",
+  "shortDescription": "TerraMaster OS contains a remote command execution vulnerability that allows an unauthenticated user to execute commands on the target endpoint.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2018-14839",
+  "vendorProject": "LG",
+  "product": "N1A1 NAS",
+  "vulnerabilityName": "LG N1A1 NAS Remote Command Execution Vulnerability",
+  "shortDescription": "LG N1A1 NAS 3718.510 is affected by a remote code execution vulnerability.",
+  "expected": "Collaboration and messaging servers"
+ },
+ {
+  "cveID": "CVE-2020-28949",
+  "vendorProject": "PEAR",
+  "product": "Archive_Tar",
+  "vulnerabilityName": "PEAR Archive_Tar Deserialization of Untrusted Data Vulnerability",
+  "shortDescription": "PEAR Archive_Tar allows an unserialization attack because phar: is blocked but PHAR: is not blocked. PEAR stands for PHP Extension and Application Repository and it is an open-source framework and distribution system for reusable PHP components with known usage in third-party products such as Drupal Core and Red Hat Linux.",
+  "expected": "Developer libraries and components"
+ },
+ {
+  "cveID": "CVE-2024-58136",
+  "vendorProject": "Yiiframework",
+  "product": "Yii",
+  "vulnerabilityName": "Yiiframework Yii Improper Protection of Alternate Path Vulnerability",
+  "shortDescription": "Yii Framework contains an improper protection of alternate path vulnerability that may allow a remote attacker to execute arbitrary code. This vulnerability could affect other products that implement Yii, including\u2014but not limited to\u2014Craft CMS, as represented by CVE-2025-32432.",
+  "expected": "Developer libraries and components"
  }
 ]
