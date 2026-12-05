@@ -163,7 +163,9 @@ def enrich_nvd(
         first = False
         try:
             raw = fetch_nvd(client, cve, api_key)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ValueError) as exc:
+            # ValueError covers a 200 response with a non-JSON body (a maintenance
+            # or proxy page), which .json() raises as json.JSONDecodeError.
             log.warning("NVD lookup failed for %s: %s", cve, exc)
             stats["errors"] += 1
             continue
