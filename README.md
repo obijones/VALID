@@ -1,6 +1,6 @@
 # VALID (minimum viable product)
 
-**VALID** — Verified Assessment of Likelihood, Impact, and Damage.
+**VALID** stands for Verified Assessment of Likelihood, Impact, and Damage.
 
 A cyber news aggregator that collects vulnerability reporting, enriches it
 from authoritative sources, and scores each item with a rule-based
@@ -121,9 +121,3 @@ name to `VALID_SOURCE_TYPES` in `config.py`.
   source of CVSS data is a good next step.
 - Some news sites block automated full-text fetches. When that happens the
   RSS summary is used, which may leave out CVE IDs that are only in the body.
-
-## Next stage
-
-Claude extraction on the linked API key (Option A): claim extraction with
-source-sentence grounding checks, FUD labels, clustering for non-CVE stories,
-and the two-paragraph EEI writer.

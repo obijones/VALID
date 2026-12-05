@@ -12,6 +12,8 @@ dependencies = [
     "feedparser>=6.0",
     "PyYAML>=6.0",
     "trafilatura>=1.9",
+    "anthropic>=2.17",
+    "pydantic>=2.9",
 ]
 
 [project.optional-dependencies]
@@ -21,8 +23,12 @@ dev = ["pytest>=8"]
 valid = "valid.cli:main"
 
 [tool.setuptools]
-packages = ["valid", "valid.collectors", "valid.enrich"]
+packages = ["valid", "valid.collectors", "valid.enrich", "valid.llm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning"]
+addopts = "-m 'not live'"
+markers = [
+    "live: hits real network or the real Anthropic API; opt in with -m live. Spends credit and sends data, so it never runs in CI or by default.",
+]

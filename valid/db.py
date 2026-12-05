@@ -157,10 +157,68 @@ def _m003_article_feed_hash(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE articles ADD COLUMN feed_hash TEXT")
 
 
+def _m004_llm_tables(conn: sqlite3.Connection) -> None:
+    """Phase 1: the Claude client layer. llm_usage records what every model call
+    cost; llm_batches and llm_batch_items track Message Batches API work from
+    submission to collection; llm_pending queues model work that could not run
+    (budget paused, credit exhausted, or a refusal that exhausted its fallback
+    chain), so the deterministic stages keep going and nothing is lost."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS llm_usage (
+            id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts                 TEXT NOT NULL,
+            cycle_start        TEXT NOT NULL,
+            task               TEXT NOT NULL,
+            model              TEXT NOT NULL,
+            lane               TEXT NOT NULL,
+            input_tokens       INTEGER NOT NULL DEFAULT 0,
+            output_tokens      INTEGER NOT NULL DEFAULT 0,
+            cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+            cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
+            cost_usd           REAL NOT NULL DEFAULT 0,
+            stop_reason        TEXT,
+            request_id         TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_llm_usage_ts ON llm_usage(ts);
+
+        CREATE TABLE IF NOT EXISTS llm_batches (
+            batch_id          TEXT PRIMARY KEY,
+            task              TEXT NOT NULL,
+            lane              TEXT NOT NULL,
+            submitted_at      TEXT NOT NULL,
+            status            TEXT NOT NULL,
+            request_count     INTEGER NOT NULL,
+            reserved_cost_usd REAL NOT NULL DEFAULT 0,
+            collected_at      TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS llm_batch_items (
+            batch_id   TEXT NOT NULL REFERENCES llm_batches(batch_id),
+            custom_id  TEXT NOT NULL,
+            item_ref   TEXT NOT NULL,
+            status     TEXT NOT NULL,
+            PRIMARY KEY (batch_id, custom_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS llm_pending (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            enqueued_at  TEXT NOT NULL,
+            task         TEXT NOT NULL,
+            lane         TEXT NOT NULL,
+            item_ref     TEXT NOT NULL,
+            reason       TEXT NOT NULL,
+            payload_json TEXT
+        );
+        """
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
     _m003_article_feed_hash,
+    _m004_llm_tables,
 ]
 
 
@@ -435,3 +493,148 @@ def previous_assessment(conn: sqlite3.Connection, cve_id: str, before: str) -> d
         (cve_id, before),
     ).fetchone()
     return json.loads(row["data_json"]) if row else None
+
+
+# ---- LLM usage, batches, and the pending-work queue (Phase 1) ----
+
+def log_llm_usage(
+    conn: sqlite3.Connection,
+    *,
+    cycle_start: str,
+    task: str,
+    model: str,
+    lane: str,
+    input_tokens: int,
+    output_tokens: int,
+    cache_write_tokens: int,
+    cache_read_tokens: int,
+    cost_usd: float,
+    stop_reason: str | None,
+    request_id: str | None,
+) -> None:
+    """Record one model response. Written for every response, refusals included,
+    so the budget guard and later calibration see the true spend."""
+    conn.execute(
+        """INSERT INTO llm_usage
+               (ts, cycle_start, task, model, lane, input_tokens, output_tokens,
+                cache_write_tokens, cache_read_tokens, cost_usd, stop_reason, request_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            utcnow(precise=True), cycle_start, task, model, lane,
+            input_tokens, output_tokens, cache_write_tokens, cache_read_tokens,
+            cost_usd, stop_reason, request_id,
+        ),
+    )
+    conn.commit()
+
+
+def llm_actual_spend(conn: sqlite3.Connection, since: str) -> float:
+    """Dollars of logged (actual) spend at or after `since`, the cycle start."""
+    row = conn.execute(
+        "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM llm_usage WHERE ts >= ?", (since,)
+    ).fetchone()
+    return float(row["s"])
+
+
+def llm_reserved_spend(conn: sqlite3.Connection) -> float:
+    """Dollars reserved for batches submitted but not yet collected. Kept until
+    collection regardless of cycle, so the guard never undercounts in-flight bulk
+    work; it reconciles to actuals when the batch is collected."""
+    row = conn.execute(
+        "SELECT COALESCE(SUM(reserved_cost_usd), 0) AS s FROM llm_batches WHERE status = 'open'"
+    ).fetchone()
+    return float(row["s"])
+
+
+def record_batch(
+    conn: sqlite3.Connection,
+    *,
+    batch_id: str,
+    task: str,
+    lane: str,
+    request_count: int,
+    reserved_cost_usd: float,
+    items: Iterable[tuple[str, str]],
+) -> None:
+    """Persist a submitted batch and its custom_id -> item_ref mapping, so results
+    collected on a later run can be matched back to the items that asked for them.
+    `items` is an iterable of (custom_id, item_ref)."""
+    conn.execute(
+        """INSERT INTO llm_batches
+               (batch_id, task, lane, submitted_at, status, request_count, reserved_cost_usd)
+           VALUES (?, ?, ?, ?, 'open', ?, ?)""",
+        (batch_id, task, lane, utcnow(), request_count, reserved_cost_usd),
+    )
+    conn.executemany(
+        "INSERT INTO llm_batch_items (batch_id, custom_id, item_ref, status) "
+        "VALUES (?, ?, ?, 'pending')",
+        [(batch_id, custom_id, item_ref) for custom_id, item_ref in items],
+    )
+    conn.commit()
+
+
+def open_batches(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM llm_batches WHERE status = 'open' ORDER BY submitted_at"
+    ).fetchall()
+
+
+def batch_item_refs(conn: sqlite3.Connection, batch_id: str) -> dict[str, str]:
+    """The custom_id -> item_ref map for a batch."""
+    return {
+        r["custom_id"]: r["item_ref"]
+        for r in conn.execute(
+            "SELECT custom_id, item_ref FROM llm_batch_items WHERE batch_id = ?", (batch_id,)
+        ).fetchall()
+    }
+
+
+def set_batch_item_status(
+    conn: sqlite3.Connection, batch_id: str, custom_id: str, status: str
+) -> None:
+    conn.execute(
+        "UPDATE llm_batch_items SET status = ? WHERE batch_id = ? AND custom_id = ?",
+        (status, batch_id, custom_id),
+    )
+
+
+def mark_batch_collected(conn: sqlite3.Connection, batch_id: str) -> None:
+    """Close out a batch: its reservation is released (the actual spend is now in
+    llm_usage) and it no longer appears in open_batches."""
+    conn.execute(
+        "UPDATE llm_batches SET status = 'collected', reserved_cost_usd = 0, collected_at = ? "
+        "WHERE batch_id = ?",
+        (utcnow(), batch_id),
+    )
+    conn.commit()
+
+
+def enqueue_pending(
+    conn: sqlite3.Connection,
+    *,
+    task: str,
+    lane: str,
+    item_ref: str,
+    reason: str,
+    payload_json: str | None = None,
+) -> None:
+    """Queue model work that could not run now, so a later run can pick it up."""
+    conn.execute(
+        "INSERT INTO llm_pending (enqueued_at, task, lane, item_ref, reason, payload_json) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (utcnow(), task, lane, item_ref, reason, payload_json),
+    )
+    conn.commit()
+
+
+def list_pending(conn: sqlite3.Connection, task: str | None = None) -> list[sqlite3.Row]:
+    if task:
+        return conn.execute(
+            "SELECT * FROM llm_pending WHERE task = ? ORDER BY id", (task,)
+        ).fetchall()
+    return conn.execute("SELECT * FROM llm_pending ORDER BY id").fetchall()
+
+
+def clear_pending(conn: sqlite3.Connection, pending_id: int) -> None:
+    conn.execute("DELETE FROM llm_pending WHERE id = ?", (pending_id,))
+    conn.commit()
