@@ -1,12 +1,27 @@
 .venv/
-.env
-.env.*
 __pycache__/
 *.pyc
 *.egg-info/
 data/
 reports/
 .pytest_cache/
+
+# Secrets and credentials: the Anthropic API key, and any file that holds it,
+# must never be committed or pushed. The key normally lives in the
+# ANTHROPIC_API_KEY environment variable or an `ant auth login` profile outside
+# the repository; if a file is ever used, these patterns keep it out of version
+# control. None of these match the tracked config files (config/*.yaml).
+.env
+.env.*
+*.env
+secrets.*
+secrets/
+*.key
+*.pem
+*.pfx
+credentials.json
+api_key*
+.anthropic/
 
 # Internal handoff notes: kept local, not published to the public repo.
 HANDOFF.md
