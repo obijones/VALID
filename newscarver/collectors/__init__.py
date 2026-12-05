@@ -40,3 +40,9 @@ def run_collectors(
             results[src["id"]] = {"error": f"{type(exc).__name__}: {exc}"}
             log.warning("Source %s failed: %s", src["id"], exc)
     return results
+
+
+def failed_sources(results: dict[str, Any]) -> list[str]:
+    """Source ids that raised during collection. The pipeline continues on the
+    sources that worked, but the caller reports these and exits non-zero."""
+    return [sid for sid, r in results.items() if isinstance(r, dict) and "error" in r]

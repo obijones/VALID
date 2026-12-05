@@ -15,7 +15,7 @@ import os
 import sys
 
 from . import db
-from .collectors import run_collectors
+from .collectors import failed_sources, run_collectors
 from .config import ConfigError, load_config
 from .http import make_client
 from .pipeline import dumps, item_ids, run_enrichment, run_scoring, since_iso
@@ -62,11 +62,16 @@ def main(argv: list[str] | None = None) -> int:
     conn = db.connect(args.db)
     nvd_key = os.environ.get("NVD_API_KEY")
     days = getattr(args, "days", 30) or None
+    exit_code = 0
 
     with make_client(cfg.defaults) as client:
         if args.command in ("collect", "run"):
             res = run_collectors(cfg.enabled_sources(getattr(args, "source", None)), conn, client, cfg.defaults)
             print("Collect:", dumps(res))
+            failed = failed_sources(res)
+            if failed:
+                print(f"Source(s) failed: {', '.join(failed)}", file=sys.stderr)
+                exit_code = 1
 
         if args.command in ("enrich", "run"):
             ids = item_ids(conn, days)
@@ -90,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Report: {out / 'index.md'}")
 
     conn.close()
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

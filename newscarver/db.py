@@ -331,13 +331,19 @@ def save_assessment(conn: sqlite3.Connection, assessment: dict[str, Any]) -> Non
 
 
 def latest_assessments(conn: sqlite3.Connection, since: str | None = None) -> list[dict[str, Any]]:
+    # Drop any CVE the NVD has since withdrawn (vulnStatus 'Rejected'), unless KEV
+    # still lists it, so a stale pre-rejection assessment never reaches the report.
     sql = """SELECT a.data_json FROM assessments a
              JOIN (SELECT cve_id, MAX(scored_at) AS m FROM assessments GROUP BY cve_id) l
                ON l.cve_id = a.cve_id AND l.m = a.scored_at
-             JOIN items i ON i.cve_id = a.cve_id"""
+             JOIN items i ON i.cve_id = a.cve_id
+             LEFT JOIN nvd n ON n.cve_id = a.cve_id
+             LEFT JOIN kev k ON k.cve_id = a.cve_id
+             WHERE (k.cve_id IS NOT NULL
+                    OR COALESCE(json_extract(n.raw_json, '$.vulnStatus'), '') != 'Rejected')"""
     params: tuple[Any, ...] = ()
     if since:
-        sql += " WHERE COALESCE(i.last_activity, i.first_seen) >= ?"
+        sql += " AND COALESCE(i.last_activity, i.first_seen) >= ?"
         params = (since,)
     return [json.loads(r["data_json"]) for r in conn.execute(sql, params).fetchall()]
 

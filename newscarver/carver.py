@@ -255,6 +255,13 @@ def score_item(inp: Inputs, rubric: dict[str, Any]) -> dict[str, Any]:
         flags.append("Product category not recognized; Criticality uses the default")
     if inp.nvd is None:
         flags.append("No NVD record found")
+    elif inp.nvd.rejected:
+        # Only reaches scoring when KEV still lists it; the pipeline drops other
+        # rejected CVEs. Surface the contradiction for the analyst.
+        flags.append(
+            f"NVD lists this CVE as '{inp.nvd.status}', but CISA KEV still lists it. "
+            "Review the discrepancy."
+        )
     elif not inp.nvd.analyzed:
         flags.append(f"NVD status '{inp.nvd.status}'; scores may change after analysis")
     if inp.cvss is None:

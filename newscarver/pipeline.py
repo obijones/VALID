@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -14,6 +15,8 @@ from .carver import Inputs, score_item
 from .config import Config
 from .criticality import classify
 from .enrich import enrich_epss, enrich_nvd, load_nvd
+
+log = logging.getLogger(__name__)
 
 
 def since_iso(days: int | None) -> str | None:
@@ -109,6 +112,12 @@ def run_scoring(conn: sqlite3.Connection, cfg: Config, cve_ids: list[str]) -> li
     out = []
     for cve in cve_ids:
         inp = build_inputs(conn, cfg, cve)
+        # A CVE the NVD withdrew is not a real vulnerability. Skip it unless KEV
+        # still lists it (KEV is the stronger signal, and a contradiction is
+        # worth surfacing rather than dropping).
+        if inp.nvd is not None and inp.nvd.rejected and not inp.kev_listed:
+            log.info("Skipping scoring for %s: NVD status '%s'", cve, inp.nvd.status)
+            continue
         assessment = score_item(inp, cfg.rubric)
         assessment["scored_at"] = scored_at
         assessment["facts"] = facts_for(conn, inp, cfg)

@@ -30,6 +30,8 @@ DELAY_WITH_KEY = 0.7
 # Statuses where NVD has not finished analysis: CVSS, CPE and reference tags
 # may be missing or come only from the CVE Numbering Authority (CNA).
 UNANALYZED = {"Received", "Awaiting Analysis", "Undergoing Analysis", "Deferred"}
+# Statuses where the CVE has been withdrawn and should not be scored as real.
+REJECTED = {"Rejected"}
 
 
 @dataclass
@@ -44,7 +46,11 @@ class NvdInfo:
 
     @property
     def analyzed(self) -> bool:
-        return self.status not in UNANALYZED
+        return self.status not in UNANALYZED and self.status not in REJECTED
+
+    @property
+    def rejected(self) -> bool:
+        return self.status in REJECTED
 
     def refs_with_tag(self, tag: str) -> list[str]:
         return [r["url"] for r in self.references if tag in (r.get("tags") or [])]
