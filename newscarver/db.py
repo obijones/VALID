@@ -127,8 +127,32 @@ def _m001_published_iso_and_last_activity(conn: sqlite3.Connection) -> None:
         )
 
 
+def _m002_article_revisions(conn: sqlite3.Connection) -> None:
+    """Defect 2: keep superseded versions of an article so a genuine update is
+    captured and re-assessed, while an unchanged re-fetch is not."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS article_revisions (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            article_id    INTEGER NOT NULL REFERENCES articles(id),
+            content_hash  TEXT,
+            title         TEXT,
+            summary       TEXT,
+            full_text     TEXT,
+            published     TEXT,
+            published_iso TEXT,
+            fetched_at    TEXT NOT NULL,
+            superseded_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_article_revisions_article
+            ON article_revisions(article_id);
+        """
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
+    _m002_article_revisions,
 ]
 
 
@@ -186,6 +210,46 @@ def articles_for_cve(conn: sqlite3.Connection, cve_id: str) -> list[sqlite3.Row]
            WHERE ac.cve_id = ? ORDER BY a.published_iso DESC, a.id DESC""",
         (cve_id,),
     ).fetchall()
+
+
+def get_article_by_url(conn: sqlite3.Connection, url: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM articles WHERE url = ?", (url,)).fetchone()
+
+
+_REVISION_FIELDS = ("content_hash", "title", "summary", "full_text", "published", "published_iso")
+
+
+def revise_article(conn: sqlite3.Connection, current: sqlite3.Row, **new_fields: Any) -> None:
+    """Archive the current version of an article into article_revisions, then
+    overwrite the articles row with the new content. Used when the same URL
+    comes back with changed content (defect 2)."""
+    now = utcnow()
+    conn.execute(
+        """INSERT INTO article_revisions
+               (article_id, content_hash, title, summary, full_text, published,
+                published_iso, fetched_at, superseded_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            current["id"], current["content_hash"], current["title"], current["summary"],
+            current["full_text"], current["published"], current["published_iso"],
+            current["fetched_at"], now,
+        ),
+    )
+    fields = {k: new_fields[k] for k in _REVISION_FIELDS if k in new_fields}
+    fields["fetched_at"] = now
+    assignments = ", ".join(f"{k} = ?" for k in fields)
+    conn.execute(
+        f"UPDATE articles SET {assignments} WHERE id = ?",
+        (*fields.values(), current["id"]),
+    )
+
+
+def revision_count(conn: sqlite3.Connection, article_id: int) -> int:
+    return int(
+        conn.execute(
+            "SELECT COUNT(*) FROM article_revisions WHERE article_id = ?", (article_id,)
+        ).fetchone()[0]
+    )
 
 
 # ---- KEV ----

@@ -53,16 +53,27 @@ def collect_rss(
     if feed.bozo and not feed.entries:
         raise ValueError(f"Could not parse feed {source['url']}: {feed.bozo_exception}")
 
-    stats = {"seen": 0, "new": 0, "duplicates": 0, "with_cves": 0}
+    stats = {"seen": 0, "new": 0, "updated": 0, "duplicates": 0, "with_cves": 0}
+
+    def link_cves(article_id: int, title: str, summary: str, full_text: str | None) -> None:
+        # A new or changed article that cleared dedup is real activity, whether or
+        # not this source has covered the CVE before. Bumping drives re-assessment.
+        cves = extract_cves(title, summary, full_text)
+        if not cves:
+            return
+        stats["with_cves"] += 1
+        db.link_article_cves(conn, article_id, cves)
+        now = db.utcnow()
+        for cve in cves:
+            db.upsert_item(conn, cve, source["id"])
+            db.bump_item_activity(conn, cve, now)
+
     for entry in feed.entries[:max_items]:
         link = entry.get("link")
         if not link:
             continue
         stats["seen"] += 1
         url = canonicalize_url(link)
-        if db.article_exists(conn, url):
-            stats["duplicates"] += 1
-            continue
 
         title = html_to_text(entry.get("title"))
         summary = html_to_text(entry.get("summary") or entry.get("description"))
@@ -78,6 +89,23 @@ def collect_rss(
 
         body = full_text or summary
         digest = content_hash(f"{title}\n{body}")
+
+        existing = db.get_article_by_url(conn, url)
+        if existing is not None:
+            # Seen this URL before. Defect 2: compare content, do not just skip.
+            if existing["content_hash"] == digest:
+                stats["duplicates"] += 1   # unchanged: not re-assessed
+                continue
+            # Changed: archive the old version and update to the new one.
+            db.revise_article(
+                conn, existing, title=title, summary=summary, full_text=full_text,
+                published=published, published_iso=published_iso, content_hash=digest,
+            )
+            link_cves(existing["id"], title, summary, full_text)
+            stats["updated"] += 1
+            continue
+
+        # New URL. A different URL carrying identical content is syndication: dedupe it.
         if db.content_hash_exists(conn, digest):
             stats["duplicates"] += 1
             continue
@@ -93,16 +121,7 @@ def collect_rss(
             full_text=full_text,
             content_hash=digest,
         )
-        cves = extract_cves(title, summary, full_text)
-        if cves:
-            stats["with_cves"] += 1
-            db.link_article_cves(conn, article_id, cves)
-            now = db.utcnow()
-            for cve in cves:
-                # A new article that cleared dedup is real activity, whether or
-                # not this source has covered the CVE before.
-                db.upsert_item(conn, cve, source["id"])
-                db.bump_item_activity(conn, cve, now)
+        link_cves(article_id, title, summary, full_text)
         stats["new"] += 1
 
     conn.commit()
