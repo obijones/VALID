@@ -69,6 +69,7 @@ categories:
       - fortigate
       - fortiproxy
       - fortiweb
+      - fortimail
       - pan-os
       - globalprotect
       - connect secure
@@ -93,7 +94,20 @@ categories:
       - load balancer
       - check point
       - junos
+      - juniper
+      - screenos
+      - session smart
       - secure access
+      # Enterprise and carrier network operating systems and switches. These are
+      # network infrastructure, not desktop operating systems, so they belong
+      # here rather than under "Operating systems and browsers".
+      - cisco ios
+      - ios xe
+      - ios xr
+      - nx-os
+      - catalyst
+      - mikrotik
+      - routeros
 
   - name: Remote management and orchestration
     examples: Remote monitoring and management tools, hypervisor management, backup consoles
@@ -122,6 +136,8 @@ categories:
       - ansible
       - teamviewer
       - anydesk
+      - manageengine
+      - zoho
 
   - name: Security tooling with high privilege
     examples: Endpoint detection and response agents, security information and event management
@@ -168,6 +184,8 @@ categories:
       - fiserv
       - jack henry
       - temenos
+      - weblogic
+      - fusion middleware
 
   - name: Collaboration and messaging servers
     examples: Mail servers, file-sharing platforms
@@ -188,6 +206,10 @@ categories:
       - owncloud
       - sharefile
       - file sharing
+      - mitel
+      - micollab
+      - mivoice
+      - unified communications
 
   - name: Operating systems and browsers
     examples: Windows, Linux kernel, Chrome
@@ -218,6 +240,7 @@ categories:
     keywords:
       - library
       - log4j
+      - log4j2
       - openssl
       - libwebp
       - xz
@@ -243,6 +266,7 @@ categories:
       - media player
       - notepad++
       - acrobat reader
+      - acrobat
 
   - name: Consumer devices and Internet of Things
     examples: Home routers, cameras
