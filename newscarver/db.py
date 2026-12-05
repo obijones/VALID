@@ -1,0 +1,264 @@
+"""SQLite storage. One file, no server."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS articles (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id     TEXT NOT NULL,
+    url           TEXT NOT NULL UNIQUE,
+    title         TEXT,
+    published     TEXT,
+    summary       TEXT,
+    full_text     TEXT,
+    content_hash  TEXT,
+    fetched_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS article_cves (
+    article_id  INTEGER NOT NULL REFERENCES articles(id),
+    cve_id      TEXT NOT NULL,
+    PRIMARY KEY (article_id, cve_id)
+);
+
+CREATE TABLE IF NOT EXISTS kev (
+    cve_id                TEXT PRIMARY KEY,
+    vendor_project        TEXT,
+    product               TEXT,
+    vulnerability_name    TEXT,
+    date_added            TEXT,
+    short_description     TEXT,
+    required_action       TEXT,
+    due_date              TEXT,
+    known_ransomware_use  TEXT,
+    raw_json              TEXT,
+    updated_at            TEXT NOT NULL
+);
+
+-- One assessment item per CVE in this version.
+CREATE TABLE IF NOT EXISTS items (
+    cve_id      TEXT PRIMARY KEY,
+    first_seen  TEXT NOT NULL,
+    origins     TEXT NOT NULL   -- JSON list of source ids that surfaced it
+);
+
+CREATE TABLE IF NOT EXISTS nvd (
+    cve_id      TEXT PRIMARY KEY,
+    fetched_at  TEXT NOT NULL,
+    found       INTEGER NOT NULL,
+    raw_json    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS epss (
+    cve_id      TEXT PRIMARY KEY,
+    fetched_at  TEXT NOT NULL,
+    epss        REAL,
+    percentile  REAL,
+    score_date  TEXT
+);
+
+-- Every scoring run is kept, so score changes over time are visible.
+CREATE TABLE IF NOT EXISTS assessments (
+    cve_id     TEXT NOT NULL,
+    scored_at  TEXT NOT NULL,
+    total      INTEGER NOT NULL,
+    tier       TEXT NOT NULL,
+    data_json  TEXT NOT NULL,
+    PRIMARY KEY (cve_id, scored_at)
+);
+"""
+
+
+def utcnow(precise: bool = False) -> str:
+    now = datetime.now(timezone.utc)
+    return now.isoformat() if precise else now.replace(microsecond=0).isoformat()
+
+
+def connect(path: str | Path) -> sqlite3.Connection:
+    path = Path(path)
+    if str(path) != ":memory:":
+        path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    return conn
+
+
+# ---- articles ----
+
+def article_exists(conn: sqlite3.Connection, url: str) -> bool:
+    return conn.execute("SELECT 1 FROM articles WHERE url = ?", (url,)).fetchone() is not None
+
+
+def content_hash_exists(conn: sqlite3.Connection, content_hash: str) -> bool:
+    return (
+        conn.execute("SELECT 1 FROM articles WHERE content_hash = ?", (content_hash,)).fetchone()
+        is not None
+    )
+
+
+def insert_article(conn: sqlite3.Connection, **fields: Any) -> int:
+    fields.setdefault("fetched_at", utcnow())
+    cols = ", ".join(fields)
+    marks = ", ".join("?" for _ in fields)
+    cur = conn.execute(f"INSERT INTO articles ({cols}) VALUES ({marks})", tuple(fields.values()))
+    return int(cur.lastrowid)
+
+
+def link_article_cves(conn: sqlite3.Connection, article_id: int, cves: Iterable[str]) -> None:
+    conn.executemany(
+        "INSERT OR IGNORE INTO article_cves (article_id, cve_id) VALUES (?, ?)",
+        [(article_id, c) for c in cves],
+    )
+
+
+def articles_for_cve(conn: sqlite3.Connection, cve_id: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        """SELECT a.* FROM articles a JOIN article_cves ac ON ac.article_id = a.id
+           WHERE ac.cve_id = ? ORDER BY a.published DESC, a.id DESC""",
+        (cve_id,),
+    ).fetchall()
+
+
+# ---- KEV ----
+
+def upsert_kev(conn: sqlite3.Connection, entry: dict[str, Any]) -> None:
+    conn.execute(
+        """INSERT INTO kev (cve_id, vendor_project, product, vulnerability_name, date_added,
+               short_description, required_action, due_date, known_ransomware_use, raw_json,
+               updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(cve_id) DO UPDATE SET
+               vendor_project = excluded.vendor_project,
+               product = excluded.product,
+               vulnerability_name = excluded.vulnerability_name,
+               date_added = excluded.date_added,
+               short_description = excluded.short_description,
+               required_action = excluded.required_action,
+               due_date = excluded.due_date,
+               known_ransomware_use = excluded.known_ransomware_use,
+               raw_json = excluded.raw_json,
+               updated_at = excluded.updated_at""",
+        (
+            entry["cveID"].upper(),
+            entry.get("vendorProject"),
+            entry.get("product"),
+            entry.get("vulnerabilityName"),
+            entry.get("dateAdded"),
+            entry.get("shortDescription"),
+            entry.get("requiredAction"),
+            entry.get("dueDate"),
+            entry.get("knownRansomwareCampaignUse"),
+            json.dumps(entry),
+            utcnow(),
+        ),
+    )
+
+
+def get_kev(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM kev WHERE cve_id = ?", (cve_id,)).fetchone()
+
+
+# ---- items ----
+
+def upsert_item(conn: sqlite3.Connection, cve_id: str, origin: str) -> None:
+    row = conn.execute("SELECT origins FROM items WHERE cve_id = ?", (cve_id,)).fetchone()
+    if row is None:
+        conn.execute(
+            "INSERT INTO items (cve_id, first_seen, origins) VALUES (?, ?, ?)",
+            (cve_id, utcnow(), json.dumps([origin])),
+        )
+        return
+    origins = json.loads(row["origins"])
+    if origin not in origins:
+        origins.append(origin)
+        conn.execute(
+            "UPDATE items SET origins = ? WHERE cve_id = ?", (json.dumps(origins), cve_id)
+        )
+
+
+def list_items(conn: sqlite3.Connection, since: str | None = None) -> list[sqlite3.Row]:
+    if since:
+        return conn.execute(
+            "SELECT * FROM items WHERE first_seen >= ? ORDER BY cve_id", (since,)
+        ).fetchall()
+    return conn.execute("SELECT * FROM items ORDER BY cve_id").fetchall()
+
+
+# ---- NVD / EPSS cache ----
+
+def save_nvd(conn: sqlite3.Connection, cve_id: str, raw: dict[str, Any] | None) -> None:
+    conn.execute(
+        """INSERT INTO nvd (cve_id, fetched_at, found, raw_json) VALUES (?, ?, ?, ?)
+           ON CONFLICT(cve_id) DO UPDATE SET fetched_at = excluded.fetched_at,
+               found = excluded.found, raw_json = excluded.raw_json""",
+        (cve_id, utcnow(), 1 if raw else 0, json.dumps(raw) if raw else None),
+    )
+
+
+def get_nvd(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM nvd WHERE cve_id = ?", (cve_id,)).fetchone()
+
+
+def save_epss(
+    conn: sqlite3.Connection,
+    cve_id: str,
+    epss: float | None,
+    percentile: float | None,
+    score_date: str | None,
+) -> None:
+    conn.execute(
+        """INSERT INTO epss (cve_id, fetched_at, epss, percentile, score_date)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(cve_id) DO UPDATE SET fetched_at = excluded.fetched_at,
+               epss = excluded.epss, percentile = excluded.percentile,
+               score_date = excluded.score_date""",
+        (cve_id, utcnow(), epss, percentile, score_date),
+    )
+
+
+def get_epss(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM epss WHERE cve_id = ?", (cve_id,)).fetchone()
+
+
+# ---- assessments ----
+
+def save_assessment(conn: sqlite3.Connection, assessment: dict[str, Any]) -> None:
+    conn.execute(
+        "INSERT OR REPLACE INTO assessments (cve_id, scored_at, total, tier, data_json) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (
+            assessment["cve_id"],
+            assessment["scored_at"],
+            assessment["total"],
+            assessment["tier"],
+            json.dumps(assessment),
+        ),
+    )
+
+
+def latest_assessments(conn: sqlite3.Connection, since: str | None = None) -> list[dict[str, Any]]:
+    sql = """SELECT a.data_json FROM assessments a
+             JOIN (SELECT cve_id, MAX(scored_at) AS m FROM assessments GROUP BY cve_id) l
+               ON l.cve_id = a.cve_id AND l.m = a.scored_at
+             JOIN items i ON i.cve_id = a.cve_id"""
+    params: tuple[Any, ...] = ()
+    if since:
+        sql += " WHERE i.first_seen >= ?"
+        params = (since,)
+    return [json.loads(r["data_json"]) for r in conn.execute(sql, params).fetchall()]
+
+
+def previous_assessment(conn: sqlite3.Connection, cve_id: str, before: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT data_json FROM assessments WHERE cve_id = ? AND scored_at < ? "
+        "ORDER BY scored_at DESC LIMIT 1",
+        (cve_id, before),
+    ).fetchone()
+    return json.loads(row["data_json"]) if row else None

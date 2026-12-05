@@ -1,0 +1,265 @@
+# Criticality category table
+#
+# Criticality is scored on the assumption that the affected product is
+# deployed. It reflects the product's role in a typical enterprise only.
+# Internet exposure belongs to Accessibility and discoverability belongs to
+# Recognizability, so neither is counted here.
+#
+# The categories, examples and low/high scores match the
+# "CARVER Criticality Rubric (Assumed Deployment)" Sheet. Keep them in sync.
+#
+# keywords: matched as whole words (case-insensitive) against the vendor and
+#   product names from CISA KEV and the NVD Common Platform Enumeration (CPE)
+#   entries (weight 2), and against the vulnerability description (weight 1).
+#   The category with the highest weighted hit count wins; ties go to the
+#   higher Criticality. Matched keywords are recorded as evidence.
+# recognizability: placeholder discoverability score (1 to 10) for the
+#   category, used until internet-exposure data (for example Shodan or Censys
+#   counts) is added. Edge devices are easy to fingerprint from the internet;
+#   libraries buried inside other software are not.
+
+# Which point of a low/high range to use: low, mid, or high
+score_point: mid
+
+# Used when no category matches. The item is flagged for analyst review.
+unclassified:
+  criticality: 5
+  recognizability: 5
+
+categories:
+  - name: Identity and access
+    examples: Active Directory, single sign-on providers, privileged access management
+    criticality_low: 10
+    criticality_high: 10
+    recognizability: 6
+    keywords:
+      - active directory
+      - adfs
+      - entra
+      - azure ad
+      - okta
+      - ping identity
+      - pingfederate
+      - onelogin
+      - keycloak
+      - single sign-on
+      - sso
+      - saml
+      - kerberos
+      - ldap
+      - privileged access
+      - cyberark
+      - beyondtrust
+      - delinea
+      - thycotic
+      - duo
+      - netlogon
+      - identity provider
+
+  - name: Edge and perimeter
+    examples: Virtual private network (VPN) gateways, firewalls, email gateways, managed file transfer
+    criticality_low: 9
+    criticality_high: 9
+    recognizability: 9
+    keywords:
+      - vpn
+      - ssl vpn
+      - firewall
+      - fortios
+      - fortigate
+      - fortiproxy
+      - fortiweb
+      - pan-os
+      - globalprotect
+      - connect secure
+      - policy secure
+      - pulse connect secure
+      - netscaler
+      - citrix adc
+      - citrix gateway
+      - big-ip
+      - sonicos
+      - sonicwall
+      - adaptive security appliance
+      - asa
+      - firepower
+      - email security gateway
+      - email gateway
+      - barracuda
+      - moveit
+      - goanywhere
+      - managed file transfer
+      - cleo
+      - load balancer
+      - check point
+      - junos
+      - secure access
+
+  - name: Remote management and orchestration
+    examples: Remote monitoring and management tools, hypervisor management, backup consoles
+    criticality_low: 9
+    criticality_high: 9
+    recognizability: 7
+    keywords:
+      - screenconnect
+      - connectwise
+      - kaseya
+      - n-able
+      - solarwinds
+      - remote monitoring
+      - rmm
+      - vcenter
+      - esxi
+      - vsphere
+      - hyper-v
+      - hypervisor
+      - veeam
+      - backup
+      - commvault
+      - remote management
+      - endpoint manager
+      - ivanti epm
+      - ansible
+      - teamviewer
+      - anydesk
+
+  - name: Security tooling with high privilege
+    examples: Endpoint detection and response agents, security information and event management
+    criticality_low: 8
+    criticality_high: 8
+    recognizability: 4
+    keywords:
+      - endpoint detection
+      - edr
+      - crowdstrike
+      - falcon
+      - sentinelone
+      - defender
+      - siem
+      - splunk
+      - qradar
+      - security information and event management
+      - antivirus
+      - endpoint protection
+      - trend micro
+      - apex one
+
+  - name: Core business platforms
+    examples: Databases, enterprise resource planning, core banking or payment software
+    criticality_low: 8
+    criticality_high: 8
+    recognizability: 5
+    keywords:
+      - database
+      - sql server
+      - oracle database
+      - mysql
+      - postgresql
+      - mongodb
+      - e-business suite
+      - peoplesoft
+      - jd edwards
+      - sap
+      - netweaver
+      - erp
+      - enterprise resource planning
+      - core banking
+      - payment
+      - fiserv
+      - jack henry
+      - temenos
+
+  - name: Collaboration and messaging servers
+    examples: Mail servers, file-sharing platforms
+    criticality_low: 7
+    criticality_high: 7
+    recognizability: 7
+    keywords:
+      - exchange server
+      - sharepoint
+      - confluence
+      - jira
+      - zimbra
+      - roundcube
+      - smartermail
+      - mail server
+      - mdaemon
+      - nextcloud
+      - owncloud
+      - sharefile
+      - file sharing
+
+  - name: Operating systems and browsers
+    examples: Windows, Linux kernel, Chrome
+    criticality_low: 6
+    criticality_high: 7
+    recognizability: 3
+    keywords:
+      - windows
+      - linux kernel
+      - kernel
+      - macos
+      - ios
+      - ipados
+      - android
+      - chrome
+      - chromium
+      - firefox
+      - safari
+      - webkit
+      - microsoft edge
+
+  - name: Developer libraries and components
+    examples: Logging libraries, parsers
+    criticality_low: 5
+    criticality_high: 7
+    recognizability: 3
+    notes: Depends on where the component typically runs
+    keywords:
+      - library
+      - log4j
+      - openssl
+      - libwebp
+      - xz
+      - zlib
+      - glibc
+      - npm
+      - pypi
+      - parser
+      - spring framework
+      - struts
+      - jackson
+      - apache commons
+
+  - name: Desktop and consumer software
+    examples: Media players, utilities
+    criticality_low: 3
+    criticality_high: 4
+    recognizability: 2
+    keywords:
+      - winrar
+      - 7-zip
+      - vlc
+      - media player
+      - notepad++
+      - acrobat reader
+
+  - name: Consumer devices and Internet of Things
+    examples: Home routers, cameras
+    criticality_low: 2
+    criticality_high: 3
+    recognizability: 8
+    keywords:
+      - router
+      - camera
+      - ip camera
+      - dvr
+      - nvr
+      - d-link
+      - tp-link
+      - netgear
+      - linksys
+      - hikvision
+      - dahua
+      - iot
+      - nas

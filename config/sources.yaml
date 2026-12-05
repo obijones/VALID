@@ -1,0 +1,86 @@
+# Source registry
+#
+# Each source needs: id (unique, no spaces), name, type, url, enabled.
+# Supported types in this version:
+#   kev  - CISA Known Exploited Vulnerabilities (KEV) JSON catalog
+#   rss  - any RSS or Atom feed
+#
+# reliability: your Admiralty Code source reliability rating (A to F), or null
+# until you rate it. It is carried into the report next to each article.
+#
+# To add a source: copy an entry, give it a new id, set enabled: true.
+# A new source type needs a collector in newscarver/collectors/ registered in
+# newscarver/collectors/__init__.py.
+
+defaults:
+  user_agent: "newscarver/0.1 (cyber news CARVER aggregator)"
+  timeout_seconds: 30
+  # Seconds to wait between full-text page fetches from the same feed
+  polite_delay_seconds: 2
+
+sources:
+  - id: cisa-kev
+    name: CISA Known Exploited Vulnerabilities catalog
+    type: kev
+    url: https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+    enabled: true
+    reliability: A
+    options:
+      # Only KEV entries added in the last N days become assessment items.
+      # The catalog holds well over a thousand entries; scoring all of them
+      # on the first run is rarely what you want.
+      lookback_days: 30
+
+  - id: bleepingcomputer
+    name: BleepingComputer
+    type: rss
+    url: https://www.bleepingcomputer.com/feed/
+    enabled: true
+    reliability: null
+    options:
+      # RSS summaries are often truncated and leave out CVE IDs that appear
+      # in the article body. true = fetch each article page and extract text.
+      fetch_full_text: true
+      max_items: 40
+
+  - id: thehackernews
+    name: The Hacker News
+    type: rss
+    url: https://feeds.feedburner.com/TheHackersNews
+    enabled: true
+    reliability: null
+    options:
+      fetch_full_text: true
+      max_items: 40
+
+  # ---- Ready to enable once you confirm the feed URL ----
+
+  - id: gbhackers
+    name: GBHackers
+    type: rss
+    url: https://gbhackers.com/feed/   # verify before enabling
+    enabled: false
+    reliability: null
+    options:
+      fetch_full_text: true
+      max_items: 40
+
+  - id: darkreading
+    name: Dark Reading
+    type: rss
+    url: https://www.darkreading.com/rss.xml   # verify before enabling
+    enabled: false
+    reliability: null
+    options:
+      fetch_full_text: true
+      max_items: 40
+
+  - id: cisa-advisories
+    name: CISA Cybersecurity Advisories
+    type: rss
+    url: https://www.cisa.gov/cybersecurity-advisories/all.xml   # verify before enabling
+    enabled: false
+    reliability: A
+    options:
+      fetch_full_text: true
+      max_items: 40

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Test Security News</title>
+    <link>https://news.example/</link>
+    <description>Fixture feed</description>
+    <item>
+      <title>Fortinet warns of FortiOS SSL VPN flaw exploited in attacks (CVE-2026-11111)</title>
+      <link>https://news.example/fortinet-flaw/?utm_source=rss&amp;utm_medium=feed</link>
+      <pubDate>Wed, 02 Dec 2026 14:00:00 +0000</pubDate>
+      <description>&lt;p&gt;Fortinet patched CVE-2026-11111 and said it is aware of exploitation.&lt;/p&gt;</description>
+    </item>
+    <item>
+      <title>OpenSSL fixes denial of service bug</title>
+      <link>https://news.example/openssl-dos</link>
+      <pubDate>Tue, 01 Dec 2026 09:00:00 +0000</pubDate>
+      <description>The OpenSSL project fixed cve-2026-22222, a certificate parsing issue.</description>
+    </item>
+    <item>
+      <title>Phishing campaign targets payroll staff</title>
+      <link>https://news.example/payroll-phish</link>
+      <pubDate>Mon, 30 Nov 2026 09:00:00 +0000</pubDate>
+      <description>No CVE in this one; it waits for the Claude extraction stage.</description>
+    </item>
+    <item>
+      <title>Fortinet warns of FortiOS SSL VPN flaw exploited in attacks (CVE-2026-11111)</title>
+      <link>https://news.example/fortinet-flaw/#comments</link>
+      <pubDate>Wed, 02 Dec 2026 14:00:00 +0000</pubDate>
+      <description>&lt;p&gt;Fortinet patched CVE-2026-11111 and said it is aware of exploitation.&lt;/p&gt;</description>
+    </item>
+  </channel>
+</rss>

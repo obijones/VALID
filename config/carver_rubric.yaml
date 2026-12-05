@@ -1,0 +1,85 @@
+# Rule-based Criticality, Accessibility, Recuperability, Vulnerability,
+# Effect, Recognizability (CARVER) rubric
+#
+# Every dimension is scored 1 to 10 (higher = more risk). The total is out
+# of 60. Each score records the rule that fired and its evidence, so an
+# analyst can see why. Change the numbers here, not in code.
+
+accessibility:
+  # Common Vulnerability Scoring System (CVSS) attack vector
+  attack_vector:
+    NETWORK: 8
+    ADJACENT_NETWORK: 5
+    LOCAL: 3
+    PHYSICAL: 1
+  privileges_required_none_bonus: 2
+  privileges_required_high_penalty: 2
+  user_interaction_required_penalty: 1
+  no_cvss_default: 5
+
+recuperability:
+  # Higher = harder to recover. Patch status comes from NVD reference tags.
+  patch_available: 3
+  mitigation_only: 5
+  no_fix_found: 7
+  integrity_high_bonus: 2
+  availability_high_bonus: 1
+  scope_changed_bonus: 1
+
+vulnerability:
+  # Confirmed exploitation (KEV listing) scores the maximum.
+  kev_listed: 10
+  # Exploit Prediction Scoring System (EPSS) percentile bands, checked top down
+  epss_percentile_bands:
+    - min: 0.95
+      score: 8
+    - min: 0.80
+      score: 6
+    - min: 0.50
+      score: 4
+    - min: 0.0
+      score: 2
+  low_attack_complexity_bonus: 1
+  public_exploit_reference_bonus: 1
+  # A non-KEV item can never reach the KEV score
+  non_kev_cap: 9
+  no_data_default: 3
+
+effect:
+  # Sum CVSS confidentiality, integrity, availability impact
+  # (HIGH = 2, LOW = 1, NONE = 0), giving 0 to 6, then map:
+  impact_sum_map:
+    0: 1
+    1: 2
+    2: 4
+    3: 5
+    4: 7
+    5: 8
+    6: 9
+  scope_changed_bonus: 1
+  known_ransomware_use_bonus: 1
+  no_cvss_default: 5
+
+recognizability:
+  # Comes from the category table until exposure data is added.
+  public_exploit_reference_bonus: 1
+
+# Tiers are checked top down; the first match wins.
+tiers:
+  - name: Act now
+    meaning: Confirmed exploitation of a high-criticality product
+    when:
+      kev_listed: true
+      min_criticality: 8
+  - name: Prioritize
+    meaning: Confirmed exploitation of a lower-criticality product, or a high total
+    when_any:
+      - kev_listed: true
+      - min_total: 42
+  - name: Routine
+    meaning: Handle in the normal remediation cycle
+    when:
+      min_total: 30
+  - name: Awareness
+    meaning: Track only
+    when: {}

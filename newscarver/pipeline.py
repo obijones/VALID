@@ -1,0 +1,127 @@
+"""Glue between storage, enrichment and scoring."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import httpx
+
+from . import db
+from .carver import Inputs, score_item
+from .config import Config
+from .criticality import classify
+from .enrich import enrich_epss, enrich_nvd, load_nvd
+
+
+def since_iso(days: int | None) -> str | None:
+    if not days:
+        return None
+    return (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+
+
+def item_ids(conn: sqlite3.Connection, days: int | None) -> list[str]:
+    return [r["cve_id"] for r in db.list_items(conn, since_iso(days))]
+
+
+def run_enrichment(
+    conn: sqlite3.Connection,
+    client: httpx.Client,
+    cve_ids: list[str],
+    nvd_api_key: str | None,
+    sleep: bool = True,
+) -> dict[str, Any]:
+    return {
+        "nvd": enrich_nvd(conn, client, cve_ids, nvd_api_key, sleep=sleep),
+        "epss": enrich_epss(conn, client, cve_ids),
+    }
+
+
+def build_inputs(conn: sqlite3.Connection, cfg: Config, cve_id: str) -> Inputs:
+    kev_row = db.get_kev(conn, cve_id)
+    kev = dict(kev_row) if kev_row else None
+    if kev:
+        kev.pop("raw_json", None)
+    nvd = load_nvd(conn, cve_id)
+    epss_row = db.get_epss(conn, cve_id)
+    epss = dict(epss_row) if epss_row and epss_row["percentile"] is not None else None
+
+    product_texts = []
+    if kev:
+        product_texts += [kev.get("vendor_project") or "", kev.get("product") or "",
+                          kev.get("vulnerability_name") or ""]
+    if nvd:
+        product_texts += nvd.cpe_vendor_products()
+    description = (nvd.description if nvd else None) or (kev or {}).get("short_description")
+    classification = classify(cve_id, cfg.criticality, product_texts, description)
+    return Inputs(cve_id=cve_id, kev=kev, nvd=nvd, epss=epss, classification=classification)
+
+
+def facts_for(conn: sqlite3.Connection, inp: Inputs, cfg: Config) -> dict[str, Any]:
+    """Verified, structured facts for the report. Every value here comes from
+    KEV, NVD, EPSS or the article store, never from a model."""
+    reliability = {s["id"]: s.get("reliability") for s in cfg.sources.get("sources", [])}
+    names = {s["id"]: s.get("name", s["id"]) for s in cfg.sources.get("sources", [])}
+    kev, nvd, cv = inp.kev, inp.nvd, inp.cvss
+    title = (kev or {}).get("vulnerability_name")
+    if not title and nvd and nvd.description:
+        title = nvd.description.split(". ")[0][:160]
+    articles = [
+        {
+            "source": names.get(a["source_id"], a["source_id"]),
+            "reliability": reliability.get(a["source_id"]),
+            "title": a["title"],
+            "url": a["url"],
+            "published": a["published"],
+        }
+        for a in db.articles_for_cve(conn, inp.cve_id)
+    ]
+    return {
+        "title": title or inp.cve_id,
+        "vendor": (kev or {}).get("vendor_project"),
+        "product": (kev or {}).get("product"),
+        "description": (nvd.description if nvd else None) or (kev or {}).get("short_description"),
+        "nvd_status": nvd.status if nvd else None,
+        "nvd_published": nvd.published if nvd else None,
+        "cvss": cv.to_dict() if cv else None,
+        "kev": {
+            "date_added": kev.get("date_added"),
+            "due_date": kev.get("due_date"),
+            "required_action": kev.get("required_action"),
+            "known_ransomware_use": kev.get("known_ransomware_use"),
+        } if kev else None,
+        "epss": {
+            "score": inp.epss.get("epss"),
+            "percentile": inp.epss.get("percentile"),
+            "date": inp.epss.get("score_date"),
+        } if inp.epss else None,
+        "patch_refs": nvd.refs_with_tag("Patch")[:5] if nvd else [],
+        "vendor_advisories": nvd.refs_with_tag("Vendor Advisory")[:5] if nvd else [],
+        "exploit_refs": inp.public_exploit_refs[:5],
+        "articles": articles,
+    }
+
+
+def run_scoring(conn: sqlite3.Connection, cfg: Config, cve_ids: list[str]) -> list[dict[str, Any]]:
+    scored_at = db.utcnow(precise=True)
+    out = []
+    for cve in cve_ids:
+        inp = build_inputs(conn, cfg, cve)
+        assessment = score_item(inp, cfg.rubric)
+        assessment["scored_at"] = scored_at
+        assessment["facts"] = facts_for(conn, inp, cfg)
+        prev = db.previous_assessment(conn, cve, scored_at)
+        if prev:
+            assessment["previous"] = {
+                "scored_at": prev["scored_at"], "total": prev["total"], "tier": prev["tier"]
+            }
+        db.save_assessment(conn, assessment)
+        out.append(assessment)
+    conn.commit()
+    return out
+
+
+def dumps(obj: Any) -> str:
+    return json.dumps(obj, indent=2, default=str)
