@@ -131,7 +131,9 @@ def test_changed_kev_entry_bumps_activity(conn, cfg):
     assert db.get_kev(conn, EDGE_CVE)["known_ransomware_use"] == "Known"
 
 
-def test_score_change_bumps_activity(cfg, conn, client):
+def test_scored_cve_is_not_rescored_so_activity_is_not_bumped(cfg, conn, client):
+    # Owner decision: a CVE is scored once. A later run does not re-score it, so
+    # even an override that would flip its tier cannot bump its activity stamp.
     run_collectors(cfg.enabled_sources(), conn, client, cfg.defaults)
     ids = item_ids(conn, None)
     run_enrichment(conn, client, ids, nvd_api_key=None, sleep=False)
@@ -139,10 +141,9 @@ def test_score_change_bumps_activity(cfg, conn, client):
     before = conn.execute(
         "SELECT last_activity FROM items WHERE cve_id = ?", (PENDING_CVE,)
     ).fetchone()["last_activity"]
-    # An override flips the tier, so the second scoring run is a real change.
     cfg.criticality["overrides"] = {PENDING_CVE: "Edge and perimeter"}
     run_scoring(conn, cfg, item_ids(conn, None))
     after = conn.execute(
         "SELECT last_activity FROM items WHERE cve_id = ?", (PENDING_CVE,)
     ).fetchone()["last_activity"]
-    assert after > before
+    assert after == before

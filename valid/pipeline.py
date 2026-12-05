@@ -142,6 +142,14 @@ def run_scoring(conn: sqlite3.Connection, cfg: Config, cve_ids: list[str]) -> li
     scored_at = db.utcnow(precise=True)
     out = []
     for cve in cve_ids:
+        # Owner decision: a CVE is scored once, when it is first seen, and is not
+        # re-scored on later runs, even if its evidence changes. (A future
+        # reviewed/triaged flag in the planned GUI will gate whether new articles
+        # about an already-handled CVE or product are surfaced at all.) An
+        # explicit operator re-score path would skip this guard, which is why the
+        # change-tracking block below is kept rather than removed.
+        if db.has_assessment(conn, cve):
+            continue
         inp = build_inputs(conn, cfg, cve)
         # A CVE the NVD withdrew is not a real vulnerability. Skip it unless KEV
         # still lists it (KEV is the stronger signal, and a contradiction is
