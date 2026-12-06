@@ -59,10 +59,12 @@ def collect_rss(
         # A new or changed article that cleared dedup is real activity, whether or
         # not this source has covered the CVE before. Bumping drives re-assessment.
         cves = extract_cves(title, summary, full_text)
+        # Reconcile first, before the early return, so a revision that dropped
+        # every CVE still clears its stale links (defect: section 4).
+        db.set_article_cves(conn, article_id, cves)
         if not cves:
             return
         stats["with_cves"] += 1
-        db.link_article_cves(conn, article_id, cves)
         now = db.utcnow()
         for cve in cves:
             db.upsert_item(conn, cve, source["id"])

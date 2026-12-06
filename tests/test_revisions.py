@@ -102,6 +102,73 @@ def test_updated_article_is_revised_and_reassessed(conn):
     ).fetchone()["last_activity"] > stale
 
 
+NO_CVE_FEED = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>t</title>
+<item>
+  <title>Fortinet publishes general hardening guidance</title>
+  <link>https://news.example/fortinet-flaw</link>
+  <pubDate>Thu, 03 Dec 2026 14:00:00 +0000</pubDate>
+  <description>{desc}</description>
+</item>
+</channel></rss>"""
+
+
+def _seed_extraction(conn, article_id: int) -> None:
+    """A stored kept claim and extraction record, as a real run would leave them."""
+    conn.execute(
+        "INSERT INTO claims (article_id, field, value, supporting_sentence, label, "
+        "attributed_to, status, drop_reason, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        (article_id, "impact", "remote code execution", "The flaw allows remote code execution.",
+         "fact_unattributed", None, "kept", None, db.utcnow()),
+    )
+    db.record_extraction(conn, article_id, content_hash="seed", model="m",
+                         status="ok", kept_count=1, dropped_count=0)
+
+
+def test_set_article_cves_reconciles_add_and_remove(conn):
+    db.insert_article(conn, source_id="s", url="https://x/a", title="t", published=None,
+                      published_iso=None, summary="s", full_text=None,
+                      content_hash="h", feed_hash="f")
+    aid = conn.execute("SELECT id FROM articles").fetchone()["id"]
+    db.set_article_cves(conn, aid, ["CVE-2026-1", "CVE-2026-2"])
+    assert {r["cve_id"] for r in conn.execute(
+        "SELECT cve_id FROM article_cves WHERE article_id=?", (aid,))} == {"CVE-2026-1", "CVE-2026-2"}
+    # A later reconcile drops CVE-2026-1 and adds CVE-2026-3.
+    db.set_article_cves(conn, aid, ["CVE-2026-2", "CVE-2026-3"])
+    assert {r["cve_id"] for r in conn.execute(
+        "SELECT cve_id FROM article_cves WHERE article_id=?", (aid,))} == {"CVE-2026-2", "CVE-2026-3"}
+
+
+def test_revision_dropping_a_cve_removes_link_and_clears_claims(conn):
+    state = {"desc": "Fortinet patched the flaw.", "drop_cve": False}
+
+    def handler(request):
+        if state["drop_cve"]:
+            body = NO_CVE_FEED.format(desc=state["desc"]).encode("utf-8")
+        else:
+            body = FEED.format(cve=EDGE_CVE, desc=state["desc"]).encode("utf-8")
+        return httpx.Response(200, content=body, headers={"content-type": "application/rss+xml"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        collect_rss(SOURCE, conn, client, DEFAULTS)
+        aid = conn.execute("SELECT id FROM articles").fetchone()["id"]
+        assert conn.execute(
+            "SELECT COUNT(*) c FROM article_cves WHERE cve_id=?", (EDGE_CVE,)).fetchone()["c"] == 1
+        _seed_extraction(conn, aid)
+
+        # Re-published at the same URL with the CVE removed and new content.
+        state["drop_cve"] = True
+        state["desc"] = "Fortinet publishes general hardening advice with no specific vulnerability."
+        s2 = collect_rss(SOURCE, conn, client, DEFAULTS)
+
+    assert s2["updated"] == 1
+    assert conn.execute(                                   # stale link dropped
+        "SELECT COUNT(*) c FROM article_cves WHERE article_id=?", (aid,)).fetchone()["c"] == 0
+    assert conn.execute(                                   # claims from superseded text cleared
+        "SELECT COUNT(*) c FROM claims WHERE article_id=?", (aid,)).fetchone()["c"] == 0
+    assert db.get_extraction(conn, aid) is None            # extraction record cleared, re-selected next run
+
+
 def test_unchanged_article_is_a_duplicate_and_not_revised(conn):
     state = {"desc": "Fortinet patched the flaw."}
     with _client(state) as client:
