@@ -720,11 +720,14 @@ def clear_pending(conn: sqlite3.Connection, pending_id: int) -> None:
 # ---- claims (Phase 2) ----
 
 
-def save_claims(conn: sqlite3.Connection, article_id: int, processed: Iterable[Any]) -> None:
+def save_claims(
+    conn: sqlite3.Connection, article_id: int, processed: Iterable[Any], *, commit: bool = True
+) -> None:
     """Replace this article's claims with a fresh set. `processed` is an iterable
     of objects shaped like claims.ProcessedClaim (a `.claim` with field, value,
     supporting_sentence, label and attributed_to, plus `.status` and `.reason`).
-    Duck-typed so storage does not depend on the claims module."""
+    Duck-typed so storage does not depend on the claims module. Pass commit=False
+    to write the claims and the extraction record in one transaction."""
     created_at = utcnow()
     conn.execute("DELETE FROM claims WHERE article_id = ?", (article_id,))
     for pc in processed:
@@ -737,7 +740,8 @@ def save_claims(conn: sqlite3.Connection, article_id: int, processed: Iterable[A
             (article_id, field, c.value, c.supporting_sentence, label,
              c.attributed_to, pc.status, pc.reason, created_at),
         )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def record_extraction(
@@ -750,6 +754,7 @@ def record_extraction(
     kept_count: int = 0,
     dropped_count: int = 0,
     review_reason: str | None = None,
+    commit: bool = True,
 ) -> None:
     """Upsert the per-article extraction record used for idempotency."""
     conn.execute(
@@ -762,7 +767,64 @@ def record_extraction(
         (article_id, content_hash, model, utcnow(), status,
          kept_count, dropped_count, review_reason),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
+
+
+# Extraction outcomes that are safe to retry on a later run without the article
+# changing: the model was never actually asked (budget pause) or the API was
+# down. A refusal, a truncation, or invalid output repeats deterministically, so
+# those are retried only when the article's content hash changes.
+RETRYABLE_EXTRACTION = ("budget", "unavailable")
+# Outcomes where the model answered but produced nothing usable. The analyst
+# should see that extraction did not complete, not just an empty claims section.
+INCOMPLETE_EXTRACTION = ("refusal", "max_tokens", "invalid_json", "review")
+
+
+def incomplete_extractions_for_cve(conn: sqlite3.Connection, cve_id: str) -> int:
+    """How many of this CVE's articles had an extraction that did not complete
+    (a refusal, a truncation, or invalid output), so the report can flag it."""
+    placeholders = ",".join("?" for _ in INCOMPLETE_EXTRACTION)
+    row = conn.execute(
+        f"""SELECT COUNT(DISTINCT e.article_id) AS n FROM article_extractions e
+            JOIN article_cves ac ON ac.article_id = e.article_id
+            WHERE ac.cve_id = ? AND e.status IN ({placeholders})""",
+        (cve_id, *INCOMPLETE_EXTRACTION),
+    ).fetchone()
+    return int(row["n"]) if row else 0
+
+
+def articles_needing_claims(
+    conn: sqlite3.Connection, since: str | None, limit: int
+) -> list[sqlite3.Row]:
+    """Articles that should be sent for claim extraction this run: those linked
+    to an in-window CVE that has been scored (so rejected and not-yet-scored CVEs
+    are excluded), minus any already extracted at their current content hash with
+    a non-retryable outcome. Newest first, capped at `limit` to bound spend."""
+    placeholders = ",".join("?" for _ in RETRYABLE_EXTRACTION)
+    params: list[Any] = []
+    window = ""
+    if since:
+        window = "AND COALESCE(i.last_activity, i.first_seen) >= ?"
+        params.append(since)
+    params += list(RETRYABLE_EXTRACTION)
+    params.append(int(limit))
+    return conn.execute(
+        f"""SELECT DISTINCT a.* FROM articles a
+            JOIN article_cves ac ON ac.article_id = a.id
+            JOIN items i ON i.cve_id = ac.cve_id
+            WHERE EXISTS (SELECT 1 FROM assessments s WHERE s.cve_id = ac.cve_id)
+              {window}
+              AND NOT EXISTS (
+                SELECT 1 FROM article_extractions e
+                WHERE e.article_id = a.id
+                  AND e.content_hash IS a.content_hash
+                  AND e.status NOT IN ({placeholders})
+              )
+            ORDER BY a.published_iso DESC, a.id DESC
+            LIMIT ?""",
+        params,
+    ).fetchall()
 
 
 def get_extraction(conn: sqlite3.Connection, article_id: int) -> sqlite3.Row | None:

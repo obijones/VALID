@@ -13,6 +13,18 @@ from valid.config import load_config
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).parent / "fixtures"
 
+
+@pytest.fixture(autouse=True)
+def _no_api_credentials(request, monkeypatch):
+    """Safety net: strip every API credential from the environment so no offline
+    test can reach the real Anthropic API and spend credit. The person running
+    pytest usually has ANTHROPIC_API_KEY_VALID exported. A test marked `live`
+    opts back in."""
+    if request.node.get_closest_marker("live"):
+        return
+    for name in ("ANTHROPIC_API_KEY_VALID", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+
 EDGE_CVE = "CVE-2026-11111"     # KEV-listed FortiOS, analyzed by NVD
 LIB_CVE = "CVE-2026-22222"      # news-only OpenSSL, not in KEV
 PENDING_CVE = "CVE-2026-33333"  # KEV-listed, NVD awaiting analysis, odd product

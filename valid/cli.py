@@ -18,11 +18,12 @@ import os
 import sys
 
 from . import db
+from .claim_extract import claims_stage
 from .collectors import failed_sources, run_collectors
 from .config import ConfigError, load_config
 from .http import make_client
 from .pipeline import dumps, item_ids, run_enrichment, run_scoring, since_iso
-from .report import write_reports
+from .report import with_claims, write_reports
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -45,7 +46,10 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--days", type=int, default=1, help=days_help)
     r.add_argument("--out", default="reports")
 
-    a = sub.add_parser("run", help="collect, enrich, score, report")
+    cl = sub.add_parser("claims", help="extract grounded claims from articles (Claude)")
+    cl.add_argument("--days", type=int, default=1, help=days_help)
+
+    a = sub.add_parser("run", help="collect, enrich, score, claims, report")
     a.add_argument("--days", type=int, default=1, help=days_help)
     a.add_argument("--out", default="reports")
     return p
@@ -90,11 +94,26 @@ def main(argv: list[str] | None = None) -> int:
             tiers[a["tier"]] = tiers.get(a["tier"], 0) + 1
         print(f"Scored {len(scored)} items:", dumps(tiers))
 
+    if args.command in ("claims", "run"):
+        # A claims failure must never cost the analyst the day's report, so the
+        # whole stage is guarded here as a last resort on top of its own internal
+        # skip-and-continue handling.
+        try:
+            stats = claims_stage(
+                conn, days, config_dir=args.config_dir,
+                announce=lambda m: print(m, file=sys.stderr),
+            )
+            print("Claims:", dumps(vars(stats)))
+        except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
+            logging.getLogger("valid.cli").warning("Claim extraction failed: %s", exc)
+            print(f"Claim extraction error (skipped): {exc}", file=sys.stderr)
+
     if args.command in ("report", "run"):
         assessments = db.latest_assessments(conn, since_iso(days))
         if not assessments:
             print("Nothing to report. Run collect, enrich and score first.")
         else:
+            with_claims(conn, assessments)
             out = write_reports(assessments, cfg.rubric, args.out)
             print(f"Report: {out / 'index.md'}")
 

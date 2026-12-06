@@ -13,9 +13,9 @@ unit of assessment is one Common Vulnerabilities and Exposures (CVE) ID.
 ## Pipeline
 
 ```
-collect  ->  enrich  ->  score  ->  report
- KEV          NVD         rule-based   Markdown + JSON
- RSS feeds    EPSS        CARVER
+collect  ->  enrich  ->  score  ->  claims  ->  report
+ KEV          NVD         rule-based   Claude       Markdown + JSON
+ RSS feeds    EPSS        CARVER       (optional)
 ```
 
 - **collect**: CISA Known Exploited Vulnerabilities (KEV) catalog plus RSS
@@ -33,8 +33,17 @@ collect  ->  enrich  ->  score  ->  report
   Every dimension records its score, the rule that fired, the evidence, and a
   confidence level. Each CVE is scored once, when first seen; later runs leave
   an existing assessment unchanged and only score CVEs not yet assessed.
+- **claims** (optional, uses Claude): extracts atomic claims from each in-window
+  article, then keeps only those the code can ground: the supporting sentence
+  must match the article verbatim, and CVE ids, versions and numbers must check
+  out. Dropped claims are kept for audit. Disabled by default in
+  `config/llm.yaml` (`claims.enabled`); it spends API credit, so turn it on only
+  after the live smoke test (`pytest -m live`) passes, and set
+  `ANTHROPIC_API_KEY_VALID`. With no key set, the stage skips and the rest of the
+  run still completes.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
-  one Markdown file per CVE, and `assessments.json`.
+  one Markdown file per CVE, and `assessments.json`. Kept and dropped claims are
+  rendered live from the claims table.
 
 ## Setup (Ubuntu)
 
@@ -42,7 +51,7 @@ collect  ->  enrich  ->  score  ->  report
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 145 offline tests, no network needed
+pytest                      # 160 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about

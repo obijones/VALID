@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import db
 from .criticality import ASSUMPTION_LABEL
+from .extract import extract_cves
 
 KEY_TERMS = [
     ("CARVER", "Criticality, Accessibility, Recuperability, Vulnerability, Effect, Recognizability"),
@@ -19,7 +22,109 @@ KEY_TERMS = [
     ("NVD", "National Vulnerability Database"),
     ("CNA", "CVE Numbering Authority"),
     ("ADP", "Authorized Data Publisher (here, CISA Vulnrichment)"),
+    ("FUD", "fear, uncertainty and doubt"),
 ]
+
+# Fold typography that would violate the output standards (em and en dashes,
+# curly quotes, non-breaking space) before text from an article or the model
+# reaches the report. Article quotes are stored verbatim and cleaned only here.
+_TYPO = str.maketrans({
+    "‘": "'", "’": "'", "“": '"', "”": '"',
+    "–": "-", "—": "-", "‒": "-", "―": "-", "−": "-",
+    " ": " ",
+})
+
+# Label wording follows HANDOFF: unattributed facts need corroboration, stated
+# uncertainty is shown unconfirmed.
+_LABEL_NOTE = {
+    "fact_attributed": "attributed",
+    "fact_unattributed": "unattributed, needs corroboration",
+    "stated_uncertainty": "unconfirmed",
+}
+
+
+def _clean(text: Any) -> str:
+    """One render-time pass for any article or model string in the claims
+    section: fold typography, escape Markdown so a quote cannot inject a link,
+    table cell, code span or raw HTML, and flatten whitespace."""
+    t = str(text if text is not None else "").translate(_TYPO)
+    for ch in ("\\", "`", "|", "[", "]", "*", "_"):
+        t = t.replace(ch, "\\" + ch)
+    t = t.replace("<", "&lt;").replace(">", "&gt;")
+    return " ".join(t.split())
+
+
+def with_claims(conn: sqlite3.Connection, assessments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Attach each CVE's live claims (kept and dropped) to its assessment for
+    rendering. Read at report time from the claims table, never stored in the
+    frozen assessment, so a re-surfaced CVE shows whatever its current articles
+    say. Mutates and returns the assessments."""
+    for a in assessments:
+        a["claims"] = {
+            "kept": _claim_dicts(conn, a["cve_id"], "kept"),
+            "dropped": _claim_dicts(conn, a["cve_id"], "dropped"),
+            "incomplete": db.incomplete_extractions_for_cve(conn, a["cve_id"]),
+        }
+    return assessments
+
+
+def _claim_dicts(conn: sqlite3.Connection, cve_id: str, status: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for r in db.claims_for_cve(conn, cve_id, status):
+        # An article can mention several CVEs; a kept claim whose value names a
+        # different CVE does not belong under this one. Dropped claims are never
+        # filtered this way: a cve_unverified or altered-CVE drop names a CVE
+        # that is not this one by definition, and hiding it would keep the
+        # invented identifier out of the audit list, which is exactly what the
+        # analyst needs to see.
+        if status == "kept" and any(c.upper() != cve_id.upper() for c in extract_cves(r["value"])):
+            continue
+        out.append({
+            "field": r["field"], "value": r["value"],
+            "supporting_sentence": r["supporting_sentence"],
+            "label": r["label"], "attributed_to": r["attributed_to"],
+            "drop_reason": r["drop_reason"], "source": r["source_id"],
+        })
+    return out
+
+
+def _render_claims(claims: dict[str, Any]) -> list[str]:
+    kept, dropped = claims.get("kept", []), claims.get("dropped", [])
+    incomplete = claims.get("incomplete", 0)
+    if not kept and not dropped and not incomplete:
+        return []
+    lines = [
+        "## Claims", "",
+        "_Proposed by Claude, then kept only where the code matched the supporting "
+        "sentence verbatim in the source text. Quotes are cleaned for typography._",
+        "",
+    ]
+    if incomplete:
+        lines += [
+            f"Claim extraction did not complete for {incomplete} article(s) "
+            "(a refusal, a truncation, or unreadable output); those articles need "
+            "manual review.",
+            "",
+        ]
+    for c in kept:
+        note = _LABEL_NOTE.get(c["label"], c["label"])
+        attr = ""
+        if c["label"] == "fact_attributed" and c["attributed_to"]:
+            attr = f" to {_clean(c['attributed_to'])}"
+        field = _clean(c["field"].replace("_", " "))
+        lines.append(f"- **{field}** ({note}{attr}): {_clean(c['value'])}")
+        lines.append(f'  - "{_clean(c["supporting_sentence"])}" ({_clean(c["source"])})')
+    if not kept:
+        lines.append("No proposed claim survived grounding.")
+    lines.append("")
+    if dropped:
+        lines += ["### Dropped claims (filtered, shown for audit)", ""]
+        for c in dropped:
+            lines.append(
+                f"- _{_clean(c['drop_reason'])}_: {_clean(c['value'])} ({_clean(c['source'])})"
+            )
+        lines.append("")
+    return lines
 
 
 def _tier_rank(rubric: dict[str, Any]) -> dict[str, int]:
@@ -122,8 +227,11 @@ def render_item(a: dict[str, Any]) -> str:
             )
     else:
         lines.append("No news articles in the collection window mention this CVE.")
+    lines.append("")
+
+    lines += _render_claims(a.get("claims") or {})
+
     lines += [
-        "",
         "## Essential elements of information",
         "",
         "_Not generated in this version. The Claude extraction and writing stage adds "
