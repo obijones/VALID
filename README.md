@@ -53,7 +53,7 @@ collect  ->  enrich  ->  score  ->  claims  ->  report
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 166 offline tests, no network needed
+pytest                      # 169 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about

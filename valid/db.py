@@ -323,6 +323,20 @@ def link_article_cves(conn: sqlite3.Connection, article_id: int, cves: Iterable[
     )
 
 
+def set_article_cves(conn: sqlite3.Connection, article_id: int, cves: Iterable[str]) -> None:
+    """Reconcile an article's CVE links to exactly `cves`: add new ones and drop
+    any the article no longer mentions. Used on revision, so a revised article
+    that dropped a CVE stops looking like a source for it (section 4 known
+    limitation). The caller bumps activity only for the current CVEs, never for a
+    link being removed."""
+    cves = list(cves)
+    conn.execute("DELETE FROM article_cves WHERE article_id = ?", (article_id,))
+    conn.executemany(
+        "INSERT OR IGNORE INTO article_cves (article_id, cve_id) VALUES (?, ?)",
+        [(article_id, c) for c in cves],
+    )
+
+
 def articles_for_cve(conn: sqlite3.Connection, cve_id: str) -> list[sqlite3.Row]:
     # Sort on the normalized ISO date, not the raw RFC 822 string. SQLite orders
     # NULL last under DESC, so undated articles fall to the bottom by id.
@@ -365,6 +379,12 @@ def revise_article(conn: sqlite3.Connection, current: sqlite3.Row, **new_fields:
         f"UPDATE articles SET {assignments} WHERE id = ?",
         (*fields.values(), current["id"]),
     )
+    # The content changed, so any claims and the extraction record are grounded in
+    # the superseded text. Clear them: the article is re-selected for extraction
+    # (its content hash no longer matches the stored extraction), and until then
+    # the report shows no stale claims for it rather than claims from old text.
+    conn.execute("DELETE FROM claims WHERE article_id = ?", (current["id"],))
+    conn.execute("DELETE FROM article_extractions WHERE article_id = ?", (current["id"],))
 
 
 def set_article_feed_hash(conn: sqlite3.Connection, article_id: int, feed_hash: str) -> None:
