@@ -1,10 +1,13 @@
 """Command line entry point.
 
-    python -m valid run              # collect, enrich, score, report
+    python -m valid run              # collect, enrich, score, report (last 24h)
     python -m valid collect [--source ID]
     python -m valid enrich  [--days N]
     python -m valid score   [--days N]
     python -m valid report  [--days N] [--out reports]
+
+--days is the review window and defaults to 1 (a daily 24h review); use --days 2
+after a weekend, or --days 0 for all items (for example a one-time first run).
 """
 
 from __future__ import annotations
@@ -33,16 +36,17 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("collect", help="pull enabled sources")
     c.add_argument("--source", help="run only this source id (even if disabled)")
 
+    days_help = "items active in the last N days (0 = all); default 1 for a daily review, 2 after a weekend"
     for name, helptext in (("enrich", "NVD and EPSS lookups"), ("score", "rule-based CARVER")):
         s = sub.add_parser(name, help=helptext)
-        s.add_argument("--days", type=int, default=30, help="items first seen in the last N days (0 = all)")
+        s.add_argument("--days", type=int, default=1, help=days_help)
 
     r = sub.add_parser("report", help="write Markdown and JSON")
-    r.add_argument("--days", type=int, default=30)
+    r.add_argument("--days", type=int, default=1, help=days_help)
     r.add_argument("--out", default="reports")
 
     a = sub.add_parser("run", help="collect, enrich, score, report")
-    a.add_argument("--days", type=int, default=30)
+    a.add_argument("--days", type=int, default=1, help=days_help)
     a.add_argument("--out", default="reports")
     return p
 
@@ -61,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
 
     conn = db.connect(args.db)
     nvd_key = os.environ.get("NVD_API_KEY")
-    days = getattr(args, "days", 30) or None
+    days = getattr(args, "days", 1) or None
     exit_code = 0
 
     with make_client(cfg.defaults) as client:
