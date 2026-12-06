@@ -231,9 +231,10 @@ def test_fetch_keeps_tlp_clear():
 
 # ---- config loader ----
 
-def test_load_primary_config_real_file_ships_disabled():
+def test_load_primary_config_real_file_is_enabled_with_allowlist():
+    # Following was enabled after a live smoke (the claims precedent).
     cfg = load_primary_config("config")
-    assert cfg.enabled is False
+    assert cfg.enabled is True
     assert "www.cisa.gov" in cfg.allowlist
     assert host_allowed("msrc.microsoft.com", cfg.allowlist)
     assert cfg.max_fetch_per_run >= 1 and cfg.max_redirects >= 1
