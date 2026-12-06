@@ -78,6 +78,23 @@ def html_to_text(fragment: str | None) -> str:
     return _WS_RE.sub(" ", html.unescape(text)).strip()
 
 
+_TLP_RE = re.compile(
+    r"TLP[:\s]*(CLEAR|WHITE|GREEN|AMBER\+STRICT|AMBER|RED)", re.IGNORECASE
+)
+
+
+def tlp_marking(text: str | None) -> str | None:
+    """The Traffic Light Protocol marking found in text, upper-cased, or None.
+    Legacy TLP:WHITE is normalized to its current name CLEAR. Used to keep only
+    TLP:CLEAR material (section 7): an unmarked public page returns None and is
+    treated as clear; any explicit non-CLEAR marking is a reason to skip."""
+    m = _TLP_RE.search(text or "")
+    if not m:
+        return None
+    label = m.group(1).upper()
+    return "CLEAR" if label == "WHITE" else label
+
+
 def content_hash(text: str) -> str:
     normalized = _WS_RE.sub(" ", text.lower()).strip()
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()

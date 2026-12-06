@@ -1,0 +1,68 @@
+# Primary-source following (Phase 2b).
+#
+# When enabled, the follow stage fetches the primary sources an in-window CVE's
+# reporting points to (a vendor advisory, a government notice, a researcher
+# post) and extracts claims from them, so a derivative news article is checked
+# against the source it cites.
+#
+# Disabled by default: turn it on only after a live smoke test, like the claims
+# stage, because it adds external fetching and (through claim extraction) spend.
+# Every fetch is guarded: HTTPS only, the host must be on the allowlist below,
+# robots.txt is honored, and private/loopback/link-local IPs are rejected.
+enabled: false
+
+# A single run fetches at most this many distinct primary URLs, bounding egress
+# and the claim-extraction spend that follows.
+max_fetch_per_run: 20
+timeout_seconds: 20
+# Seconds to wait between primary-source fetches.
+polite_delay_seconds: 2
+# Redirect hops to follow, each re-validated against the allowlist and IP rules.
+max_redirects: 3
+# Reject a response body larger than this (bytes). Primary sources are HTML
+# pages; anything much larger is not what we want.
+max_bytes: 3000000
+user_agent: "valid/0.1 (cyber news CARVER aggregator)"
+
+# Allowlist of primary-source hosts. A URL is followed only if its host equals
+# one of these or is a subdomain of one. Curated 2026-12-06 from this database's
+# NVD references tagged Vendor Advisory / Patch / Mitigation; news outlets,
+# nvd.nist.gov and blanket github.com are deliberately excluded. Check each
+# domain's terms of use before adding it, and note anything notable beside it.
+allowlist:
+  # Government and national CERTs
+  - www.cisa.gov
+  - csirt.divd.nl
+  # Vendor product security pages and PSIRTs
+  - msrc.microsoft.com
+  - portal.msrc.microsoft.com
+  - sec.cloudapps.cisco.com
+  - psirt.global.sonicwall.com
+  - security-advisory.acronis.com
+  - trust.barracuda.com
+  - support.broadcom.com
+  - supportportal.juniper.net
+  - support.checkpoint.com
+  - support.hpe.com
+  - www.synology.com
+  - www.mitel.com
+  - www.veeam.com
+  - www.ibm.com
+  - www.jetbrains.com
+  - me.n-able.com
+  - portal.perforce.com
+  - docs.vates.tech
+  - www.danfoss.com
+  # Open-source project advisories
+  - wiki.zimbra.com
+  - www.drupal.org
+  - lists.apache.org
+  - source.android.com
+  - react.dev
+  - www.djangoproject.com
+  - news.typo3.com
+  - chromereleases.googleblog.com
+  # Security researchers
+  - www.rapid7.com
+  - www.x41-dsec.de
+  - www.vulncheck.com
