@@ -36,11 +36,11 @@ collect  ->  enrich  ->  score  ->  claims  ->  report
 - **claims** (optional, uses Claude): extracts atomic claims from each in-window
   article, then keeps only those the code can ground: the supporting sentence
   must match the article verbatim, and CVE ids, versions and numbers must check
-  out. Dropped claims are kept for audit. Disabled by default in
-  `config/llm.yaml` (`claims.enabled`); it spends API credit, so turn it on only
-  after the live smoke test (`pytest -m live`) passes, and set
-  `ANTHROPIC_API_KEY_VALID`. With no key set, the stage skips and the rest of the
-  run still completes. `valid claims --refilter` re-applies the grounding filter
+  out. Dropped claims are kept for audit. Enabled in `config/llm.yaml`
+  (`claims.enabled`); it spends API credit (about 1.8 cents an article, roughly 2
+  to 3 dollars for a full day), so it needs `ANTHROPIC_API_KEY_VALID` set. With
+  no key set, the stage skips and the rest of the run still completes; set
+  `enabled: false` to turn it off entirely. `valid claims --refilter` re-applies the grounding filter
   to already-stored claims with no model call (and no cost), so a filter change
   takes effect without re-extracting.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),

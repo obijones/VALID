@@ -191,10 +191,14 @@ def test_unassessed_cve_article_is_not_selected(conn):
 # ---- stage orchestration ----
 
 
-def _enabled_config(tmp_path):
+def _config_with(tmp_path, *, enabled: bool):
+    # A copy of the real config with the claims flag forced either way, so a test
+    # does not depend on whichever default the repo currently ships.
     cfgdir = tmp_path / "config"
     (cfgdir / "prompts").mkdir(parents=True)
-    llm = (ROOT / "config" / "llm.yaml").read_text().replace("enabled: false", "enabled: true")
+    llm = (ROOT / "config" / "llm.yaml").read_text()
+    want = f"enabled: {str(enabled).lower()}"
+    llm = llm.replace("enabled: true", want).replace("enabled: false", want)
     (cfgdir / "llm.yaml").write_text(llm)
     (cfgdir / "prompts" / "claim_extract.md").write_text(
         (ROOT / "config" / "prompts" / "claim_extract.md").read_text()
@@ -202,9 +206,13 @@ def _enabled_config(tmp_path):
     return str(cfgdir)
 
 
-def test_claims_stage_skips_when_disabled(conn):
-    # The real config ships disabled; no client is built, nothing is spent.
-    stats = claims_stage(conn, None, config_dir=str(ROOT / "config"), sleep=False)
+def _enabled_config(tmp_path):
+    return _config_with(tmp_path, enabled=True)
+
+
+def test_claims_stage_skips_when_disabled(conn, tmp_path):
+    # enabled: false means no client is built and nothing is spent.
+    stats = claims_stage(conn, None, config_dir=_config_with(tmp_path, enabled=False), sleep=False)
     assert stats.skipped == "disabled"
 
 
