@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from urllib.parse import urlsplit
+
 from . import db
 from .criticality import ASSUMPTION_LABEL
 from .extract import extract_cves
@@ -67,6 +69,10 @@ def with_claims(conn: sqlite3.Connection, assessments: list[dict[str, Any]]) -> 
             "incomplete": db.incomplete_extractions_for_cve(conn, a["cve_id"]),
         }
         a["corroboration"] = db.corroboration_for_cve(conn, a["cve_id"])
+        a["primary_sources"] = [
+            {"url": r["url"], "title": r["title"]}
+            for r in db.primary_sources_for_cve(conn, a["cve_id"])
+        ]
     return assessments
 
 
@@ -86,8 +92,17 @@ def _claim_dicts(conn: sqlite3.Connection, cve_id: str, status: str) -> list[dic
             "supporting_sentence": r["supporting_sentence"],
             "label": r["label"], "attributed_to": r["attributed_to"],
             "drop_reason": r["drop_reason"], "source": r["source_id"],
+            "kind": r["kind"], "url": r["url"],
         })
     return out
+
+
+def _source_label(c: dict[str, Any]) -> str:
+    """How a claim's source reads in the report: the host for a followed primary
+    source (source_id is just 'primary'), otherwise the feed id."""
+    if c.get("kind") == "primary":
+        return "primary: " + (urlsplit(c.get("url") or "").hostname or "source")
+    return c["source"]
 
 
 def _render_corroboration(corr: dict[str, Any]) -> list[str]:
@@ -130,14 +145,17 @@ def _render_claims(claims: dict[str, Any]) -> list[str]:
             "manual review.",
             "",
         ]
-    for c in kept:
+    # Claims grounded in a followed primary source first; the news-article claims
+    # after. Prefer the primary source, which is what the reporting points to.
+    for c in sorted(kept, key=lambda c: 0 if c.get("kind") == "primary" else 1):
         note = _LABEL_NOTE.get(c["label"], c["label"])
         attr = ""
         if c["label"] == "fact_attributed" and c["attributed_to"]:
             attr = f" to {_clean(c['attributed_to'])}"
         field = _clean(c["field"].replace("_", " "))
-        lines.append(f"- **{field}** ({note}{attr}): {_clean(c['value'])}")
-        lines.append(f'  - "{_clean(c["supporting_sentence"])}" ({_clean(c["source"])})')
+        mark = "[primary source] " if c.get("kind") == "primary" else ""
+        lines.append(f"- {mark}**{field}** ({note}{attr}): {_clean(c['value'])}")
+        lines.append(f'  - "{_clean(c["supporting_sentence"])}" ({_clean(_source_label(c))})')
     if not kept:
         lines.append("No proposed claim survived grounding.")
     lines.append("")
@@ -145,7 +163,7 @@ def _render_claims(claims: dict[str, Any]) -> list[str]:
         lines += ["### Dropped claims (filtered, shown for audit)", ""]
         for c in dropped:
             lines.append(
-                f"- _{_clean(c['drop_reason'])}_: {_clean(c['value'])} ({_clean(c['source'])})"
+                f"- _{_clean(c['drop_reason'])}_: {_clean(c['value'])} ({_clean(_source_label(c))})"
             )
         lines.append("")
     return lines
@@ -252,6 +270,13 @@ def render_item(a: dict[str, Any]) -> str:
     else:
         lines.append("No news articles in the collection window mention this CVE.")
     lines.append("")
+
+    primary = a.get("primary_sources") or []
+    if primary:
+        lines.append("**Primary sources followed**")
+        for p in primary:
+            lines.append(f"- [{_cell(p['title'] or p['url'])}]({p['url']})")
+        lines.append("")
 
     lines += _render_corroboration(a.get("corroboration") or {})
 

@@ -1,6 +1,6 @@
 """Command line entry point.
 
-    python -m valid run              # collect, enrich, score, report (last 24h)
+    python -m valid run              # collect, enrich, score, follow, claims, report (last 24h)
     python -m valid collect [--source ID]
     python -m valid enrich  [--days N]
     python -m valid score   [--days N]
@@ -21,6 +21,7 @@ from . import db
 from .claim_extract import claims_stage, refilter_claims
 from .collectors import failed_sources, run_collectors
 from .config import ConfigError, load_config
+from .follow import follow_stage
 from .http import make_client
 from .pipeline import dumps, item_ids, run_enrichment, run_scoring, since_iso
 from .report import with_claims, write_reports
@@ -51,7 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("--refilter", action="store_true",
                     help="re-apply the grounding filter to stored claims; no model call, no cost")
 
-    a = sub.add_parser("run", help="collect, enrich, score, claims, report")
+    sub.add_parser("follow", help="fetch primary sources cited for in-window CVEs").add_argument(
+        "--days", type=int, default=1, help=days_help)
+
+    a = sub.add_parser("run", help="collect, enrich, score, follow, claims, report")
     a.add_argument("--days", type=int, default=1, help=days_help)
     a.add_argument("--out", default="reports")
     return p
@@ -95,6 +99,18 @@ def main(argv: list[str] | None = None) -> int:
         for a in scored:
             tiers[a["tier"]] = tiers.get(a["tier"], 0) + 1
         print(f"Scored {len(scored)} items:", dumps(tiers))
+
+    if args.command in ("follow", "run"):
+        # Best-effort, like claims: a following failure must never cost the report.
+        try:
+            fstats = follow_stage(
+                conn, days, config_dir=args.config_dir,
+                announce=lambda m: print(m, file=sys.stderr),
+            )
+            print("Follow:", dumps(vars(fstats)))
+        except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
+            logging.getLogger("valid.cli").warning("Following failed: %s", exc)
+            print(f"Following error (skipped): {exc}", file=sys.stderr)
 
     if args.command in ("claims", "run"):
         # A claims failure must never cost the analyst the day's report, so the
