@@ -11,7 +11,14 @@ import feedparser
 import httpx
 
 from .. import db
-from ..extract import canonicalize_url, content_hash, extract_cves, html_to_text, to_iso_utc
+from ..extract import (
+    canonicalize_url,
+    content_hash,
+    extract_cves,
+    extract_links,
+    html_to_text,
+    to_iso_utc,
+)
 from ..http import get_with_retry
 
 log = logging.getLogger(__name__)
@@ -22,18 +29,24 @@ except ImportError:  # pragma: no cover
     trafilatura = None
 
 
-def _fetch_full_text(client: httpx.Client, url: str) -> str | None:
+def _fetch_full_text(
+    client: httpx.Client, url: str
+) -> tuple[str | None, list[tuple[str, str]]]:
+    """Return the extracted article text and the outbound links in the page HTML.
+    The text comes from the same trafilatura.extract call as before, so the
+    content hash is unchanged; links are a separate read of the same response."""
     if trafilatura is None:
-        return None
+        return None, []
     try:
         resp = client.get(url)
         if resp.status_code != 200:
             log.info("Full text fetch %s returned HTTP %s", url, resp.status_code)
-            return None
-        return trafilatura.extract(resp.text, include_comments=False, include_tables=True)
+            return None, []
+        text = trafilatura.extract(resp.text, include_comments=False, include_tables=True)
+        return text, extract_links(resp.text, url)
     except httpx.HTTPError as exc:
         log.info("Full text fetch failed for %s: %s", url, exc)
-        return None
+        return None, []
 
 
 def collect_rss(
@@ -70,12 +83,24 @@ def collect_rss(
             db.upsert_item(conn, cve, source["id"])
             db.bump_item_activity(conn, cve, now)
 
-    def fetch_body(link: str) -> str | None:
+    def fetch_body(link: str) -> tuple[str | None, list[tuple[str, str]]]:
         if not fetch_full:
-            return None
-        text = _fetch_full_text(client, link)
+            return None, []
+        text, links = _fetch_full_text(client, link)
         time.sleep(delay)
-        return text
+        return text, links
+
+    def capture_links(
+        article_id: int, link: str, summary_raw: str | None,
+        page_links: list[tuple[str, str]],
+    ) -> None:
+        # Outbound links from the fetched page plus the feed summary HTML. The
+        # summary is the only source for a summary-only feed (for example one
+        # that blocks full-text fetches), so it is always read.
+        combined = dict(page_links)
+        for u, h in extract_links(summary_raw, link):
+            combined.setdefault(u, h)
+        db.set_article_links(conn, article_id, combined.items())
 
     for entry in feed.entries[:max_items]:
         link = entry.get("link")
@@ -85,7 +110,8 @@ def collect_rss(
         url = canonicalize_url(link)
 
         title = html_to_text(entry.get("title"))
-        summary = html_to_text(entry.get("summary") or entry.get("description"))
+        summary_raw = entry.get("summary") or entry.get("description")
+        summary = html_to_text(summary_raw)
         published = entry.get("published") or entry.get("updated")
         published_iso = to_iso_utc(
             entry.get("published_parsed") or entry.get("updated_parsed"), raw=published
@@ -100,7 +126,7 @@ def collect_rss(
                 stats["duplicates"] += 1   # unchanged per the feed: no fetch, not re-assessed
                 continue
             # The feed entry moved. Fetch the page to see if the content really changed.
-            full_text = fetch_body(link)
+            full_text, page_links = fetch_body(link)
             if fetch_full and full_text is None and existing["full_text"] is not None:
                 # Transient fetch failure: keep the stored content, record no
                 # revision, and leave feed_hash so the next run retries.
@@ -122,11 +148,12 @@ def collect_rss(
                 content_hash=digest, feed_hash=feed_digest,
             )
             link_cves(existing["id"], title, summary, full_text)
+            capture_links(existing["id"], link, summary_raw, page_links)
             stats["updated"] += 1
             continue
 
         # New URL. A different URL carrying identical content is syndication: dedupe it.
-        full_text = fetch_body(link)
+        full_text, page_links = fetch_body(link)
         body = full_text or summary
         digest = content_hash(f"{title}\n{body}")
         if db.content_hash_exists(conn, digest):
@@ -146,6 +173,7 @@ def collect_rss(
             feed_hash=feed_digest,
         )
         link_cves(article_id, title, summary, full_text)
+        capture_links(article_id, link, summary_raw, page_links)
         stats["new"] += 1
 
     conn.commit()

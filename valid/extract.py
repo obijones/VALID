@@ -12,7 +12,7 @@ import re
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 CVE_RE = re.compile(r"\bCVE-(\d{4})-(\d{4,7})\b", re.IGNORECASE)
 
@@ -46,6 +46,29 @@ def canonicalize_url(url: str) -> str:
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
+_HREF_RE = re.compile(r"""href\s*=\s*["']([^"'\s]+)["']""", re.IGNORECASE)
+
+
+def extract_links(html_fragment: str | None, base_url: str) -> list[tuple[str, str]]:
+    """Outbound http(s) links found in an HTML fragment, as (canonical_url, host)
+    pairs, deduped in first-seen order. Relative links are resolved against
+    base_url; links to base_url's own host (internal navigation) are dropped, as
+    are non-http schemes (mailto, javascript). Used to find cited primary
+    sources. The fragment is untrusted article text: this only reads hrefs."""
+    if not html_fragment:
+        return []
+    base_host = urlsplit(base_url).netloc.lower()
+    out: dict[str, str] = {}
+    for raw in _HREF_RE.findall(html_fragment):
+        absolute = urljoin(base_url, html.unescape(raw))
+        parts = urlsplit(absolute)
+        if parts.scheme.lower() not in ("http", "https"):
+            continue
+        host = parts.netloc.lower()
+        if not host or host == base_host:
+            continue
+        out.setdefault(canonicalize_url(absolute), host)
+    return list(out.items())
 
 
 def html_to_text(fragment: str | None) -> str:
