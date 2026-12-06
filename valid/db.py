@@ -267,6 +267,27 @@ def _m006_claims(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m007_article_links(conn: sqlite3.Connection) -> None:
+    """Phase 2b: outbound links captured from an article's HTML (the fetched page
+    and the feed summary). Used to find cited primary sources and to count
+    corroboration by distinct source. Only links to a host other than the
+    article's own are stored. Existing articles cannot be backfilled: their page
+    HTML was not kept, so links appear as articles are next fetched or revised."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS article_links (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            article_id INTEGER NOT NULL REFERENCES articles(id),
+            url        TEXT NOT NULL,
+            host       TEXT NOT NULL,
+            UNIQUE(article_id, url)
+        );
+        CREATE INDEX IF NOT EXISTS idx_article_links_article ON article_links(article_id);
+        CREATE INDEX IF NOT EXISTS idx_article_links_host ON article_links(host);
+        """
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
@@ -274,6 +295,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m004_llm_tables,
     _m005_vulnrichment,
     _m006_claims,
+    _m007_article_links,
 ]
 
 
@@ -337,6 +359,25 @@ def set_article_cves(conn: sqlite3.Connection, article_id: int, cves: Iterable[s
     )
 
 
+def set_article_links(
+    conn: sqlite3.Connection, article_id: int, links: Iterable[tuple[str, str]]
+) -> None:
+    """Reconcile an article's captured outbound links to exactly `links`, each a
+    (url, host) pair. Called on insert and revision; a revision re-captures from
+    the new content."""
+    conn.execute("DELETE FROM article_links WHERE article_id = ?", (article_id,))
+    conn.executemany(
+        "INSERT OR IGNORE INTO article_links (article_id, url, host) VALUES (?, ?, ?)",
+        [(article_id, u, h) for u, h in links],
+    )
+
+
+def links_for_article(conn: sqlite3.Connection, article_id: int) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT url, host FROM article_links WHERE article_id = ? ORDER BY id", (article_id,)
+    ).fetchall()
+
+
 def articles_for_cve(conn: sqlite3.Connection, cve_id: str) -> list[sqlite3.Row]:
     # Sort on the normalized ISO date, not the raw RFC 822 string. SQLite orders
     # NULL last under DESC, so undated articles fall to the bottom by id.
@@ -385,6 +426,8 @@ def revise_article(conn: sqlite3.Connection, current: sqlite3.Row, **new_fields:
     # the report shows no stale claims for it rather than claims from old text.
     conn.execute("DELETE FROM claims WHERE article_id = ?", (current["id"],))
     conn.execute("DELETE FROM article_extractions WHERE article_id = ?", (current["id"],))
+    # Links are re-captured from the new content by the collector.
+    conn.execute("DELETE FROM article_links WHERE article_id = ?", (current["id"],))
 
 
 def set_article_feed_hash(conn: sqlite3.Connection, article_id: int, feed_hash: str) -> None:
