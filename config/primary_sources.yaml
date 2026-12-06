@@ -10,6 +10,11 @@
 # Every fetch is guarded: HTTPS only, the host must be on the allowlist below,
 # robots.txt is honored, and private/loopback/link-local IPs are rejected.
 enabled: true
+# Admiralty Code source-reliability letter (A to F) applied to every followed
+# primary source, since the allowlist is curated as trustworthy. It appears next
+# to claims grounded in a primary source. Null until you rate it; an unrated
+# source reads as F (reliability cannot be judged).
+reliability: null
 # A single run fetches at most this many distinct primary URLs, bounding egress
 # and the claim-extraction spend that follows.
 max_fetch_per_run: 20

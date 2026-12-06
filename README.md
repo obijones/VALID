@@ -57,7 +57,20 @@ collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  report
   takes effect without re-extracting.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
   one Markdown file per CVE, and `assessments.json`. Kept and dropped claims are
-  rendered live from the claims table.
+  rendered live from the claims table, each kept claim carrying an Admiralty Code
+  rating (see below).
+
+Each kept claim is tagged with an **Admiralty Code** rating, derived in code and
+computed live at report time: a source-reliability letter (A to F, from the
+source's configured `reliability`; an unrated source is F) and an
+information-credibility number (1 to 3). Credibility is 1 for an unattributed
+exploitation claim on a CISA KEV CVE, 2 for an attributed one, for a patch
+confirmed by an NVD Patch reference, or for a claim on a CVE corroborated by two
+or more distinct cited sources; everything else is 3. Confirmation against a
+specific CVE is applied only when the claim's article names exactly one CVE, so
+a claim on a multi-CVE roundup is not credited to a CVE it may not be about. The
+4 (doubtful) and 5 (improbable) rungs need a reliable signal that information is
+contradicted, which VALID does not have, so they are not assigned.
 
 ## Setup (Ubuntu)
 
@@ -65,7 +78,7 @@ collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  report
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 230 offline tests, no network needed
+pytest                      # 253 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
