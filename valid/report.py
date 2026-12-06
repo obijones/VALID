@@ -58,13 +58,15 @@ def with_claims(conn: sqlite3.Connection, assessments: list[dict[str, Any]]) -> 
     """Attach each CVE's live claims (kept and dropped) to its assessment for
     rendering. Read at report time from the claims table, never stored in the
     frozen assessment, so a re-surfaced CVE shows whatever its current articles
-    say. Mutates and returns the assessments."""
+    say. Also attaches corroboration (counted by distinct cited source). Mutates
+    and returns the assessments."""
     for a in assessments:
         a["claims"] = {
             "kept": _claim_dicts(conn, a["cve_id"], "kept"),
             "dropped": _claim_dicts(conn, a["cve_id"], "dropped"),
             "incomplete": db.incomplete_extractions_for_cve(conn, a["cve_id"]),
         }
+        a["corroboration"] = db.corroboration_for_cve(conn, a["cve_id"])
     return assessments
 
 
@@ -86,6 +88,28 @@ def _claim_dicts(conn: sqlite3.Connection, cve_id: str, status: str) -> list[dic
             "drop_reason": r["drop_reason"], "source": r["source_id"],
         })
     return out
+
+
+def _render_corroboration(corr: dict[str, Any]) -> list[str]:
+    """One line counting corroboration by distinct cited source, with a note when
+    outlets outnumber distinct sources (possible circular reporting)."""
+    if not corr or corr.get("articles", 0) == 0:
+        return []
+    hosts = corr.get("cited_sources") or []
+    outlets, articles = corr["outlets"], corr["articles"]
+    tail = (
+        f"citing {len(hosts)} distinct external source(s): "
+        + ", ".join(_clean(h) for h in hosts)
+        if hosts else "citing no captured external sources"
+    )
+    lines = [f"**Corroboration:** {articles} article(s) from {outlets} outlet(s), {tail}."]
+    if corr.get("circular_hint"):
+        lines.append(
+            "_More outlets than distinct cited sources: the outlets may trace to "
+            "the same source (possible circular reporting)._"
+        )
+    lines.append("")
+    return lines
 
 
 def _render_claims(claims: dict[str, Any]) -> list[str]:
@@ -228,6 +252,8 @@ def render_item(a: dict[str, Any]) -> str:
     else:
         lines.append("No news articles in the collection window mention this CVE.")
     lines.append("")
+
+    lines += _render_corroboration(a.get("corroboration") or {})
 
     lines += _render_claims(a.get("claims") or {})
 

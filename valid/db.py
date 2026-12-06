@@ -378,6 +378,36 @@ def links_for_article(conn: sqlite3.Connection, article_id: int) -> list[sqlite3
     ).fetchall()
 
 
+def corroboration_for_cve(conn: sqlite3.Connection, cve_id: str) -> dict[str, Any]:
+    """Corroboration counted by distinct cited source, not by article count, so
+    several outlets rewriting one advisory read as one source, not many (the
+    circular-reporting concern). Returns the distinct external hosts the CVE's
+    articles cite, the number of distinct outlets (feeds) that carried it, and
+    the article count. `circular_hint` is set when there are more outlets than
+    distinct cited sources, a sign the outlets may trace to the same source."""
+    hosts = [
+        r["host"] for r in conn.execute(
+            """SELECT DISTINCT al.host FROM article_links al
+               JOIN article_cves ac ON ac.article_id = al.article_id
+               WHERE ac.cve_id = ? ORDER BY al.host""",
+            (cve_id,),
+        ).fetchall()
+    ]
+    row = conn.execute(
+        """SELECT COUNT(DISTINCT a.source_id) AS outlets, COUNT(DISTINCT a.id) AS articles
+           FROM articles a JOIN article_cves ac ON ac.article_id = a.id
+           WHERE ac.cve_id = ?""",
+        (cve_id,),
+    ).fetchone()
+    outlets, articles = int(row["outlets"]), int(row["articles"])
+    return {
+        "cited_sources": hosts,
+        "outlets": outlets,
+        "articles": articles,
+        "circular_hint": len(hosts) >= 1 and outlets > len(hosts),
+    }
+
+
 def articles_for_cve(conn: sqlite3.Connection, cve_id: str) -> list[sqlite3.Row]:
     # Sort on the normalized ISO date, not the raw RFC 822 string. SQLite orders
     # NULL last under DESC, so undated articles fall to the bottom by id.
