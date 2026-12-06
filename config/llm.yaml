@@ -59,14 +59,15 @@ budget:
   fast_only_at: 0.95   # louder alert state; lane gating is the same as 0.70
   max_retries: 2       # passed to the SDK; it retries transient errors itself
 
-# Phase 2 claim-extraction stage. Disabled by default: turn it on only after the
-# live smoke test passes, because every run then spends credit (Claude Sonnet,
-# roughly 2 to 4 cents an article). max_articles_per_run caps a single run's
-# spend; max_claims caps claims per article (thinking shares the task's
-# max_tokens, so an uncapped list risks a truncated, review-bound response);
-# max_chars truncates the article text that is sent and grounded against.
+# Phase 2 claim-extraction stage. Enabled: the live smoke test passed and the
+# first real run measured about 1.8 cents an article on Claude Sonnet (roughly 2
+# to 3 dollars for a full day at the cap below). Set enabled to false to turn it
+# off; it also skips cleanly when no API credential is set. max_articles_per_run
+# caps a single run's spend; max_claims caps claims per article (thinking shares
+# the task's max_tokens, so an uncapped list risks a truncated, review-bound
+# response); max_chars truncates the article text that is sent and grounded against.
 claims:
-  enabled: false
+  enabled: true
   max_claims: 15
   max_articles_per_run: 150
   max_chars: 20000
