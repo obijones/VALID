@@ -10,8 +10,9 @@ from typing import Any
 
 from urllib.parse import urlsplit
 
-from . import db
+from . import admiralty, db
 from .criticality import ASSUMPTION_LABEL
+from .enrich.nvd import load_nvd
 from .extract import extract_cves
 
 KEY_TERMS = [
@@ -56,22 +57,73 @@ def _clean(text: Any) -> str:
     return " ".join(t.split())
 
 
-def with_claims(conn: sqlite3.Connection, assessments: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Attach each CVE's live claims (kept and dropped) to its assessment for
-    rendering. Read at report time from the claims table, never stored in the
-    frozen assessment, so a re-surfaced CVE shows whatever its current articles
-    say. Also attaches corroboration (counted by distinct cited source). Mutates
-    and returns the assessments."""
+def with_claims(
+    conn: sqlite3.Connection,
+    assessments: list[dict[str, Any]],
+    *,
+    reliability: dict[str, str | None] | None = None,
+    names: dict[str, str] | None = None,
+    primary_letter: str | None = None,
+) -> list[dict[str, Any]]:
+    """Attach each CVE's live claims (kept and dropped), corroboration, primary
+    sources, the live Source reporting rows, and the per-claim Admiralty rating.
+
+    Everything is read at report time, never from the frozen assessment, so a
+    letter rated after scoring, a KEV or NVD status that landed later, and
+    articles linked since scoring are all reflected. `reliability` and `names`
+    map a source id to its configured letter and display name; `primary_letter`
+    is the blanket letter for followed primary sources. CVE-specific confirmation
+    is applied only when the claim's article names exactly one CVE: on a roundup
+    a claim is attached to every CVE the article names and may not be about this
+    one. Mutates and returns."""
+    reliability = reliability or {}
+    names = names or {}
+    article_cve_count: dict[int, int] = {}
+
+    def single_cve_article(article_id: int) -> bool:
+        # Count every CVE the article names, independent of the window or whether
+        # each was scored: any second CVE makes this claim's subject ambiguous.
+        if article_id not in article_cve_count:
+            article_cve_count[article_id] = conn.execute(
+                "SELECT COUNT(*) FROM article_cves WHERE article_id = ?", (article_id,)
+            ).fetchone()[0]
+        return article_cve_count[article_id] == 1
+
     for a in assessments:
-        a["claims"] = {
-            "kept": _claim_dicts(conn, a["cve_id"], "kept"),
-            "dropped": _claim_dicts(conn, a["cve_id"], "dropped"),
-            "incomplete": db.incomplete_extractions_for_cve(conn, a["cve_id"]),
-        }
-        a["corroboration"] = db.corroboration_for_cve(conn, a["cve_id"])
-        a["primary_sources"] = [
+        cve = a["cve_id"]
+        kept = _claim_dicts(conn, cve, "kept")
+        dropped = _claim_dicts(conn, cve, "dropped")
+        corr = db.corroboration_for_cve(conn, cve)
+        primary = [
             {"url": r["url"], "title": r["title"]}
-            for r in db.primary_sources_for_cve(conn, a["cve_id"])
+            for r in db.primary_sources_for_cve(conn, cve)
+        ]
+        # CVE-level confirmation signals, read live.
+        in_kev = db.get_kev(conn, cve) is not None
+        info = load_nvd(conn, cve)
+        has_patch = bool(info and info.refs_with_tag("Patch"))
+        hosts = corr.get("cited_sources") or []
+        corroborated = len(hosts) >= 2 and not corr.get("circular_hint")
+        for c in kept:
+            letter = admiralty.source_letter(c["source"], c.get("kind"), reliability, primary_letter)
+            number = admiralty.credibility(
+                c["field"], c["value"], c["label"],
+                unambiguous=single_cve_article(c["article_id"]),
+                in_kev=in_kev, has_patch=has_patch, corroborated=corroborated,
+            )
+            c["reliability"], c["credibility"] = letter, number
+            c["rating"] = admiralty.rating_code(letter, number)
+        for c in dropped:
+            c["reliability"] = admiralty.source_letter(c["source"], c.get("kind"), reliability, primary_letter)
+        a["claims"] = {"kept": kept, "dropped": dropped,
+                       "incomplete": db.incomplete_extractions_for_cve(conn, cve)}
+        a["corroboration"] = corr
+        a["primary_sources"] = primary
+        a["source_reporting"] = [
+            {"source": names.get(r["source_id"], r["source_id"]),
+             "reliability": reliability.get(r["source_id"]),
+             "published": r["published"], "title": r["title"], "url": r["url"]}
+            for r in db.articles_for_cve(conn, cve) if r["kind"] == "feed"
         ]
     return assessments
 
@@ -92,7 +144,7 @@ def _claim_dicts(conn: sqlite3.Connection, cve_id: str, status: str) -> list[dic
             "supporting_sentence": r["supporting_sentence"],
             "label": r["label"], "attributed_to": r["attributed_to"],
             "drop_reason": r["drop_reason"], "source": r["source_id"],
-            "kind": r["kind"], "url": r["url"],
+            "kind": r["kind"], "url": r["url"], "article_id": r["article_id"],
         })
     return out
 
@@ -137,6 +189,8 @@ def _render_claims(claims: dict[str, Any]) -> list[str]:
         "_Proposed by Claude, then kept only where the code matched the supporting "
         "sentence verbatim in the source text. Quotes are cleaned for typography._",
         "",
+        f"_{admiralty.legend()}_",
+        "",
     ]
     if incomplete:
         lines += [
@@ -154,7 +208,8 @@ def _render_claims(claims: dict[str, Any]) -> list[str]:
             attr = f" to {_clean(c['attributed_to'])}"
         field = _clean(c["field"].replace("_", " "))
         mark = "[primary source] " if c.get("kind") == "primary" else ""
-        lines.append(f"- {mark}**{field}** ({note}{attr}): {_clean(c['value'])}")
+        code = f"`{c['rating']}` " if c.get("rating") else ""
+        lines.append(f"- {code}{mark}**{field}** ({note}{attr}): {_clean(c['value'])}")
         lines.append(f'  - "{_clean(c["supporting_sentence"])}" ({_clean(_source_label(c))})')
     if not kept:
         lines.append("No proposed claim survived grounding.")
@@ -260,9 +315,15 @@ def render_item(a: dict[str, Any]) -> str:
     lines.append("")
 
     lines += ["## Source reporting", ""]
-    if f["articles"]:
+    # Rendered from a live query (attached by with_claims) so a reliability letter
+    # rated after scoring, and articles linked since scoring, are reflected; falls
+    # back to the frozen facts for any caller that did not attach it.
+    source_rows = a.get("source_reporting")
+    if source_rows is None:
+        source_rows = f["articles"]
+    if source_rows:
         lines += ["| Source | Reliability | Published | Article |", "|---|---|---|---|"]
-        for art in f["articles"]:
+        for art in source_rows:
             lines.append(
                 f"| {_cell(art['source'])} | {_cell(art['reliability'] or 'unrated')} | "
                 f"{_cell(art['published'])} | [{_cell(art['title'])}]({art['url']}) |"

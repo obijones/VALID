@@ -245,6 +245,21 @@ def test_load_primary_config_missing_raises(tmp_path):
         load_primary_config(tmp_path)
 
 
+def test_load_primary_config_parses_reliability_letter(tmp_path):
+    (tmp_path / "primary_sources.yaml").write_text(
+        "enabled: false\nreliability: b\nallowlist:\n  - www.cisa.gov\n", encoding="utf-8"
+    )
+    assert load_primary_config(tmp_path).reliability == "B"
+
+
+def test_load_primary_config_rejects_bad_reliability(tmp_path):
+    (tmp_path / "primary_sources.yaml").write_text(
+        "enabled: false\nreliability: Z\nallowlist:\n  - www.cisa.gov\n", encoding="utf-8"
+    )
+    with pytest.raises(ConfigError):
+        load_primary_config(tmp_path)
+
+
 def test_load_primary_config_rejects_bad_allowlist_entry(tmp_path):
     (tmp_path / "primary_sources.yaml").write_text(
         "enabled: false\nallowlist:\n  - https://www.cisa.gov\n", encoding="utf-8"

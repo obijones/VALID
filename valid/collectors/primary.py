@@ -61,6 +61,7 @@ class PrimaryConfig:
     user_agent: str
     max_bytes: int
     max_redirects: int
+    reliability: str | None = None   # Admiralty source-reliability letter for primary sources
 
 
 @dataclass
@@ -96,7 +97,18 @@ def load_primary_config(config_dir: str | Path = "config") -> PrimaryConfig:
         user_agent=str(data.get("user_agent", "valid/0.1")),
         max_bytes=int(_num("max_bytes", 3_000_000)),
         max_redirects=int(_num("max_redirects", 3)),
+        reliability=_valid_reliability(data.get("reliability"), path),
     )
+
+
+def _valid_reliability(value: object, path: Path) -> str | None:
+    """An Admiralty source-reliability letter A to F, or None when unrated."""
+    if value is None:
+        return None
+    letter = str(value).strip().upper()
+    if letter not in {"A", "B", "C", "D", "E", "F"}:
+        raise ConfigError(f"{path}: 'reliability' must be a letter A to F, or null")
+    return letter
 
 
 def _valid_allow_entry(entry: object, path: Path) -> str:
