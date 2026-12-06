@@ -258,11 +258,10 @@ class ProcessedClaim:
 
 
 def _drop_reason(claim: Claim, article_text: str, article_cve_ids: set[str]) -> str | None:
-    """The first rule that rejects the claim, or None if it survives. Order
-    matters: label first (cheap and decisive), then grounding from the sentence
-    outward to the value, attribution and CVE."""
-    if claim.label is ClaimLabel.SPECULATION:
-        return "speculation"
+    """The first rule that rejects the claim, or None if it survives. Grounding
+    comes before the label check on purpose: a fabricated quote is recorded as
+    ungrounded, not as speculation, so the live run measures how often the model
+    invents a quote rather than hiding it behind the speculation count."""
     if not sentence_grounded(claim.supporting_sentence, article_text):
         return "ungrounded"
     if not value_grounded(claim):
@@ -273,6 +272,8 @@ def _drop_reason(claim: Claim, article_text: str, article_cve_ids: set[str]) -> 
         return "attribution_ungrounded"
     if not cve_verified(claim, article_cve_ids):
         return "cve_unverified"
+    if claim.label is ClaimLabel.SPECULATION:
+        return "speculation"
     return None
 
 

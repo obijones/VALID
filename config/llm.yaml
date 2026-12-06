@@ -59,6 +59,23 @@ budget:
   fast_only_at: 0.95   # louder alert state; lane gating is the same as 0.70
   max_retries: 2       # passed to the SDK; it retries transient errors itself
 
+# Phase 2 claim-extraction stage. Disabled by default: turn it on only after the
+# live smoke test passes, because every run then spends credit (Claude Sonnet,
+# roughly 2 to 4 cents an article). max_articles_per_run caps a single run's
+# spend; max_claims caps claims per article (thinking shares the task's
+# max_tokens, so an uncapped list risks a truncated, review-bound response);
+# max_chars truncates the article text that is sent and grounded against.
+claims:
+  enabled: false
+  max_claims: 15
+  max_articles_per_run: 150
+  max_chars: 20000
+  # Phase 2a runs the fast (standard Messages API) lane only; bulk routing is 2b.
+  lane: fast
+  # Rough per-article cost for the pre-run estimate line only; the real figure
+  # comes from the llm_usage table after a live run.
+  est_cost_per_article_usd: 0.03
+
 # On a safety refusal (exploit reporting can trip the model's cyber classifier),
 # re-issue the call on the model's `fallback` target above, chaining upward until
 # a model answers or none is left, then route the item to analyst review. Set to

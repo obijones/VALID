@@ -47,12 +47,27 @@ class BudgetSettings:
 
 
 @dataclass(frozen=True)
+class ClaimsSettings:
+    """Phase 2 claim-extraction stage. Optional in llm.yaml; these defaults apply
+    when the `claims:` block is absent. Disabled by default so the stage never
+    spends credit until the owner turns it on."""
+
+    enabled: bool = False
+    max_claims: int = 15
+    max_articles_per_run: int = 150
+    max_chars: int = 20000
+    lane: str = "fast"
+    est_cost_per_article_usd: float = 0.03
+
+
+@dataclass(frozen=True)
 class LLMConfig:
     tasks: dict[str, TaskSpec]
     models: dict[str, ModelPrices]
     batch_discount: float
     budget: BudgetSettings
     refusal_fallback: bool
+    claims: ClaimsSettings = ClaimsSettings()
 
     def task(self, name: str) -> TaskSpec:
         try:
@@ -186,4 +201,27 @@ def load_llm_config(config_dir: str | Path = "config") -> LLMConfig:
         batch_discount=discount,
         budget=budget,
         refusal_fallback=bool(data.get("refusal_fallback", True)),
+        claims=_parse_claims(data.get("claims") or {}),
+    )
+
+
+def _parse_claims(raw: dict[str, Any]) -> ClaimsSettings:
+    if not isinstance(raw, dict):
+        raise ConfigError("llm.yaml claims must be a mapping")
+    defaults = ClaimsSettings()
+    ints = {}
+    for key in ("max_claims", "max_articles_per_run", "max_chars"):
+        value = int(raw.get(key, getattr(defaults, key)))
+        if value < 1:
+            raise ConfigError(f"claims.{key} must be at least 1")
+        ints[key] = value
+    lane = str(raw.get("lane", defaults.lane))
+    if lane not in ("fast", "bulk"):
+        raise ConfigError("claims.lane must be 'fast' or 'bulk'")
+    est = float(raw.get("est_cost_per_article_usd", defaults.est_cost_per_article_usd))
+    if est < 0:
+        raise ConfigError("claims.est_cost_per_article_usd must not be negative")
+    return ClaimsSettings(
+        enabled=bool(raw.get("enabled", defaults.enabled)),
+        lane=lane, est_cost_per_article_usd=est, **ints,
     )

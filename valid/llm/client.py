@@ -40,6 +40,21 @@ def build_sdk_client(max_retries: int) -> Any:
 
     return anthropic.Anthropic(api_key=os.environ.get(API_KEY_ENV), max_retries=max_retries)
 
+
+# The variables the SDK resolves a key from. The project's own API_KEY_ENV first.
+_CREDENTIAL_ENVS = (API_KEY_ENV, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+
+
+def credentials_available() -> bool:
+    """True when a credential is present in the environment, checked without any
+    network call or client construction. This matters because the SDK constructs
+    successfully with no key and only raises at request time, so the pipeline
+    cannot tell 'no key' from 'client built' by construction alone. An `ant auth
+    login` profile is not detected here: set one of the environment variables to
+    enable the model stage. Lets the pipeline skip model work cleanly instead of
+    crashing when no key is set."""
+    return any(os.environ.get(name) for name in _CREDENTIAL_ENVS)
+
 # Wrap untrusted article text in this block so the model treats it as data. The
 # delimiter is HTML-neutralized inside the body (see wrap_untrusted), so text
 # that itself contains the closing tag cannot end the block early.
@@ -65,6 +80,12 @@ def sdk_unavailable(exc: Exception) -> ModelUnavailable | None:
     Narrow this only after a live failure shows the real credit-exhaustion shape."""
     import anthropic
 
+    # The SDK raises a plain TypeError at request time when it cannot resolve any
+    # credential. Treat that as 'try later' too, so a stage that somehow reaches
+    # the API with no key queues the work instead of crashing the whole run.
+    if isinstance(exc, TypeError) and "authentication" in str(exc).lower():
+        log.warning("Model API unavailable: no credential could be resolved")
+        return ModelUnavailable("no credential could be resolved")
     if isinstance(
         exc,
         (anthropic.APIStatusError, anthropic.APIConnectionError, anthropic.APITimeoutError),
