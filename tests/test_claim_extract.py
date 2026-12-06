@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from valid import db
-from valid.claim_extract import canonical_article_text, claims_stage, run_claims
-from valid.claims import Claim, ClaimExtraction, ClaimLabel, process_claims
+from valid.claim_extract import canonical_article_text, claims_stage, refilter_claims, run_claims
+from valid.claims import Claim, ClaimExtraction, ClaimLabel, ProcessedClaim, process_claims
 from valid.llm.client import ModelResult, credentials_available, sdk_unavailable
 
 from .conftest import ROOT
@@ -234,6 +234,33 @@ def test_claims_stage_runs_once_then_is_idempotent(conn, tmp_path):
 
 
 # ---- canonical text ----
+
+
+def test_refilter_reapplies_grounding_without_a_model_call(conn):
+    # A grounded, attributed claim stored as a stale drop (as an older, stricter
+    # filter might have left it). Refilter recomputes it to kept, with no client.
+    text = "Acme Labs said the flaw allows remote code execution."
+    aid = _article(conn, "https://x/refilter", ["CVE-2026-86000"], full_text=text, content_hash="rh")
+    claim = Claim(
+        field="impact", value="remote code execution",
+        supporting_sentence=text, label=ClaimLabel.FACT_ATTRIBUTED, attributed_to="Acme Labs",
+    )
+    db.save_claims(conn, aid, [ProcessedClaim(claim, "dropped", "attribution_ungrounded")])
+    db.record_extraction(
+        conn, aid, content_hash="rh", model="claude-sonnet-5-5",
+        status="ok", kept_count=0, dropped_count=1,
+    )
+    before = db.get_extraction(conn, aid)["extracted_at"]
+
+    stats = refilter_claims(conn, config_dir=str(ROOT / "config"))
+
+    assert stats["articles"] == 1 and stats["changed"] == 1
+    assert [r["value"] for r in db.claims_for_cve(conn, "CVE-2026-86000", "kept")] == [
+        "remote code execution"
+    ]
+    rec = db.get_extraction(conn, aid)
+    assert rec["kept_count"] == 1 and rec["model"] == "claude-sonnet-5-5"  # preserved
+    assert rec["extracted_at"] == before  # refilter is not a new extraction
 
 
 def test_canonical_text_joins_title_and_truncates(conn):

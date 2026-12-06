@@ -127,7 +127,13 @@ _ELLIPSIS = ("...", "…")
 # A version or numeric token: a digit run, optionally dotted (2, 2.3, 8.3.0).
 _NUM_TOKEN = re.compile(r"\d+(?:\.\d+)*")
 # Negation markers, for the value-contradiction check on the two action fields.
-_NEG = re.compile(r"\b(?:not|no|never|none|without)\b|n't")
+# "yet to" is an idiom that negates without a negation word ("yet to be added").
+_NEG = re.compile(r"\b(?:not|no|never|none|without)\b|n't|\byet to\b")
+# Clause boundaries, so the negation check looks only at the clause that matches
+# the value, not an unrelated clause ("..., so customers need to take no action").
+_CLAUSE_SPLIT = re.compile(r"[,;:]\s+|\b(?:but|so|although|while|whereas)\b")
+# A word token, for set-membership comparisons.
+_TOKEN = re.compile(r"[a-z0-9]+")
 # A sentence end: .!? plus an optional closing quote or bracket, then whitespace.
 # Python look-behind must be fixed width, so we mark boundaries forward instead.
 _BOUNDARY = re.compile(r"""([.!?][)"'”’\]]?)\s+""")
@@ -136,6 +142,12 @@ _BOUNDARY = re.compile(r"""([.!?][)"'”’\]]?)\s+""")
 _TAIL = " .!?\"')]”’"
 # Tiny stopword set: an attribution made only of these is not a real source.
 _STOPWORDS = {"the", "a", "an", "and", "of", "to", "in", "on", "for", "it", "its"}
+# Generic attribution words: these never identify a source on their own, so a
+# source is grounded by its distinctive tokens ("rapid7"), not these ("report").
+_ATTR_GENERIC = {
+    "researcher", "researchers", "report", "reports", "advisory", "advisories",
+    "team", "blog", "post", "analysis", "notice", "statement", "said", "according",
+}
 
 
 def normalize(text: str) -> str:
@@ -206,36 +218,68 @@ def value_grounded(claim: Claim) -> bool:
     return True
 
 
+def _tokens(text: str) -> set[str]:
+    return set(_TOKEN.findall(normalize(text)))
+
+
 def value_contradicts(claim: Claim) -> bool:
-    """For the two fields an analyst acts on (exploitation and patch status), a
-    stated fact must agree with its sentence on negation: the value negates if
-    and only if the sentence does. This catches value "exploited" placed next to
-    a sentence that says "was not exploited." Stated uncertainty is exempt."""
+    """For the two fields an analyst acts on (exploitation and patch status),
+    catch the one dangerous inversion: the sentence negates ("was not exploited")
+    but the value asserts the positive ("exploited"). Only that direction, and
+    only within the clause the value actually quotes, so an unrelated negation
+    elsewhere ("..., so customers take no action") and a value that carries its
+    own negation (matching a negation in a different clause) do not misfire. The
+    reverse direction is left alone: it is the rarer, less dangerous case, and
+    the verbatim quote is always shown beside the value. Stated uncertainty is
+    exempt."""
     if claim.field not in (ClaimField.EXPLOITATION_STATUS, ClaimField.PATCH_STATUS):
         return False
     if claim.label not in (ClaimLabel.FACT_ATTRIBUTED, ClaimLabel.FACT_UNATTRIBUTED):
         return False
-    sentence_neg = bool(_NEG.search(normalize(claim.supporting_sentence)))
-    value_neg = bool(_NEG.search(normalize(claim.value)))
-    return sentence_neg != value_neg
+    sentence_clauses = [
+        c for c in (p.strip() for p in _CLAUSE_SPLIT.split(normalize(claim.supporting_sentence))) if c
+    ]
+    if not sentence_clauses:
+        return False
+    # Compare clause by clause, both sides. For each value clause that does not
+    # carry its own negation, find the sentence clause it quotes (most shared
+    # words); a contradiction is that clause negating while the value does not.
+    # Per value clause, so "patched, no workaround exists" still catches the
+    # inverted "patched" even though a later clause has its own "no".
+    for vc in (p.strip() for p in _CLAUSE_SPLIT.split(normalize(claim.value))):
+        words = {t for t in _TOKEN.findall(vc) if t not in _STOPWORDS}
+        if not words or _NEG.search(vc):
+            continue
+        best = max(sentence_clauses, key=lambda c: len(words & set(_TOKEN.findall(c))))
+        if (words & set(_TOKEN.findall(best))) and _NEG.search(best):
+            return True
+    return False
 
 
 def attribution_grounded(claim: Claim, article_text: str) -> bool:
-    """An attributed fact must name its source, and that source must appear as a
-    whole word in the sentence or the article (so "ESET" does not match "reset").
-    A source under three characters, or made only of stopwords, is not real."""
+    """An attributed fact must name a source whose distinctive tokens all appear,
+    as whole tokens, in the sentence or the article. Matching tokens (not the
+    whole phrase) means a descriptive label like "Rapid7 report" grounds when the
+    article names "Rapid7", and a source ending in "(NSM)" is not defeated by the
+    parenthesis. Requiring all distinctive tokens, not just one, keeps "Microsoft
+    Threat Intelligence" from grounding on "microsoft" alone. Token sets keep
+    "ESET" distinct from "reset". A label of only generic or stopword words (for
+    example "the vendor") grounds on any one non-stopword token being present."""
     if claim.label is not ClaimLabel.FACT_ATTRIBUTED:
         return True
     source = normalize(claim.attributed_to or "").strip()
     if len(source) < 3:
         return False
-    if all(word in _STOPWORDS for word in source.split()):
-        return False
-    pattern = re.compile(rf"\b{re.escape(source)}\b")
-    return bool(
-        pattern.search(normalize(claim.supporting_sentence))
-        or pattern.search(normalize(article_text))
-    )
+    source_tokens = _TOKEN.findall(source)
+    present = _tokens(claim.supporting_sentence) | _tokens(article_text)
+    distinctive = [
+        t for t in source_tokens
+        if len(t) >= 3 and t not in _STOPWORDS and t not in _ATTR_GENERIC
+    ]
+    if distinctive:
+        return all(t in present for t in distinctive)
+    non_stop = [t for t in source_tokens if t not in _STOPWORDS]
+    return bool(non_stop) and any(t in present for t in non_stop)
 
 
 def cve_verified(claim: Claim, article_cve_ids: set[str]) -> bool:

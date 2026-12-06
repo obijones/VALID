@@ -18,9 +18,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import db
-from .claims import ClaimExtraction, process_claims
+from .claims import Claim, ClaimExtraction, process_claims
 from .llm.client import Client, credentials_available
-from .llm.config import ConfigError, LLMConfig, load_llm_config
+from .llm.config import ClaimsSettings, ConfigError, LLMConfig, load_llm_config
 from .llm.prompts import load_prompt
 from .pipeline import since_iso
 
@@ -189,3 +189,57 @@ def claims_stage(
         system=system, max_claims=llm_cfg.claims.max_claims,
         max_chars=llm_cfg.claims.max_chars, lane=llm_cfg.claims.lane, sleep=sleep,
     )
+
+
+def refilter_claims(conn: sqlite3.Connection, *, config_dir: str = "config") -> dict[str, int]:
+    """Re-run the deterministic filter over already-extracted claims, with no
+    model call, so a filter change takes effect on stored data without paying to
+    re-extract. Only articles whose extraction content hash still matches the
+    article are touched, so the stored claims are exactly the model's original
+    proposals. Each article's claims and counts are rewritten in one
+    transaction."""
+    try:
+        max_chars = load_llm_config(config_dir).claims.max_chars
+    except ConfigError:
+        max_chars = ClaimsSettings().max_chars
+
+    rows = conn.execute(
+        """SELECT e.article_id FROM article_extractions e
+           JOIN articles a ON a.id = e.article_id
+           WHERE e.status = 'ok' AND e.content_hash IS a.content_hash"""
+    ).fetchall()
+
+    stats = {"articles": 0, "kept": 0, "dropped": 0, "changed": 0}
+    for er in rows:
+        aid = er["article_id"]
+        stored = conn.execute(
+            "SELECT * FROM claims WHERE article_id = ? ORDER BY id", (aid,)
+        ).fetchall()
+        if not stored:
+            continue
+        art = conn.execute("SELECT * FROM articles WHERE id = ?", (aid,)).fetchone()
+        claims = [
+            Claim(field=r["field"], value=r["value"],
+                  supporting_sentence=r["supporting_sentence"],
+                  label=r["label"], attributed_to=r["attributed_to"])
+            for r in stored
+        ]
+        text = canonical_article_text(art, max_chars)
+        processed = process_claims(ClaimExtraction(claims=claims), text, _article_cves(conn, aid))
+        kept = sum(p.status == "kept" for p in processed)
+        before_kept = sum(1 for r in stored if r["status"] == "kept")
+        with conn:
+            db.save_claims(conn, aid, processed, commit=False)
+            # Update only the counts: refiltering is not a new extraction, so
+            # extracted_at, model and status (the latency and provenance record)
+            # must not be rewritten.
+            conn.execute(
+                "UPDATE article_extractions SET kept_count=?, dropped_count=? WHERE article_id=?",
+                (kept, len(processed) - kept, aid),
+            )
+        stats["articles"] += 1
+        stats["kept"] += kept
+        stats["dropped"] += len(processed) - kept
+        if kept != before_kept:
+            stats["changed"] += 1
+    return stats

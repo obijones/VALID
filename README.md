@@ -40,7 +40,9 @@ collect  ->  enrich  ->  score  ->  claims  ->  report
   `config/llm.yaml` (`claims.enabled`); it spends API credit, so turn it on only
   after the live smoke test (`pytest -m live`) passes, and set
   `ANTHROPIC_API_KEY_VALID`. With no key set, the stage skips and the rest of the
-  run still completes.
+  run still completes. `valid claims --refilter` re-applies the grounding filter
+  to already-stored claims with no model call (and no cost), so a filter change
+  takes effect without re-extracting.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
   one Markdown file per CVE, and `assessments.json`. Kept and dropped claims are
   rendered live from the claims table.
@@ -51,7 +53,7 @@ collect  ->  enrich  ->  score  ->  claims  ->  report
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 160 offline tests, no network needed
+pytest                      # 166 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
