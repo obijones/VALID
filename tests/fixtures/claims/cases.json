@@ -167,5 +167,83 @@
       "attributed_to": "Mandiant"
     },
     "expect": {"status": "dropped", "reason": "attribution_ungrounded"}
+  },
+  {
+    "name": "kept_attribution_with_parenthetical_acronym",
+    "article_text": "Norway's National Security Authority (NSM) disclosed that the flaw was used to target energy firms.",
+    "article_cves": ["CVE-2026-90100"],
+    "claim": {
+      "field": "exploitation_status",
+      "value": "used to target energy firms",
+      "supporting_sentence": "Norway's National Security Authority (NSM) disclosed that the flaw was used to target energy firms.",
+      "label": "fact_attributed",
+      "attributed_to": "Norway's National Security Authority (NSM)"
+    },
+    "expect": {"status": "kept", "reason": null}
+  },
+  {
+    "name": "kept_attribution_org_named_in_another_sentence",
+    "article_text": "Acme Labs published new findings this week.\nProof-of-concept code for the bug is public, the report says.",
+    "article_cves": ["CVE-2026-90101"],
+    "claim": {
+      "field": "other",
+      "value": "proof-of-concept code is public",
+      "supporting_sentence": "Proof-of-concept code for the bug is public, the report says.",
+      "label": "fact_attributed",
+      "attributed_to": "Acme Labs report"
+    },
+    "expect": {"status": "kept", "reason": null}
+  },
+  {
+    "name": "kept_unrelated_negation_in_other_clause",
+    "article_text": "The cloud service has already received the fix, so customers need to take no action.",
+    "article_cves": ["CVE-2026-90102"],
+    "claim": {
+      "field": "patch_status",
+      "value": "cloud service has received the fix",
+      "supporting_sentence": "The cloud service has already received the fix, so customers need to take no action.",
+      "label": "fact_unattributed",
+      "attributed_to": null
+    },
+    "expect": {"status": "kept", "reason": null}
+  },
+  {
+    "name": "kept_value_carries_its_own_negation_yet_to",
+    "article_text": "The flaws have yet to be added to the KEV catalog.",
+    "article_cves": ["CVE-2026-90103"],
+    "claim": {
+      "field": "exploitation_status",
+      "value": "not yet added to the KEV catalog",
+      "supporting_sentence": "The flaws have yet to be added to the KEV catalog.",
+      "label": "fact_unattributed",
+      "attributed_to": null
+    },
+    "expect": {"status": "kept", "reason": null}
+  },
+  {
+    "name": "drop_dangerous_inversion_in_matching_clause",
+    "article_text": "The researcher published details, but the vendor said the flaw has not been exploited.",
+    "article_cves": ["CVE-2026-90104"],
+    "claim": {
+      "field": "exploitation_status",
+      "value": "the flaw is actively exploited",
+      "supporting_sentence": "The researcher published details, but the vendor said the flaw has not been exploited.",
+      "label": "fact_attributed",
+      "attributed_to": "the vendor"
+    },
+    "expect": {"status": "dropped", "reason": "value_contradicts"}
+  },
+  {
+    "name": "drop_inversion_when_value_has_unrelated_negation_elsewhere",
+    "article_text": "The flaw has not been patched, and no workaround exists.",
+    "article_cves": ["CVE-2026-90105"],
+    "claim": {
+      "field": "patch_status",
+      "value": "patched, no workaround exists",
+      "supporting_sentence": "The flaw has not been patched, and no workaround exists.",
+      "label": "fact_unattributed",
+      "attributed_to": null
+    },
+    "expect": {"status": "dropped", "reason": "value_contradicts"}
   }
 ]

@@ -72,9 +72,9 @@ claims:
   max_chars: 20000
   # Phase 2a runs the fast (standard Messages API) lane only; bulk routing is 2b.
   lane: fast
-  # Rough per-article cost for the pre-run estimate line only; the real figure
-  # comes from the llm_usage table after a live run.
-  est_cost_per_article_usd: 0.03
+  # Rough per-article cost for the pre-run estimate line only. Measured at about
+  # 0.018 on the first 15-article live run (2026-12-06); re-check llm_usage.
+  est_cost_per_article_usd: 0.02
 
 # On a safety refusal (exploit reporting can trip the model's cyber classifier),
 # re-issue the call on the model's `fallback` target above, chaining upward until
