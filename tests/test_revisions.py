@@ -12,6 +12,7 @@ import httpx
 
 from valid import db
 from valid.collectors.rss import collect_rss
+from valid.extract import canonicalize_url
 
 from .conftest import EDGE_CVE
 
@@ -214,3 +215,21 @@ def test_failed_refetch_keeps_content_and_records_no_revision(conn):
     art2 = conn.execute("SELECT full_text FROM articles").fetchone()
     assert art2["full_text"] == stored               # content preserved
     assert db.revision_count(conn, art["id"]) == 0   # no spurious revision
+
+
+def test_feed_claims_ownership_of_a_stored_primary_source(conn):
+    # The follow stage stored a URL as a primary source; a feed now covers the
+    # same URL with different content. The feed takes ownership: the row becomes
+    # kind='feed' under the real source id, so it counts as an outlet again.
+    url = canonicalize_url("https://news.example/fortinet-flaw")
+    db.add_primary_source(conn, url, [], title=None, full_text="an old advisory body",
+                          content_hash="oldhash")
+    conn.commit()
+
+    state = {"desc": f"Fortinet FortiOS flaw ({EDGE_CVE}) now has a patch available."}
+    with _client(state) as client:
+        s = collect_rss(SOURCE, conn, client, DEFAULTS)
+
+    assert s["updated"] == 1 and s["new"] == 0
+    row = conn.execute("SELECT kind, source_id FROM articles WHERE url = ?", (url,)).fetchone()
+    assert row["kind"] == "feed" and row["source_id"] == "testfeed"

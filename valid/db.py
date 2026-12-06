@@ -288,6 +288,17 @@ def _m007_article_links(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m008_article_kind(conn: sqlite3.Connection) -> None:
+    """Phase 2b following: mark how an article entered the store. 'feed' (the
+    default, for everything so far) came from a configured feed; 'primary' was
+    fetched by the follow stage from a cited primary source. The distinction
+    keeps primary sources out of the outlet count and the follow-candidate
+    selection, and lets the report show them separately."""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(articles)").fetchall()]
+    if "kind" not in cols:
+        conn.execute("ALTER TABLE articles ADD COLUMN kind TEXT NOT NULL DEFAULT 'feed'")
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
@@ -296,6 +307,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m005_vulnrichment,
     _m006_claims,
     _m007_article_links,
+    _m008_article_kind,
 ]
 
 
@@ -378,6 +390,77 @@ def links_for_article(conn: sqlite3.Connection, article_id: int) -> list[sqlite3
     ).fetchall()
 
 
+def in_window_scored_cves(conn: sqlite3.Connection, since: str | None) -> set[str]:
+    """CVE ids that have been scored and are in the activity window. Primary-
+    source following and its candidate selection key on this set."""
+    if since:
+        rows = conn.execute(
+            """SELECT i.cve_id FROM items i
+               WHERE EXISTS (SELECT 1 FROM assessments s WHERE s.cve_id = i.cve_id)
+                 AND COALESCE(i.last_activity, i.first_seen) >= ?""",
+            (since,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """SELECT i.cve_id FROM items i
+               WHERE EXISTS (SELECT 1 FROM assessments s WHERE s.cve_id = i.cve_id)"""
+        ).fetchall()
+    return {r["cve_id"] for r in rows}
+
+
+def feed_link_candidates(
+    conn: sqlite3.Connection, cve_ids: Iterable[str]
+) -> list[sqlite3.Row]:
+    """Outbound links captured from feed articles that mention the given CVEs,
+    as (url, host, cve_id) rows. The follow stage filters these by the allowlist
+    and groups them by URL. Only kind='feed' articles contribute (never a primary
+    page, which would recurse)."""
+    cve_ids = list(cve_ids)
+    if not cve_ids:
+        return []
+    marks = ",".join("?" for _ in cve_ids)
+    return conn.execute(
+        f"""SELECT DISTINCT al.url, al.host, ac.cve_id
+            FROM article_links al
+            JOIN articles a ON a.id = al.article_id AND a.kind = 'feed'
+            JOIN article_cves ac ON ac.article_id = al.article_id
+            WHERE ac.cve_id IN ({marks})""",
+        cve_ids,
+    ).fetchall()
+
+
+def add_primary_source(
+    conn: sqlite3.Connection, url: str, cve_ids: Iterable[str], *,
+    title: str | None, full_text: str | None, content_hash: str,
+) -> int:
+    """Store a fetched primary source as a kind='primary' article (or reuse the
+    existing row at this URL) and link it additively to the given CVEs. Never
+    touches items: a primary source cannot create or re-activate a scored CVE."""
+    existing = get_article_by_url(conn, url)
+    if existing is not None:
+        article_id = int(existing["id"])
+    else:
+        article_id = insert_article(
+            conn, source_id="primary", url=url, title=title, published=None,
+            published_iso=None, summary=None, full_text=full_text,
+            content_hash=content_hash, feed_hash=None, kind="primary",
+        )
+    link_article_cves(conn, article_id, cve_ids)
+    return article_id
+
+
+def primary_sources_for_cve(conn: sqlite3.Connection, cve_id: str) -> list[sqlite3.Row]:
+    """The followed primary sources linked to a CVE, for live rendering in the
+    report (facts['articles'] is frozen at scoring and follow runs after)."""
+    return conn.execute(
+        """SELECT a.url, a.title, a.fetched_at
+           FROM articles a JOIN article_cves ac ON ac.article_id = a.id
+           WHERE ac.cve_id = ? AND a.kind = 'primary'
+           ORDER BY a.id""",
+        (cve_id,),
+    ).fetchall()
+
+
 def corroboration_for_cve(conn: sqlite3.Connection, cve_id: str) -> dict[str, Any]:
     """Corroboration counted by distinct cited source, not by article count, so
     several outlets rewriting one advisory read as one source, not many (the
@@ -396,7 +479,7 @@ def corroboration_for_cve(conn: sqlite3.Connection, cve_id: str) -> dict[str, An
     row = conn.execute(
         """SELECT COUNT(DISTINCT a.source_id) AS outlets, COUNT(DISTINCT a.id) AS articles
            FROM articles a JOIN article_cves ac ON ac.article_id = a.id
-           WHERE ac.cve_id = ?""",
+           WHERE ac.cve_id = ? AND a.kind = 'feed'""",
         (cve_id,),
     ).fetchone()
     outlets, articles = int(row["outlets"]), int(row["articles"])
@@ -424,6 +507,7 @@ def get_article_by_url(conn: sqlite3.Connection, url: str) -> sqlite3.Row | None
 
 _REVISION_FIELDS = (
     "content_hash", "title", "summary", "full_text", "published", "published_iso", "feed_hash",
+    "source_id", "kind",
 )
 
 
@@ -458,6 +542,14 @@ def revise_article(conn: sqlite3.Connection, current: sqlite3.Row, **new_fields:
     conn.execute("DELETE FROM article_extractions WHERE article_id = ?", (current["id"],))
     # Links are re-captured from the new content by the collector.
     conn.execute("DELETE FROM article_links WHERE article_id = ?", (current["id"],))
+
+
+def claim_article_for_feed(conn: sqlite3.Connection, article_id: int, source_id: str) -> None:
+    """A feed now carries an article previously stored as a primary source: it
+    takes ownership, so the row becomes kind='feed' under the real source id."""
+    conn.execute(
+        "UPDATE articles SET kind = 'feed', source_id = ? WHERE id = ?", (source_id, article_id)
+    )
 
 
 def set_article_feed_hash(conn: sqlite3.Connection, article_id: int, feed_hash: str) -> None:
@@ -932,7 +1024,7 @@ def claims_for_cve(
     """Claims of a given status for every article linked to this CVE, newest
     article first, with the article's source and url carried along."""
     return conn.execute(
-        """SELECT cl.*, a.source_id, a.url, a.title AS article_title, a.published_iso
+        """SELECT cl.*, a.source_id, a.url, a.title AS article_title, a.published_iso, a.kind
            FROM claims cl
            JOIN articles a ON a.id = cl.article_id
            JOIN article_cves ac ON ac.article_id = cl.article_id

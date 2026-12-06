@@ -40,6 +40,18 @@ def test_single_article_no_links(conn):
     assert corr["cited_sources"] == [] and corr["circular_hint"] is False
 
 
+def test_followed_primary_source_is_not_counted_as_an_outlet(conn):
+    _article(conn, "https://news1/x", "news1", CVE, ["vendor.example"])
+    # A primary source followed for this CVE must not inflate the outlet count,
+    # which is what distinguishes genuine corroboration from one outlet.
+    db.add_primary_source(conn, "https://vendor.example/advisory", [CVE],
+                          title=None, full_text="x", content_hash="x")
+    conn.commit()
+    corr = db.corroboration_for_cve(conn, CVE)
+    assert corr["outlets"] == 1 and corr["articles"] == 1
+    assert corr["circular_hint"] is False
+
+
 def test_render_corroboration_line_and_hint():
     lines = _render_corroboration(
         {"cited_sources": ["vendor.example"], "outlets": 2, "articles": 2, "circular_hint": True}

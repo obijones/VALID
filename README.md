@@ -13,9 +13,9 @@ unit of assessment is one Common Vulnerabilities and Exposures (CVE) ID.
 ## Pipeline
 
 ```
-collect  ->  enrich  ->  score  ->  claims  ->  report
- KEV          NVD         rule-based   Claude       Markdown + JSON
- RSS feeds    EPSS        CARVER       (optional)
+collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  report
+ KEV          NVD         rule-based  primary      Claude       Markdown + JSON
+ RSS feeds    EPSS        CARVER      sources      (optional)
 ```
 
 - **collect**: CISA Known Exploited Vulnerabilities (KEV) catalog plus RSS
@@ -33,12 +33,24 @@ collect  ->  enrich  ->  score  ->  claims  ->  report
   Every dimension records its score, the rule that fired, the evidence, and a
   confidence level. Each CVE is scored once, when first seen; later runs leave
   an existing assessment unchanged and only score CVEs not yet assessed.
+- **follow** (optional, off by default): fetches the primary sources an
+  in-window scored CVE's reporting points to. Candidates are the allowlisted
+  outbound links captured from feed articles plus the allowlisted NVD references
+  tagged Vendor Advisory, Patch or Mitigation. Each fetch is guarded (HTTPS and
+  allowlist only, no private-network addresses, robots.txt honored, redirects
+  re-validated per hop, HTML only, bounded size, Traffic Light Protocol (TLP)
+  CLEAR only). A primary
+  source is stored as its own article and linked to the CVEs that cite it, so
+  claims extract from it too, but it never creates or re-activates a scored CVE.
+  Configured in `config/primary_sources.yaml` (`enabled`, allowlist, per-run
+  fetch cap); ships `enabled: false`.
 - **claims** (optional, uses Claude): extracts atomic claims from each in-window
   article, then keeps only those the code can ground: the supporting sentence
   must match the article verbatim, and CVE ids, versions and numbers must check
   out. Dropped claims are kept for audit. Enabled in `config/llm.yaml`
-  (`claims.enabled`); it spends API credit (about 1.8 cents an article, roughly 2
-  to 3 dollars for a full day), so it needs `ANTHROPIC_API_KEY_VALID` set. With
+  (`claims.enabled`); it spends API credit (about 1.8 cents an article, so
+  roughly 10 to 20 cents on a typical day's handful of CVE-bearing articles),
+  so it needs `ANTHROPIC_API_KEY_VALID` set. With
   no key set, the stage skips and the rest of the run still completes; set
   `enabled: false` to turn it off entirely. `valid claims --refilter` re-applies the grounding filter
   to already-stored claims with no model call (and no cost), so a filter change
@@ -53,7 +65,7 @@ collect  ->  enrich  ->  score  ->  claims  ->  report
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 222 offline tests, no network needed
+pytest                      # 230 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about

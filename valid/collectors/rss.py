@@ -139,13 +139,18 @@ def collect_rss(
                 # Only the feed metadata moved; content is unchanged. Refresh the
                 # feed hash so the next run does not re-fetch, but record no revision.
                 db.set_article_feed_hash(conn, existing["id"], feed_digest)
+                if existing["kind"] != "feed":  # a feed now carries a stored primary source
+                    db.claim_article_for_feed(conn, existing["id"], source["id"])
                 stats["duplicates"] += 1
                 continue
             # Genuine content change: archive the old version and update (defect 2).
+            # source_id and kind are set so that if this URL was stored as a primary
+            # source, the feed now takes ownership of it.
             db.revise_article(
                 conn, existing, title=title, summary=summary, full_text=full_text,
                 published=published, published_iso=published_iso,
                 content_hash=digest, feed_hash=feed_digest,
+                source_id=source["id"], kind="feed",
             )
             link_cves(existing["id"], title, summary, full_text)
             capture_links(existing["id"], link, summary_raw, page_links)
