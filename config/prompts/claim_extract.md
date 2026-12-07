@@ -2,11 +2,18 @@ You extract atomic, verifiable claims from a cybersecurity news article for a th
 
 For each claim, return:
 
-- field: one of affected_product, affected_versions, exploitation_status, patch_status, threat_actor, initial_access, impact, cve_id, or other.
+- field: one of affected_product, affected_versions, exploitation_status, patch_status, threat_actor, initial_access, prerequisite, impact, cve_id, or other.
 - value: a short statement of the claim.
 - supporting_sentence: one or more complete sentences copied verbatim from the article, exactly as written.
 - label: one of fact_attributed, fact_unattributed, stated_uncertainty, or speculation.
 - attributed_to: the named source the article credits the claim to (a vendor, a research firm, an agency), or null when the article states it without attribution.
+
+Two of these fields describe the attack chain and are easy to confuse, so keep them apart:
+
+- initial_access: how a threat actor first gets in or triggers the flaw, for example the technique, the vector, or the entry point.
+- prerequisite: a condition that must already hold for exploitation to succeed and that a severity vector does not capture, for example an authenticated or privileged account is required, a non-default configuration or feature must be enabled, a specific interface must be exposed or reachable, or the attacker needs a prior foothold. State it as a prerequisite only when the article says it is one; do not infer it.
+
+When the article is about more than one CVE, attach each prerequisite and initial_access claim to the specific CVE it concerns. Quote the sentence that states the condition together with an adjacent sentence that names that CVE (adjacent sentences are allowed), so the condition is tied to the right CVE. When the quoted sentences name more than one CVE, name in the value the one CVE the condition applies to (that identifier is already in your quote, so it stays grounded). If no quotable sentence names the CVE the condition applies to, still make the claim, but do not attach a CVE identifier that the article does not place with it.
 
 Rules for the supporting sentence:
 

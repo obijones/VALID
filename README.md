@@ -61,7 +61,12 @@ collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  report
   facts: what the CVE targets, and the honest preconditions a threat actor needs
   (where they must be, what privileges and user interaction are required, how
   reliable the attack is), its impact, exploitation status, and whether a patch
-  is referenced. Kept and dropped claims are rendered live from the claims
+  is referenced. That section also lists **reported conditions**: grounded
+  `prerequisite` and `initial_access` claims from the reporting that a severity
+  vector cannot express (an account is required, a feature must be enabled, an
+  interface must be exposed), each attributed to the specific CVE it names so a
+  condition on a multi-CVE roundup is never credited to a sibling it is not
+  about. Kept and dropped claims are rendered live from the claims
   table, each kept claim carrying an Admiralty Code rating (see below).
 
 Each kept claim is tagged with an **Admiralty Code** rating, derived in code and
@@ -82,7 +87,7 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 264 offline tests, no network needed
+pytest                      # 281 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
