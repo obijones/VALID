@@ -12,8 +12,10 @@ expresses only the abstract preconditions (where the attacker must be, what
 privileges and interaction are needed, how reliable the attack is). It cannot
 express a non-default configuration, an exposed interface, a prior foothold, or
 chaining with another CVE; those live only in article text and are added, as
-grounded claims attributed to this CVE, in a later stage. When the NVD has not
-published a vector yet, this section says so rather than invent a chain.
+grounded claims attributed to this CVE, through the Reported conditions and the
+exploit-chain subsections that report.py passes in as `reported_lines`. When the
+NVD has not published a vector yet, this section says so rather than invent a
+chain.
 
 Severity-reducing preconditions (local or physical reach, privileges needed,
 required user interaction, high attack complexity) are listed as their own

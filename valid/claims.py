@@ -65,6 +65,7 @@ class ClaimField(str, Enum):
     THREAT_ACTOR = "threat_actor"
     INITIAL_ACCESS = "initial_access"
     PREREQUISITE = "prerequisite"
+    CHAINED_WITH = "chained_with"
     IMPACT = "impact"
     CVE_ID = "cve_id"
     OTHER = "other"
@@ -310,6 +311,37 @@ def claim_cves(value: str, supporting_sentence: str, article_cve_ids: set[str]) 
         return in_value
     in_sentence = {c.upper() for c in extract_cves(supporting_sentence)} & linked
     if len(in_sentence) == 1:
+        return in_sentence
+    if len(linked) == 1:
+        return set(linked)
+    return set()
+
+
+def chain_cves(value: str, supporting_sentence: str, article_cve_ids: set[str]) -> set[str]:
+    """The CVE members of an exploit chain a `chained_with` claim describes.
+
+    A chaining claim is symmetric: "CVE-A is chained with CVE-B" is a fact about
+    both, so the caller shows the claim under each member and lists the rest as
+    partners. This returns the members; the partners of a given CVE are the
+    members minus that CVE.
+
+    Precedence, so a contrastive or unrelated CVE on the same article is not swept
+    into the chain (for example "unlike CVE-C, CVE-A is chained with CVE-B" names
+    three but chains two):
+      1. the CVEs named in the claim value (grounding already requires each to be
+         in the quote and linked to the article), if any, so the model states the
+         chain explicitly in the value;
+      2. otherwise the linked CVEs named in the supporting sentence;
+      3. otherwise, on a single-CVE article, that one CVE: this is the "part of a
+         chain, the other links not identified by CVE in the reporting" case;
+      4. otherwise the empty set.
+    """
+    linked = {c.upper() for c in article_cve_ids}
+    in_value = {c.upper() for c in extract_cves(value)} & linked
+    if in_value:
+        return in_value
+    in_sentence = {c.upper() for c in extract_cves(supporting_sentence)} & linked
+    if in_sentence:
         return in_sentence
     if len(linked) == 1:
         return set(linked)

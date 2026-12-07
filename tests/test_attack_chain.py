@@ -253,6 +253,91 @@ def test_prerequisite_named_cve_on_multi_article_attributes_to_that_cve_only(con
     assert ay["reported_conditions"] == []          # not to its sibling
 
 
+def test_chained_with_surfaces_under_both_members_with_partners(conn):
+    x, y = "CVE-2026-80001", "CVE-2026-80002"
+    sentence = "CVE-2026-80001 is chained with CVE-2026-80002 to reach code execution."
+    aid = _article(conn, [x, y], url="https://news1/chain", ch="hc", text=sentence)
+    _prereq_claim(conn, aid, [x, y], "CVE-2026-80001 is chained with CVE-2026-80002",
+                  sentence, field="chained_with")
+    conn.commit()
+    ax, ay = _assessment(x, _facts(articles=[])), _assessment(y, _facts(articles=[]))
+    with_claims(conn, [ax, ay])
+    assert [c["chain_partners"] for c in ax["chain"]] == [[y]]
+    assert [c["chain_partners"] for c in ay["chain"]] == [[x]]
+    md = render_item(ax)
+    assert "Part of an exploit chain" in md
+    assert f"Chained with (as reported): {y}" in md
+    assert "—" not in md and "–" not in md   # output standards: no em or en dashes
+
+
+def test_chained_with_excludes_a_contrastive_third_cve(conn):
+    # "Unlike C, A is chained with B": C is on the article but not in the chain,
+    # so it must inherit nothing, in the chain subsection or the Claims list.
+    x, y, z = "CVE-2026-80004", "CVE-2026-80005", "CVE-2026-80006"
+    sentence = ("Unlike CVE-2026-80006, CVE-2026-80004 is chained with "
+                "CVE-2026-80005 in the attack.")
+    aid = _article(conn, [x, y, z], url="https://news1/chain3", ch="hc3", text=sentence)
+    _prereq_claim(conn, aid, [x, y, z], "CVE-2026-80004 is chained with CVE-2026-80005",
+                  sentence, field="chained_with")
+    conn.commit()
+    az = _assessment(z, _facts(articles=[]))
+    with_claims(conn, [az])
+    assert az["chain"] == []
+    assert all(c["field"] != "chained_with" for c in az["claims"]["kept"])
+    assert "Part of an exploit chain" not in render_item(az)
+
+
+def test_chained_with_single_cve_unnamed_partner(conn):
+    cve = "CVE-2026-80007"
+    sentence = "It is chained with a separate, unpatched flaw to gain code execution."
+    aid = _article(conn, [cve], url="https://news1/chain1", ch="hc1", text=sentence)
+    _prereq_claim(conn, aid, [cve], "chained with an unpatched flaw", sentence,
+                  field="chained_with")
+    conn.commit()
+    a = _assessment(cve, _facts(articles=[]))
+    with_claims(conn, [a])
+    assert a["chain"] and a["chain"][0]["chain_partners"] == []
+    md = render_item(a)
+    assert "Part of an exploit chain" in md
+    assert "not identified by CVE in the reporting" in md
+
+
+def test_chained_with_partner_only_quote_on_multi_cve_article(conn):
+    # The quote names only the partner (B), not the reported CVE. On a multi-CVE
+    # article, B shows the chain with a neutral "not resolved" line (not a false
+    # "no CVE partner"), and the reported CVE A, absent from the chain, gets
+    # nothing: the prompt asks the model to quote A's name so A is a member, but
+    # when it does not, A is honestly left out rather than guessed.
+    a_cve, b_cve = "CVE-2026-80009", "CVE-2026-80010"
+    sentence = "The flaw can be chained with CVE-2026-80010 for remote code execution."
+    aid = _article(conn, [a_cve, b_cve], url="https://news1/chainp", ch="hcp", text=sentence)
+    _prereq_claim(conn, aid, [a_cve, b_cve], "chained with CVE-2026-80010", sentence,
+                  field="chained_with")
+    conn.commit()
+    ax, ay = _assessment(a_cve, _facts(articles=[])), _assessment(b_cve, _facts(articles=[]))
+    with_claims(conn, [ax, ay])
+    assert ax["chain"] == []
+    assert "Part of an exploit chain" not in render_item(ax)
+    assert ay["chain"] and ay["chain"][0]["chain_partners"] == []
+    assert "not resolved from the quote" in render_item(ay)
+
+
+def test_chained_with_stated_uncertainty_keeps_its_note(conn):
+    cve = "CVE-2026-80008"
+    sentence = "It is unclear whether this flaw is chained with the authentication bypass."
+    aid = _article(conn, [cve], url="https://news1/chainu", ch="hcu", text=sentence)
+    _prereq_claim(conn, aid, [cve], "this flaw may be chained with the authentication bypass",
+                  sentence, field="chained_with", label=ClaimLabel.STATED_UNCERTAINTY)
+    conn.commit()
+    a = _assessment(cve, _facts(articles=[]))
+    with_claims(conn, [a])
+    assert a["chain"]
+    md = render_item(a)
+    i = md.index("Part of an exploit chain")
+    j = md.index("**Exploitation status**")
+    assert "unconfirmed" in md[i:j].lower()
+
+
 def test_render_item_places_section_after_facts_before_sources_no_eei():
     a = {
         "cve_id": "CVE-2026-0001", "facts": _facts(articles=[]), "tier": "Prioritize",
