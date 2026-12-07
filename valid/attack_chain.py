@@ -129,11 +129,14 @@ def _impact(cvss: dict[str, Any]) -> list[str]:
     return out
 
 
-def render(facts: dict[str, Any]) -> list[str]:
+def render(facts: dict[str, Any], reported_lines: list[str] | None = None) -> list[str]:
     """Markdown lines for the attack-chain section of one CVE's report.
 
-    Pure: builds only from the frozen facts dict. Returns the section heading and
-    body as a list of lines (no trailing blank line is assumed by the caller).
+    Builds the deterministic part from the frozen facts dict. `reported_lines`,
+    when given, is pre-rendered markdown for the Reported conditions subsection
+    (grounded prerequisite and initial-access claims attributed to this CVE); it
+    is placed after the CVSS-derived preconditions and shown even when there is no
+    vector, since an NVD-pending item is where reported conditions matter most.
     """
     lines = ["## Attack chain and prerequisites", ""]
     cvss = facts.get("cvss") or {}
@@ -166,6 +169,9 @@ def render(facts: dict[str, Any]) -> list[str]:
             "the source reporting below."
         )
         lines.append("")
+
+    if reported_lines:
+        lines += reported_lines
 
     kev = facts.get("kev")
     status: list[str] = []

@@ -11,9 +11,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import admiralty, attack_chain, db
+from .claims import claim_cves
 from .criticality import ASSUMPTION_LABEL
 from .enrich.nvd import load_nvd
 from .extract import extract_cves
+
+# Claim fields that describe the attack chain, surfaced in the attack-chain
+# section (Reported conditions) in addition to the general Claims audit list.
+_REPORTED_FIELDS = {"initial_access", "prerequisite"}
 
 KEY_TERMS = [
     ("CARVER", "Criticality, Accessibility, Recuperability, Vulnerability, Effect, Recognizability"),
@@ -78,16 +83,21 @@ def with_claims(
     one. Mutates and returns."""
     reliability = reliability or {}
     names = names or {}
-    article_cve_count: dict[int, int] = {}
+    article_cve_cache: dict[int, set[str]] = {}
+
+    def article_cve_set(article_id: int) -> set[str]:
+        # Every CVE the article names, upper-cased, independent of the window or
+        # whether each was scored.
+        if article_id not in article_cve_cache:
+            article_cve_cache[article_id] = {
+                r[0].upper() for r in conn.execute(
+                    "SELECT cve_id FROM article_cves WHERE article_id = ?", (article_id,))
+            }
+        return article_cve_cache[article_id]
 
     def single_cve_article(article_id: int) -> bool:
-        # Count every CVE the article names, independent of the window or whether
-        # each was scored: any second CVE makes this claim's subject ambiguous.
-        if article_id not in article_cve_count:
-            article_cve_count[article_id] = conn.execute(
-                "SELECT COUNT(*) FROM article_cves WHERE article_id = ?", (article_id,)
-            ).fetchone()[0]
-        return article_cve_count[article_id] == 1
+        # Any second CVE makes a claim's subject ambiguous.
+        return len(article_cve_set(article_id)) == 1
 
     for a in assessments:
         cve = a["cve_id"]
@@ -115,6 +125,15 @@ def with_claims(
             c["rating"] = admiralty.rating_code(letter, number)
         for c in dropped:
             c["reliability"] = admiralty.source_letter(c["source"], c.get("kind"), reliability, primary_letter)
+        # Attack-chain claims (initial access, prerequisite) surfaced in the
+        # attack-chain section, but only where they attribute to THIS CVE: on a
+        # multi-CVE roundup a condition about a sibling CVE must not be shown here.
+        a["reported_conditions"] = [
+            c for c in kept
+            if c["field"] in _REPORTED_FIELDS
+            and cve.upper() in claim_cves(
+                c["value"], c["supporting_sentence"], article_cve_set(c["article_id"]))
+        ]
         a["claims"] = {"kept": kept, "dropped": dropped,
                        "incomplete": db.incomplete_extractions_for_cve(conn, cve)}
         a["corroboration"] = corr
@@ -147,6 +166,44 @@ def _claim_dicts(conn: sqlite3.Connection, cve_id: str, status: str) -> list[dic
             "kind": r["kind"], "url": r["url"], "article_id": r["article_id"],
         })
     return out
+
+
+def _claim_line(c: dict[str, Any]) -> list[str]:
+    """The two markdown lines for one kept claim: the labelled value, then its
+    supporting sentence and source. Shared by the Claims list and the attack
+    chain's Reported conditions so the label note (which keeps a stated
+    uncertainty from reading as a fact), the attribution, the primary-source mark
+    and the Admiralty code never drift between the two surfaces."""
+    note = _LABEL_NOTE.get(c["label"], c["label"])
+    attr = ""
+    if c["label"] == "fact_attributed" and c["attributed_to"]:
+        attr = f" to {_clean(c['attributed_to'])}"
+    field = _clean(c["field"].replace("_", " "))
+    mark = "[primary source] " if c.get("kind") == "primary" else ""
+    code = f"`{c['rating']}` " if c.get("rating") else ""
+    return [
+        f"- {code}{mark}**{field}** ({note}{attr}): {_clean(c['value'])}",
+        f'  - "{_clean(c["supporting_sentence"])}" ({_clean(_source_label(c))})',
+    ]
+
+
+def _render_reported_conditions(reported: list[dict[str, Any]]) -> list[str]:
+    """Markdown for the Reported conditions subsection of the attack chain:
+    grounded initial-access and prerequisite claims attributed to this CVE, each
+    with its supporting sentence and source. Contradiction with the CVSS vector
+    is left for the analyst to read; VALID does not adjudicate it."""
+    if not reported:
+        return []
+    lines = [
+        "**Reported conditions**",
+        "_From source reporting, attributed to this CVE: how a threat actor gets in, "
+        "and conditions a severity vector does not capture._",
+        "",
+    ]
+    for c in reported:
+        lines += _claim_line(c)
+    lines.append("")
+    return lines
 
 
 def _source_label(c: dict[str, Any]) -> str:
@@ -202,15 +259,7 @@ def _render_claims(claims: dict[str, Any]) -> list[str]:
     # Claims grounded in a followed primary source first; the news-article claims
     # after. Prefer the primary source, which is what the reporting points to.
     for c in sorted(kept, key=lambda c: 0 if c.get("kind") == "primary" else 1):
-        note = _LABEL_NOTE.get(c["label"], c["label"])
-        attr = ""
-        if c["label"] == "fact_attributed" and c["attributed_to"]:
-            attr = f" to {_clean(c['attributed_to'])}"
-        field = _clean(c["field"].replace("_", " "))
-        mark = "[primary source] " if c.get("kind") == "primary" else ""
-        code = f"`{c['rating']}` " if c.get("rating") else ""
-        lines.append(f"- {code}{mark}**{field}** ({note}{attr}): {_clean(c['value'])}")
-        lines.append(f'  - "{_clean(c["supporting_sentence"])}" ({_clean(_source_label(c))})')
+        lines += _claim_line(c)
     if not kept:
         lines.append("No proposed claim survived grounding.")
     lines.append("")
@@ -314,7 +363,8 @@ def render_item(a: dict[str, Any]) -> str:
             lines.append(f"- **{label}:** {url}")
     lines.append("")
 
-    lines += attack_chain.render(f)
+    lines += attack_chain.render(
+        f, reported_lines=_render_reported_conditions(a.get("reported_conditions") or []))
 
     lines += ["## Source reporting", ""]
     # Rendered from a live query (attached by with_claims) so a reliability letter

@@ -153,3 +153,47 @@ def test_save_claims_replaces_previous_set(conn):
     # Re-extraction of the same article replaces, it does not accumulate.
     db.save_claims(conn, aid, first)
     assert len(db.claims_for_cve(conn, "CVE-2026-60002")) == 1
+
+
+# ---- claim_cves: attributing a condition to a specific CVE ----
+
+from valid.claims import claim_cves  # noqa: E402
+
+
+def test_claim_cves_single_cve_article_is_that_cve():
+    assert claim_cves("requires an account", "It requires an account.", {"CVE-2026-0001"}) == {"CVE-2026-0001"}
+
+
+def test_claim_cves_value_named_takes_precedence():
+    # Value names CVE-2; sentence names CVE-1. The value wins.
+    got = claim_cves("CVE-2026-0002 requires an account",
+                     "CVE-2026-0001 and CVE-2026-0002 were disclosed; CVE-2026-0002 requires an account.",
+                     {"CVE-2026-0001", "CVE-2026-0002"})
+    assert got == {"CVE-2026-0002"}
+
+
+def test_claim_cves_sentence_one_cve_when_value_has_none():
+    got = claim_cves("requires an account",
+                     "CVE-2026-0001 requires an account.",
+                     {"CVE-2026-0001", "CVE-2026-0002"})
+    assert got == {"CVE-2026-0001"}
+
+
+def test_claim_cves_contrastive_sentence_two_cves_is_ambiguous_without_value():
+    # "CVE-A requires an account, while CVE-B does not" must not attribute the
+    # account requirement to both; with no value CVE it is ambiguous.
+    got = claim_cves("requires an account",
+                     "CVE-2026-0001 requires an account, while CVE-2026-0002 does not.",
+                     {"CVE-2026-0001", "CVE-2026-0002"})
+    assert got == set()
+
+
+def test_claim_cves_multi_article_no_cve_named_is_ambiguous():
+    assert claim_cves("requires an account", "It requires an account.",
+                      {"CVE-2026-0001", "CVE-2026-0002"}) == set()
+
+
+def test_claim_cves_ignores_unlinked_cve_in_value():
+    # A CVE in the value that is not linked to the article is not an attribution
+    # (grounding would already have dropped such a claim, but be defensive).
+    assert claim_cves("CVE-2099-0009 requires an account", "x", {"CVE-2026-0001"}) == {"CVE-2026-0001"}

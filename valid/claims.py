@@ -64,6 +64,7 @@ class ClaimField(str, Enum):
     PATCH_STATUS = "patch_status"
     THREAT_ACTOR = "threat_actor"
     INITIAL_ACCESS = "initial_access"
+    PREREQUISITE = "prerequisite"
     IMPACT = "impact"
     CVE_ID = "cve_id"
     OTHER = "other"
@@ -287,6 +288,32 @@ def cve_verified(claim: Claim, article_cve_ids: set[str]) -> bool:
     article. The model never introduces a CVE id on its own."""
     linked = {c.upper() for c in article_cve_ids}
     return all(cve in linked for cve in extract_cves(claim.value))
+
+
+def claim_cves(value: str, supporting_sentence: str, article_cve_ids: set[str]) -> set[str]:
+    """Which linked CVE(s) a claim is about, for attributing a condition to a
+    specific CVE rather than to every CVE the article happens to name.
+
+    Precedence, so a prerequisite on a multi-CVE roundup lands on the CVE it is
+    actually about and never on a sibling (for example "CVE-A requires an account,
+    while CVE-B does not" attributes the account requirement to CVE-A alone):
+      1. CVEs named in the claim value (grounding already requires these to be
+         article-linked), if any;
+      2. otherwise the CVE named in the supporting sentence, only if the sentence
+         names exactly one linked CVE;
+      3. otherwise the article's CVE, only if the article links exactly one;
+      4. otherwise the empty set: not attributable to a single CVE.
+    """
+    linked = {c.upper() for c in article_cve_ids}
+    in_value = {c.upper() for c in extract_cves(value)} & linked
+    if in_value:
+        return in_value
+    in_sentence = {c.upper() for c in extract_cves(supporting_sentence)} & linked
+    if len(in_sentence) == 1:
+        return in_sentence
+    if len(linked) == 1:
+        return set(linked)
+    return set()
 
 
 # ---------------------------------------------------------------------------

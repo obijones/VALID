@@ -6,8 +6,9 @@ a facts dict. No model, no database.
 
 from __future__ import annotations
 
-from valid import attack_chain
-from valid.report import render_item
+from valid import attack_chain, db
+from valid.claims import Claim, ClaimExtraction, ClaimLabel, process_claims
+from valid.report import render_item, with_claims
 
 
 def _cvss(**kw):
@@ -132,6 +133,124 @@ def test_remediation_patch_pending_and_absent():
 def test_vulnrichment_origin_is_disclosed():
     md = _md(_facts(cvss=_cvss(origin="vulnrichment")))
     assert "CISA Vulnrichment CVSS vector" in md
+
+
+def test_reported_lines_placed_inside_section_after_preconditions():
+    rl = ["**Reported conditions**", "", "- **prerequisite**: an account is required", ""]
+    out = attack_chain.render(_facts(), reported_lines=rl)
+    md = "\n".join(out)
+    i_prereq = md.index("Prerequisites for a threat actor")
+    i_reported = md.index("**Reported conditions**")
+    i_status = md.index("**Exploitation status**")
+    assert i_prereq < i_reported < i_status
+
+
+def test_reported_lines_show_even_without_a_cvss_vector():
+    rl = ["**Reported conditions**", "", "- **initial access**: exposed interface", ""]
+    md = "\n".join(attack_chain.render(_facts(cvss=None), reported_lines=rl))
+    assert "has not published a CVSS vector" in md
+    assert "**Reported conditions**" in md
+    assert "exposed interface" in md
+
+
+# ---- integration: strict per-CVE attribution through with_claims ----
+
+def _assessment(cve, facts):
+    return {"cve_id": cve, "facts": facts, "tier": "Prioritize", "tier_meaning": "x",
+            "total": 40, "max_total": 60, "scored_at": "2026-12-05T00:00:00",
+            "flags": [], "dimensions": []}
+
+
+def _article(conn, cves, *, url, ch, text):
+    aid = db.insert_article(conn, source_id="news1", url=url, title="t", published="2026-12-05",
+                            published_iso="2026-12-05T00:00:00", summary="s", full_text=text,
+                            content_hash=ch, feed_hash="f-" + ch)
+    db.set_article_cves(conn, aid, cves)
+    return aid
+
+
+def _prereq_claim(conn, aid, cves, value, sentence, *, field="prerequisite",
+                  label=ClaimLabel.FACT_UNATTRIBUTED, attributed_to=None):
+    processed = process_claims(
+        ClaimExtraction(claims=[Claim(field=field, value=value, supporting_sentence=sentence,
+                                      label=label, attributed_to=attributed_to)]),
+        sentence, set(cves))
+    db.save_claims(conn, aid, processed)
+
+
+def test_prerequisite_on_single_cve_article_is_reported(conn):
+    cve = "CVE-2026-70001"
+    aid = _article(conn, [cve], url="https://news1/a", ch="h1",
+                   text="An authenticated account is required.")
+    _prereq_claim(conn, aid, [cve], "an authenticated account is required",
+                  "An authenticated account is required.")
+    conn.commit()
+    a = _assessment(cve, _facts(articles=[]))
+    with_claims(conn, [a])
+    rc = a["reported_conditions"]
+    assert len(rc) == 1 and rc[0]["field"] == "prerequisite"
+    assert "Reported conditions" in render_item(a)
+
+
+def test_initial_access_on_single_cve_article_is_reported(conn):
+    cve = "CVE-2026-71001"
+    aid = _article(conn, [cve], url="https://news1/ia", ch="hia",
+                   text="The one requirement is network access to the controller.")
+    _prereq_claim(conn, aid, [cve], "network access to the controller is required",
+                  "The one requirement is network access to the controller.",
+                  field="initial_access")
+    conn.commit()
+    a = _assessment(cve, _facts(articles=[]))
+    with_claims(conn, [a])
+    rc = a["reported_conditions"]
+    assert len(rc) == 1 and rc[0]["field"] == "initial_access"
+    md = render_item(a)
+    assert "**initial access**" in md
+
+
+def test_stated_uncertainty_prerequisite_keeps_its_unconfirmed_note(conn):
+    # A hedged prerequisite must not read as a plain fact on this prominent
+    # surface: its label note has to render in Reported conditions too.
+    cve = "CVE-2026-71002"
+    sentence = "It is unclear whether authentication is required."
+    aid = _article(conn, [cve], url="https://news1/unc", ch="hunc", text=sentence)
+    _prereq_claim(conn, aid, [cve], "authentication may be required", sentence,
+                  label=ClaimLabel.STATED_UNCERTAINTY)
+    conn.commit()
+    a = _assessment(cve, _facts(articles=[]))
+    with_claims(conn, [a])
+    assert a["reported_conditions"], "the hedged prerequisite should still be reported"
+    md = render_item(a)
+    i = md.index("**Reported conditions**")
+    j = md.index("**Exploitation status**")
+    block = md[i:j]
+    assert "unconfirmed" in block.lower()   # the stated-uncertainty note is present
+
+
+def test_prerequisite_on_multi_cve_article_unnamed_is_not_reported(conn):
+    x, y = "CVE-2026-70002", "CVE-2026-70003"
+    aid = _article(conn, [x, y], url="https://news1/multi", ch="h2",
+                   text="An authenticated account is required.")
+    _prereq_claim(conn, aid, [x, y], "an authenticated account is required",
+                  "An authenticated account is required.")
+    conn.commit()
+    a = _assessment(x, _facts(articles=[]))
+    with_claims(conn, [a])
+    assert a["reported_conditions"] == []          # ambiguous: not attributed here
+    assert "Reported conditions" not in render_item(a)
+
+
+def test_prerequisite_named_cve_on_multi_article_attributes_to_that_cve_only(conn):
+    x, y = "CVE-2026-70004", "CVE-2026-70005"
+    sentence = "CVE-2026-70004 requires an authenticated account, while CVE-2026-70005 does not."
+    aid = _article(conn, [x, y], url="https://news1/named", ch="h3", text=sentence)
+    _prereq_claim(conn, aid, [x, y], "CVE-2026-70004 requires an authenticated account", sentence)
+    conn.commit()
+    ax = _assessment(x, _facts(articles=[]))
+    ay = _assessment(y, _facts(articles=[]))
+    with_claims(conn, [ax, ay])
+    assert len(ax["reported_conditions"]) == 1      # attributed to the named CVE
+    assert ay["reported_conditions"] == []          # not to its sibling
 
 
 def test_render_item_places_section_after_facts_before_sources_no_eei():
