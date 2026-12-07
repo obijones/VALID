@@ -10,7 +10,7 @@ from typing import Any
 
 from urllib.parse import urlsplit
 
-from . import admiralty, db
+from . import admiralty, attack_chain, db
 from .criticality import ASSUMPTION_LABEL
 from .enrich.nvd import load_nvd
 from .extract import extract_cves
@@ -314,6 +314,8 @@ def render_item(a: dict[str, Any]) -> str:
             lines.append(f"- **{label}:** {url}")
     lines.append("")
 
+    lines += attack_chain.render(f)
+
     lines += ["## Source reporting", ""]
     # Rendered from a live query (attached by with_claims) so a reliability letter
     # rated after scoring, and articles linked since scoring, are reflected; falls
@@ -342,14 +344,6 @@ def render_item(a: dict[str, Any]) -> str:
     lines += _render_corroboration(a.get("corroboration") or {})
 
     lines += _render_claims(a.get("claims") or {})
-
-    lines += [
-        "## Essential elements of information",
-        "",
-        "_Not generated in this version. The Claude extraction and writing stage adds "
-        "at most two paragraphs here, built only from the verified facts above._",
-        "",
-    ]
     return "\n".join(lines)
 
 

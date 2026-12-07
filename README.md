@@ -56,9 +56,13 @@ collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  report
   to already-stored claims with no model call (and no cost), so a filter change
   takes effect without re-extracting.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
-  one Markdown file per CVE, and `assessments.json`. Kept and dropped claims are
-  rendered live from the claims table, each kept claim carrying an Admiralty Code
-  rating (see below).
+  one Markdown file per CVE, and `assessments.json`. Each CVE's page carries an
+  **Attack chain and prerequisites** section, derived in code from the verified
+  facts: what the CVE targets, and the honest preconditions a threat actor needs
+  (where they must be, what privileges and user interaction are required, how
+  reliable the attack is), its impact, exploitation status, and whether a patch
+  is referenced. Kept and dropped claims are rendered live from the claims
+  table, each kept claim carrying an Admiralty Code rating (see below).
 
 Each kept claim is tagged with an **Admiralty Code** rating, derived in code and
 computed live at report time: a source-reliability letter (A to F, from the
@@ -78,7 +82,7 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 253 offline tests, no network needed
+pytest                      # 264 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
@@ -157,7 +161,6 @@ name to `VALID_SOURCE_TYPES` in `config.py`.
   extraction stage.
 - No story clustering beyond the CVE ID, no circular-reporting detection,
   and no fear, uncertainty, and doubt (FUD) filtering yet.
-- The essential elements of information (EEI) paragraphs are a placeholder.
 - NVD analysis lags for new CVEs. Items in that state are flagged and their
   defaults are marked low confidence. CISA Vulnrichment now supplies a fallback
   CVSS vector for these when it has one, though its coverage is partial.
