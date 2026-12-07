@@ -197,3 +197,68 @@ def test_claim_cves_ignores_unlinked_cve_in_value():
     # A CVE in the value that is not linked to the article is not an attribution
     # (grounding would already have dropped such a claim, but be defensive).
     assert claim_cves("CVE-2099-0009 requires an account", "x", {"CVE-2026-0001"}) == {"CVE-2026-0001"}
+
+
+# ---- chain_cves: the members of an exploit chain ----
+
+from valid.claims import chain_cves  # noqa: E402
+
+
+def test_chain_cves_value_names_both_members():
+    # The value states the chain; a third CVE named only contrastively in the
+    # sentence is not a member.
+    got = chain_cves(
+        "CVE-2026-0001 is chained with CVE-2026-0002",
+        "Unlike CVE-2026-0003, CVE-2026-0001 is chained with CVE-2026-0002.",
+        {"CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0003"})
+    assert got == {"CVE-2026-0001", "CVE-2026-0002"}
+
+
+def test_chain_cves_falls_back_to_sentence_when_value_has_no_cve():
+    got = chain_cves(
+        "chained together for remote code execution",
+        "CVE-2026-0001 and CVE-2026-0002 are chained together for remote code execution.",
+        {"CVE-2026-0001", "CVE-2026-0002"})
+    assert got == {"CVE-2026-0001", "CVE-2026-0002"}
+
+
+def test_chain_cves_single_cve_article_is_that_cve_when_partner_unnamed():
+    # "Part of a chain, the other link not identified by CVE": the one linked CVE
+    # is the member, so the claim still surfaces under it with no partner.
+    got = chain_cves(
+        "chained with an unpatched flaw",
+        "It is chained with a separate, unpatched flaw to gain code execution.",
+        {"CVE-2026-0001"})
+    assert got == {"CVE-2026-0001"}
+
+
+def test_chain_cves_ignores_unlinked_cve_in_value():
+    got = chain_cves("CVE-2026-0001 chained with CVE-2099-0009",
+                     "CVE-2026-0001 chained with CVE-2099-0009.", {"CVE-2026-0001"})
+    assert got == {"CVE-2026-0001"}
+
+
+def test_chained_with_claim_naming_another_cve_survives_the_filter():
+    # value_grounded and cve_verified must not drop a chaining claim: the partner
+    # CVE is in the quote and linked, so both already pass.
+    sentence = "CVE-2026-0001 is chained with CVE-2026-0002 to reach code execution."
+    processed = process_claims(
+        ClaimExtraction(claims=[Claim(
+            field="chained_with", value="CVE-2026-0001 is chained with CVE-2026-0002",
+            supporting_sentence=sentence, label=ClaimLabel.FACT_UNATTRIBUTED,
+            attributed_to=None)]),
+        sentence, {"CVE-2026-0001", "CVE-2026-0002"})
+    assert processed[0].status == "kept", processed[0].reason
+
+
+def test_chained_with_unlinked_partner_is_dropped_cve_unverified():
+    # A partner the code never linked to the article cannot be introduced by the
+    # model: cve_verified drops it, so a fabricated chain cannot appear.
+    sentence = "CVE-2026-0001 is chained with CVE-2099-0009 to reach code execution."
+    processed = process_claims(
+        ClaimExtraction(claims=[Claim(
+            field="chained_with", value="CVE-2026-0001 is chained with CVE-2099-0009",
+            supporting_sentence=sentence, label=ClaimLabel.FACT_UNATTRIBUTED,
+            attributed_to=None)]),
+        sentence, {"CVE-2026-0001"})
+    assert processed[0].status == "dropped" and processed[0].reason == "cve_unverified"

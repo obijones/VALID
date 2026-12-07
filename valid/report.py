@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import admiralty, attack_chain, db
-from .claims import claim_cves
+from .claims import chain_cves, claim_cves
 from .criticality import ASSUMPTION_LABEL
 from .enrich.nvd import load_nvd
 from .extract import extract_cves
@@ -101,7 +101,7 @@ def with_claims(
 
     for a in assessments:
         cve = a["cve_id"]
-        kept = _claim_dicts(conn, cve, "kept")
+        kept = _claim_dicts(conn, cve, "kept", article_cve_set)
         dropped = _claim_dicts(conn, cve, "dropped")
         corr = db.corroboration_for_cve(conn, cve)
         primary = [
@@ -134,6 +134,21 @@ def with_claims(
             and cve.upper() in claim_cves(
                 c["value"], c["supporting_sentence"], article_cve_set(c["article_id"]))
         ]
+        # Exploit-chain claims surfaced in the attack-chain section. _claim_dicts
+        # already kept a chained_with claim only under the CVEs that are chain
+        # members, so each here belongs to this CVE; its partners are the other
+        # members, best-effort from the identifiers the reporting names.
+        chain = [c for c in kept if c["field"] == "chained_with"]
+        for c in chain:
+            members = chain_cves(
+                c["value"], c["supporting_sentence"], article_cve_set(c["article_id"]))
+            c["chain_partners"] = sorted(members - {cve.upper()})
+            # Distinguishes "single-CVE article, partner genuinely not named by a
+            # CVE" from "multi-CVE article, the quote named only one member": on a
+            # roundup an empty partner list means the quote did not resolve the
+            # others, not that the chain has none.
+            c["chain_single_cve"] = single_cve_article(c["article_id"])
+        a["chain"] = chain
         a["claims"] = {"kept": kept, "dropped": dropped,
                        "incomplete": db.incomplete_extractions_for_cve(conn, cve)}
         a["corroboration"] = corr
@@ -147,7 +162,10 @@ def with_claims(
     return assessments
 
 
-def _claim_dicts(conn: sqlite3.Connection, cve_id: str, status: str) -> list[dict[str, Any]]:
+def _claim_dicts(
+    conn: sqlite3.Connection, cve_id: str, status: str,
+    article_cves_of: Any = None,
+) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for r in db.claims_for_cve(conn, cve_id, status):
         # An article can mention several CVEs; a kept claim whose value names a
@@ -156,8 +174,22 @@ def _claim_dicts(conn: sqlite3.Connection, cve_id: str, status: str) -> list[dic
         # that is not this one by definition, and hiding it would keep the
         # invented identifier out of the audit list, which is exactly what the
         # analyst needs to see.
-        if status == "kept" and any(c.upper() != cve_id.upper() for c in extract_cves(r["value"])):
-            continue
+        if status == "kept":
+            if r["field"] == "chained_with":
+                # A chaining claim names other CVEs on purpose, so the general
+                # filter would wrongly drop it. Keep it only under the CVEs that
+                # are members of the chain: claims_for_cve returns it under every
+                # CVE the article links, and a contrastive or unrelated CVE on the
+                # same article must not inherit it.
+                linked = (
+                    article_cves_of(r["article_id"]) if article_cves_of is not None
+                    else {x[0].upper() for x in conn.execute(
+                        "SELECT cve_id FROM article_cves WHERE article_id = ?", (r["article_id"],))}
+                )
+                if cve_id.upper() not in chain_cves(r["value"], r["supporting_sentence"], linked):
+                    continue
+            elif any(c.upper() != cve_id.upper() for c in extract_cves(r["value"])):
+                continue
         out.append({
             "field": r["field"], "value": r["value"],
             "supporting_sentence": r["supporting_sentence"],
@@ -202,6 +234,36 @@ def _render_reported_conditions(reported: list[dict[str, Any]]) -> list[str]:
     ]
     for c in reported:
         lines += _claim_line(c)
+    lines.append("")
+    return lines
+
+
+def _render_chained_with(chain: list[dict[str, Any]]) -> list[str]:
+    """Markdown for the exploit-chain subsection of the attack chain: claims where
+    the source reports this CVE as used together with another vulnerability. The
+    partners are the other chain members the reporting names by identifier; when
+    none are named, the line says so rather than imply a single-flaw attack."""
+    if not chain:
+        return []
+    lines = [
+        "**Part of an exploit chain**",
+        "_The source reports this CVE as used together with another vulnerability "
+        "in one attack. Chain members it names by identifier are listed; read the "
+        "quote for how they combine._",
+        "",
+    ]
+    for c in chain:
+        lines += _claim_line(c)
+        partners = c.get("chain_partners") or []
+        if partners:
+            lines.append(
+                "  - Chained with (as reported): " + ", ".join(_clean(p) for p in partners))
+        elif c.get("chain_single_cve"):
+            lines.append(
+                "  - The other link in the chain is not identified by CVE in the reporting.")
+        else:
+            lines.append(
+                "  - The other chain member is not resolved from the quote; read it.")
     lines.append("")
     return lines
 
@@ -364,7 +426,9 @@ def render_item(a: dict[str, Any]) -> str:
     lines.append("")
 
     lines += attack_chain.render(
-        f, reported_lines=_render_reported_conditions(a.get("reported_conditions") or []))
+        f, reported_lines=(
+            _render_reported_conditions(a.get("reported_conditions") or [])
+            + _render_chained_with(a.get("chain") or [])))
 
     lines += ["## Source reporting", ""]
     # Rendered from a live query (attached by with_claims) so a reliability letter

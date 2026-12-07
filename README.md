@@ -66,7 +66,10 @@ collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  report
   vector cannot express (an account is required, a feature must be enabled, an
   interface must be exposed), each attributed to the specific CVE it names so a
   condition on a multi-CVE roundup is never credited to a sibling it is not
-  about. Kept and dropped claims are rendered live from the claims
+  about. When the reporting says the CVE is used together with another
+  vulnerability, a **part of an exploit chain** note lists the other chain
+  members it names by identifier, so an analyst sees a flaw is only one link.
+  Kept and dropped claims are rendered live from the claims
   table, each kept claim carrying an Admiralty Code rating (see below).
 
 Each kept claim is tagged with an **Admiralty Code** rating, derived in code and
@@ -87,7 +90,7 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 281 offline tests, no network needed
+pytest                      # 292 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
