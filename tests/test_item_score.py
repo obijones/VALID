@@ -22,7 +22,7 @@ R = load_item_rubrics("config", C)
 
 def test_shipped_item_rubrics_load_and_validate():
     assert R["assumption_label"].strip()
-    assert R["unclassified"]["review"] is True
+    assert "unclassified" not in R  # non-scored states are code-driven, no numeric default
     # The two Sheet high anchors share one social-engineering row scored 9.
     fns = {f["name"]: f["score"] for f in R["social_engineering"]["functions"]}
     assert fns["High-privilege business functions"] == 9
@@ -35,7 +35,6 @@ def test_shipped_item_rubrics_load_and_validate():
 def _ok():
     return {
         "assumption_label": "x",
-        "unclassified": {"score": 5, "review": True},
         "vendor_breach": {"role_extra": [{"name": "Marketing and engagement platform", "score": 3}],
                           "data_sensitivity": [{"name": "d", "score": 9}]},
         "malware_campaign": {"targets": [{"name": "t", "score": 10}]},
@@ -49,8 +48,6 @@ def test_validate_accepts_a_good_file():
 
 @pytest.mark.parametrize("mutate", [
     lambda d: d.update(assumption_label="  "),
-    lambda d: d.update(unclassified={"score": 0, "review": True}),
-    lambda d: d.update(unclassified={"score": 5, "review": "yes"}),
     lambda d: d["malware_campaign"]["targets"].append({"name": "bad", "score": 11}),
     lambda d: d["malware_campaign"]["targets"].append({"name": "noscore"}),
     lambda d: d["social_engineering"]["functions"].append({"name": "f", "score": 4}),  # duplicate name
@@ -92,10 +89,47 @@ def test_vendor_breach_role_extra_row():
     assert s.score == 3 and s.basis == "role"
 
 
-def test_vendor_breach_data_only():
-    s = score_item("vendor_breach",
-                   {"data_sensitivity": "Regulated, financial, health, or mass-scale personal data"}, R, C)
-    assert s.score == 9 and s.basis == "data_sensitivity"
+DATA_HI = "Regulated, financial, health, or mass-scale personal data"
+
+
+def test_vendor_breach_data_counts_only_with_a_grounded_data_exposed_fact():
+    # A breach whose org role does not fit a category but that exposed regulated
+    # data: with a kept data_exposed fact, it scores on the data axis and is not
+    # flagged (role "none fits" is a deliberate call, not a miss).
+    a = {"role_category": "none fits", "data_sensitivity": DATA_HI, "has_data_exposed": True}
+    s = score_item("vendor_breach", a, R, C)
+    assert s.score == 9 and s.basis == "data_sensitivity" and not s.flagged
+    # Without a grounded fact, the level is ignored (noted, not scored); with the
+    # role "none fits" too, the item is threat landscape.
+    ignored = score_item("vendor_breach", {**a, "has_data_exposed": False}, R, C)
+    assert ignored.score is None and ignored.basis == "threat_landscape"
+    assert any("ignored" in e for e in ignored.evidence)
+
+
+def test_category_match_tolerates_the_examples_suffix_and_case():
+    # The prompt guide renders "Name (examples: ...)" and the model sometimes copies
+    # the whole bullet. That near-miss must still score, not count as unrecognized.
+    s = score_item("malware_campaign",
+                   {"target_category": "developer supply chain (examples: PyPI, npm)"}, R, C)
+    assert s.score == 7 and s.basis == "targets" and not s.flagged
+    assert "(examples:" not in s.category  # the stored/shown category is the clean name
+    # A genuinely wrong name is still unrecognized.
+    bad = score_item("malware_campaign", {"target_category": "something made up"}, R, C)
+    assert bad.basis == "unrecognized" and bad.flagged
+
+
+def test_sentinels_tolerate_a_trailing_gloss_or_period():
+    # "not disclosed (when ...)" copied from the guide on a breach WITH a grounded
+    # data fact must not flag the item: it just means no data axis.
+    s = score_item("vendor_breach", {
+        "role_category": "Core business platforms",
+        "data_sensitivity": "not disclosed (when the article does not say what was exposed)",
+        "has_data_exposed": True,
+    }, R, C)
+    assert s.basis == "role" and s.score is not None and not s.flagged
+    # "None fits." with a trailing period is still the threat-landscape sentinel.
+    tl = score_item("malware_campaign", {"target_category": "None fits."}, R, C)
+    assert tl.basis == "threat_landscape"
 
 
 def test_vendor_breach_takes_the_higher_axis():
@@ -103,17 +137,37 @@ def test_vendor_breach_takes_the_higher_axis():
     # but both axes are recorded as evidence.
     s = score_item("vendor_breach", {
         "role_category": "Marketing and engagement platform",
-        "data_sensitivity": "Regulated, financial, health, or mass-scale personal data",
+        "data_sensitivity": DATA_HI, "has_data_exposed": True,
     }, R, C)
     assert s.score == 9 and s.basis == "data_sensitivity"
     assert any("role" in e for e in s.evidence) and any("data" in e for e in s.evidence)
 
 
-def test_vendor_breach_unresolved_is_flagged():
-    s = score_item("vendor_breach", {"role_category": None, "data_sensitivity": None}, R, C)
-    assert s.flagged and s.basis == "unclassified" and s.category is None
-    bad = score_item("vendor_breach", {"role_category": "Nonexistent category"}, R, C)
-    assert bad.flagged
+def test_non_scored_states_are_distinct():
+    # No category stored at all (a row triaged before category assignment).
+    nc = score_item("vendor_breach", {"role_category": None, "data_sensitivity": None}, R, C)
+    assert nc.score is None and nc.basis == "not_categorized" and nc.flagged
+    # The model judged no row fits.
+    tl = score_item("malware_campaign", {"target_category": "none fits"}, R, C)
+    assert tl.score is None and tl.basis == "threat_landscape" and not tl.flagged
+    # A stored value that is not a current row (a rename or cross-type pick).
+    ur = score_item("malware_campaign", {"target_category": "something not in the table"}, R, C)
+    assert ur.score is None and ur.basis == "unrecognized" and ur.flagged
+    # A type with no role table.
+    assert score_item("vulnerability", {"role_category": "x"}, R, C).basis == "no_rubric"
+
+
+def test_vendor_breach_unrecognized_role_with_good_data_still_scores_but_flags():
+    s = score_item("vendor_breach", {
+        "role_category": "Nonexistent category", "data_sensitivity": DATA_HI, "has_data_exposed": True,
+    }, R, C)
+    assert s.score == 9 and s.basis == "data_sensitivity" and s.flagged  # data carries it, bad role flagged
+    assert any("unrecognized" in e for e in s.evidence)
+
+
+def test_vendor_breach_role_from_criticality_category_label():
+    s = score_item("vendor_breach", {"role_category": "Identity and access"}, R, C)
+    assert s.assumption_label == R["assumption_label"]
 
 
 def test_malware_campaign_targets():
@@ -121,8 +175,6 @@ def test_malware_campaign_targets():
     assert hi.score == 10 and hi.basis == "targets"
     dev = score_item("malware_campaign", {"target_category": "Developer supply chain"}, R, C)
     assert dev.score == 7
-    unknown = score_item("malware_campaign", {"target_category": "something else"}, R, C)
-    assert unknown.flagged
 
 
 def test_social_engineering_functions():
@@ -130,10 +182,3 @@ def test_social_engineering_functions():
     assert hi.score == 9 and hi.basis == "functions"
     lo = score_item("social_engineering", {"function_category": "Generic credential phishing"}, R, C)
     assert lo.score == 3
-    unknown = score_item("social_engineering", {"function_category": "mystery"}, R, C)
-    assert unknown.flagged
-
-
-def test_vulnerability_and_not_relevant_are_not_role_scored():
-    assert score_item("vulnerability", {}, R, C).flagged
-    assert score_item("not_relevant", {}, R, C).flagged

@@ -22,6 +22,8 @@ from typing import Any
 
 from . import db
 from .claim_extract import canonical_article_text
+from .config import ConfigError as CoreConfigError
+from .config import load_criticality, load_item_rubrics
 from .llm.client import Client, credentials_available
 from .llm.config import ConfigError, LLMConfig, load_llm_config
 from .llm.prompts import load_prompt
@@ -33,6 +35,39 @@ log = logging.getLogger(__name__)
 TASK = "triage"
 PROMPT = "triage"
 DELAY_SECONDS = 0.5  # polite spacing between fast-lane calls
+
+
+def _rows(name: str, rows: list[dict[str, Any]]) -> str:
+    lines = [f"For a {name}:"]
+    for r in rows:
+        ex = f" (examples: {r['examples']})" if r.get("examples") else ""
+        lines.append(f"  - {r['name']}{ex}")
+    return "\n".join(lines)
+
+
+def build_category_guide(rubrics: dict[str, Any], criticality: dict[str, Any]) -> str:
+    """The category lists appended to the triage system prompt, built from the
+    rubric and the Criticality table so the prompt can never drift from the YAML.
+    Identical across calls in a run, so prompt caching still holds."""
+    vb = rubrics.get("vendor_breach") or {}
+    role_rows = [{"name": c["name"], "examples": c.get("examples")} for c in criticality.get("categories", [])]
+    role_rows += vb.get("role_extra") or []
+    parts = [
+        "Category lists. Copy a category name exactly: only the name, not the "
+        "\"(examples: ...)\" that follows it. If none fits, return \"none fits\".",
+        "",
+        _rows("vendor_breach the breached organization's role, category is one of", role_rows),
+        "",
+        _rows("vendor_breach the data exposed, data_sensitivity is one of", vb.get("data_sensitivity") or []),
+        "  - not disclosed (when the article does not say what data was exposed)",
+        "",
+        _rows("malware_campaign what the campaign targets, category is one of",
+              (rubrics.get("malware_campaign") or {}).get("targets") or []),
+        "",
+        _rows("social_engineering the business function targeted, category is one of",
+              (rubrics.get("social_engineering") or {}).get("functions") or []),
+    ]
+    return "\n".join(parts)
 
 
 @dataclass
@@ -148,6 +183,18 @@ def triage_stage(
     except ConfigError as exc:
         log.warning("Triage skipped: %s", exc)
         return TriageStats(skipped="prompt")
+
+    # The category lists are appended to the system prompt from the rubric, so the
+    # prompt cannot drift from item_rubrics.yaml. A broken rubric skips the stage
+    # (the articles retry next run) rather than sending a prompt with no lists.
+    try:
+        criticality = load_criticality(config_dir)
+        system = system + "\n\n" + build_category_guide(load_item_rubrics(config_dir, criticality), criticality)
+    except CoreConfigError as exc:
+        log.warning("Triage skipped: item rubric did not load: %s", exc)
+        if announce:
+            announce(f"Triage skipped: item rubric did not load: {exc}")
+        return TriageStats(skipped="rubrics")
 
     if client is None:
         if not credentials_available():
