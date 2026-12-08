@@ -65,9 +65,10 @@ collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  triage  ->  report
   investigation, not a verdict: VALID holds no data about which vendors the
   business uses, so it never decides relevance on that basis; when non-CVE items
   are rendered, the report will always show the source link so the analyst can
-  keep investigating. Enabled in `config/llm.yaml` (`triage.enabled`);
-  ships `enabled: false` until an owner-approved live run has measured it. With
-  no `ANTHROPIC_API_KEY_VALID` set, the stage skips and the rest of the run still
+  keep investigating. Enabled in `config/llm.yaml` (`triage.enabled`, on after a
+  live smoke against the real no-CVE articles); it spends about a tenth of a cent
+  an article on Claude Haiku, so set `enabled: false` to turn it off. With no
+  `ANTHROPIC_API_KEY_VALID` set, the stage skips and the rest of the run still
   completes. This version stores the triage result only; report rendering of
   non-CVE items comes in a later stage.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
