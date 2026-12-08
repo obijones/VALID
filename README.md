@@ -79,6 +79,12 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
   is conservative so a wrong merge cannot hide a story: the breached organization
   for a vendor breach, a named malware family for a campaign, and a singleton
   otherwise; it never keys on a threat actor or a dropped fact.
+- **role scoring (foundation only, not wired yet)**: `config/item_rubrics.yaml`
+  holds the non-CVE role rubrics (a vendor breach on the higher of its role and
+  the data exposed, a malware campaign on what it targets, a social engineering
+  tactic on the business function), and `valid/item_score.py` turns a model
+  assigned category into a score from those tables, the same deterministic split
+  Criticality uses. The model assignment and the rendering are a later change.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
   one Markdown file per CVE, and `assessments.json`. Each CVE's page carries an
   **Attack chain and prerequisites** section, derived in code from the verified
@@ -120,7 +126,7 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 334 offline tests, no network needed
+pytest                      # 355 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about

@@ -80,6 +80,81 @@ def validate_criticality(data: dict[str, Any]) -> None:
             raise ConfigError(f"Override for {cve} names unknown category '{cat_name}'")
 
 
+# The score tables in item_rubrics.yaml, as (section path, row-list key) pairs.
+# Each row needs a name and an integer score in 1 to 10.
+_ITEM_RUBRIC_TABLES = (
+    ("vendor_breach", "role_extra"),
+    ("vendor_breach", "data_sensitivity"),
+    ("malware_campaign", "targets"),
+    ("social_engineering", "functions"),
+)
+
+
+def _pos_int_1_10(x: Any) -> bool:
+    # A YAML bool is an int subclass, so `score: true` would pass a bare int
+    # check as 1; exclude it explicitly.
+    return isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= 10
+
+
+# The non-CVE scoring tables that must be present and non-empty (a key typo like
+# `target:` for `targets:` would otherwise validate and silently leave every
+# item of that type unclassified). role_extra is optional, so it is not here.
+_ITEM_RUBRIC_REQUIRED = (
+    ("vendor_breach", "data_sensitivity"),
+    ("malware_campaign", "targets"),
+    ("social_engineering", "functions"),
+)
+
+
+def validate_item_rubrics(data: dict[str, Any], criticality_names: set[str]) -> None:
+    """Validate the non-CVE role rubrics. `criticality_names` are the category
+    names from criticality.yaml: a vendor_breach role_extra row must not reuse
+    one, so the scorer's "item-only row, else criticality category" resolution is
+    never ambiguous and the two files cannot drift into a silent name clash."""
+    label = data.get("assumption_label")
+    if not isinstance(label, str) or not label.strip():
+        raise ConfigError("item_rubrics.yaml needs a non-empty assumption_label")
+    unc = data.get("unclassified") or {}
+    if not _pos_int_1_10(unc.get("score")):
+        raise ConfigError("item_rubrics.yaml unclassified.score must be an int in 1 to 10")
+    if not isinstance(unc.get("review"), bool):
+        raise ConfigError("item_rubrics.yaml unclassified.review must be true or false")
+    for section, key in _ITEM_RUBRIC_REQUIRED:
+        if not (data.get(section) or {}).get(key):
+            raise ConfigError(f"item_rubrics.yaml needs a non-empty {section}.{key} table")
+    for section, key in _ITEM_RUBRIC_TABLES:
+        rows = (data.get(section) or {}).get(key) or []
+        seen: set[str] = set()
+        for row in rows:
+            name = row.get("name")
+            if not name:
+                raise ConfigError(f"item_rubrics {section}.{key} has a row with no name")
+            if name in seen:
+                raise ConfigError(f"item_rubrics {section}.{key} repeats row '{name}'")
+            seen.add(name)
+            if not _pos_int_1_10(row.get("score")):
+                raise ConfigError(f"item_rubrics {section}.{key} row '{name}' needs a score in 1 to 10")
+    for row in (data.get("vendor_breach") or {}).get("role_extra") or []:
+        if row["name"] in criticality_names:
+            raise ConfigError(
+                f"item_rubrics vendor_breach.role_extra '{row['name']}' collides with a "
+                f"criticality.yaml category; give the item-only row a distinct name"
+            )
+
+
+def load_item_rubrics(
+    config_dir: str | Path, criticality: dict[str, Any]
+) -> dict[str, Any]:
+    """Load and validate config/item_rubrics.yaml, on its own. Kept OUT of
+    load_config (like llm.yaml): the deterministic CVE stages never need it, and
+    a typo while tuning the rubric must not fail the whole run at config load and
+    lose the CVE report. The future non-CVE scoring stage calls this inside its
+    own best-effort guard, as triage does."""
+    data = _load_yaml(Path(config_dir) / "item_rubrics.yaml")
+    validate_item_rubrics(data, {c["name"] for c in criticality.get("categories", [])})
+    return data
+
+
 def load_config(config_dir: str | Path = "config") -> Config:
     config_dir = Path(config_dir)
     sources = _load_yaml(config_dir / "sources.yaml")

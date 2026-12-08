@@ -1,0 +1,109 @@
+# Role rubrics for non-CVE items (vendor breaches, malware campaigns, social
+# engineering tactics).
+#
+# These mirror the Criticality idea for items that have no CVE: a non-CVE item
+# is scored on its ROLE, assuming it is relevant to the business, exactly as
+# Criticality assumes the affected product is deployed. VALID holds no
+# organizational data, so it never decides whether a breached vendor or a
+# targeted function is one the business uses: that stays the analyst's, and
+# every score carries the assumption label below.
+#
+# DETERMINISTIC-FIRST (the Sheet's "Guardrails" tab): the model assigns a
+# category with a short justification; the SCORE comes from these tables, in
+# code. The category assignment, and rendering the score, are a later change;
+# this file with its loader and pure scorer is the scoring foundation only.
+#
+# PROVENANCE OF THE NUMBERS. Only two things here are owner-set: the ten Product
+# category rows, referenced from criticality.yaml by name and NOT copied (so the
+# 77-pair classifier gold set is never touched), and the three "Other item
+# types" anchors from the Sheet (vendor role high to low, campaign targets,
+# social engineering functions). Every other number is a PROPOSAL, anchored to
+# the 1 to 10 Criticality scale with a comment, for the analyst to confirm or
+# change. Referenced category names must be spelled exactly as in
+# criticality.yaml; the loader fails on a name collision.
+
+# Shown next to every non-CVE role score (the "Other item types" Guardrail
+# requires an assumption label, as Criticality does on the CVE side).
+assumption_label: >-
+  Score assumes relevance; VALID holds no data on which vendors or functions
+  your business uses.
+
+vendor_breach:
+  # Owner decision (2026-12-08): score on the HIGHER of two axes. The corpus
+  # shows most "breach" items are not vendors (a supermarket, a delivery app, a
+  # professional body, a government service); their weight is the data exposed,
+  # not a service role.
+  #
+  # ROLE axis: the breached organization's role. The model may assign any
+  # category name from criticality.yaml (an identity provider is "Identity and
+  # access" at 10, a managed service provider is "Remote management and
+  # orchestration" at 9), or one of the item-only rows here. Its score is read
+  # from criticality.yaml through the shared score_point, so the two files stay
+  # in step without duplication.
+  role_extra:
+    # The Sheet's explicit LOW example for a breach. Below collaboration servers
+    # (7) and web platforms (5 to 7): a marketing or engagement platform's
+    # deployed role is low even though it holds customer contact data, which is
+    # weighed on the data axis instead.
+    - name: Marketing and engagement platform
+      examples: email marketing, customer engagement, advertising platforms
+      score: 3
+
+  # DATA axis: sensitivity of the data exposed. Poles set by the owner (regulated
+  # personal data at scale is high, no personal data is low); the middle is
+  # proposed.
+  data_sensitivity:
+    - name: Regulated, financial, health, or mass-scale personal data
+      examples: government identifiers, financial or payment data, health records, or personal data of millions
+      score: 9   # just below Identity and access (10): near the top of the scale
+    - name: Personal data (contact or identity details)
+      examples: names, emails, phone numbers, postal addresses, dates of birth
+      score: 6   # one below collaboration servers (7): identifying, not regulated
+    - name: Internal or business data only
+      examples: internal documents, source code, non-personal records
+      score: 3   # desktop and consumer software level: operational, no third-party personal data
+  # An undisclosed or unknown data impact (common in the corpus: "has not
+  # disclosed") assigns no data level, so the role axis alone carries the item,
+  # or it is unclassified and flagged.
+
+malware_campaign:
+  # Owner decision (2026-12-08): its own target table, because campaigns target
+  # things the product-role table does not cover (end users, developer
+  # ecosystems, operational technology, individuals). Scored on WHAT the campaign
+  # targets, not on how many victims. Rows and scores proposed.
+  targets:
+    - name: Critical infrastructure or operational technology
+      examples: water, wastewater, energy, industrial control systems, programmable logic controllers
+      score: 10  # no product row exists for this; top of the scale, as the Sheet puts identity
+    - name: Enterprise identity, core systems, or telecom infrastructure
+      examples: domain controllers, core business or payment systems, telecom subscriber systems
+      score: 8   # Core business platforms and identity level
+    - name: Developer supply chain
+      examples: package registries (PyPI, npm), model or code repositories (Hugging Face, GitHub)
+      score: 7   # broad downstream reach; high end of Developer libraries and components (5 to 7)
+    - name: Targeted individuals or civil society
+      examples: dissidents, journalists, named individuals under surveillance
+      score: 6   # scored on who is targeted, not the count: serious despite low volume
+    - name: End-user devices and consumer accounts
+      examples: browsers, mobile devices, gaming and consumer accounts
+      score: 4   # Desktop and consumer software level: mass reach, low per-victim enterprise role
+
+social_engineering:
+  # Owner decision (2026-12-08): encode ONLY the three anchors the Sheet states;
+  # anything else is unclassified and flagged for the analyst. Expand from real
+  # items later. The two high anchors share one row; the scores (9, 3) are
+  # proposed for the Sheet's "high" and "low".
+  functions:
+    - name: High-privilege business functions
+      examples: help desk password resets, finance payment approvals
+      score: 9   # Sheet "high": these functions are the keys to the kingdom
+    - name: Generic credential phishing
+      examples: broad credential harvesting with no specific privileged function
+      score: 3   # Sheet "low"
+
+# Used when the model's category resolves to no row above, or none was assigned.
+# The item is still surfaced, with a review flag, never dropped (facts are a
+# boost, not a verdict).
+unclassified:
+  score: 5
+  review: true
