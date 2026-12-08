@@ -81,6 +81,31 @@ class FactKind(str, Enum):
     LURE = "lure"
 
 
+# The fact kinds an analyst expects to see for each item type, so the report can
+# mark which ones came up empty (a boost is honest about what it does not have).
+# `other` is a catch-all, not an expected slot, so it is never listed here; the
+# shared `threat_actor` and `date` are expected on every real type. Order is the
+# order the report shows them. not_relevant has no card, so no expected kinds.
+EXPECTED_KINDS: dict[ItemType, tuple[FactKind, ...]] = {
+    ItemType.VENDOR_BREACH: (
+        FactKind.VENDOR_ROLE, FactKind.BREACHED_SERVICE, FactKind.DATA_EXPOSED,
+        FactKind.AFFECTED_COUNT, FactKind.GEOGRAPHIC_SCOPE,
+        FactKind.THREAT_ACTOR, FactKind.DATE,
+    ),
+    ItemType.MALWARE_CAMPAIGN: (
+        FactKind.MALWARE_FAMILY, FactKind.TARGETED_SYSTEMS, FactKind.DELIVERY_VECTOR,
+        FactKind.THREAT_ACTOR, FactKind.DATE,
+    ),
+    ItemType.SOCIAL_ENGINEERING: (
+        FactKind.TARGETED_FUNCTION, FactKind.LURE,
+        FactKind.THREAT_ACTOR, FactKind.DATE,
+    ),
+    ItemType.VULNERABILITY: (
+        FactKind.THREAT_ACTOR, FactKind.DATE,
+    ),
+}
+
+
 class StoryFact(BaseModel):
     kind: FactKind
     value: str

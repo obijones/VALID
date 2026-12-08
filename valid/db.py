@@ -1145,6 +1145,34 @@ def get_triage(conn: sqlite3.Connection, article_id: int) -> sqlite3.Row | None:
     ).fetchone()
 
 
+def triaged_non_cve_items(conn: sqlite3.Connection, since: str | None) -> list[sqlite3.Row]:
+    """Every in-window feed article with no linked CVE, LEFT JOINed to its triage
+    row at the current content hash. The report buckets these so each such
+    article is surfaced exactly once: an 'ok' row is an item (or a not_relevant
+    audit entry), a failed row (review/budget/unavailable) is an audit entry with
+    its reason, and a NULL status (never triaged, or triaged only at a stale hash)
+    is an audit entry too. Nothing else would surface a non-CVE article, so the
+    join must be LEFT, never INNER. Newest first; the report regroups by type."""
+    params: list[Any] = []
+    window = ""
+    if since:
+        window = "AND a.published_iso >= ?"
+        params.append(since)
+    return conn.execute(
+        f"""SELECT a.id, a.source_id, a.title, a.url, a.published, a.published_iso,
+                   t.status, t.type, t.target, t.target_grounded,
+                   t.facts_json, t.dropped_json, t.review_reason
+            FROM articles a
+            LEFT JOIN article_triage t
+              ON t.article_id = a.id AND t.content_hash IS a.content_hash
+            WHERE a.kind = 'feed'
+              AND NOT EXISTS (SELECT 1 FROM article_cves ac WHERE ac.article_id = a.id)
+              {window}
+            ORDER BY a.published_iso DESC, a.id DESC""",
+        params,
+    ).fetchall()
+
+
 def articles_needing_triage(
     conn: sqlite3.Connection, since: str | None, limit: int
 ) -> list[sqlite3.Row]:
