@@ -164,11 +164,11 @@ def _config_with(tmp_path, *, enabled: bool):
     return str(cfgdir)
 
 
-def test_shipped_config_has_triage_disabled():
-    # The PR's own promise: the stage ships off and spends nothing until an owner
-    # turns it on after the live smoke.
+def test_shipped_config_has_triage_enabled_on_fast_lane():
+    # The stage was turned on after the 2026-12-08 live smoke. It still runs the
+    # fast lane only (no bulk), and still skips cleanly with no credential.
     cfg = load_llm_config(str(ROOT / "config"))
-    assert cfg.triage.enabled is False
+    assert cfg.triage.enabled is True
     assert cfg.triage.lane == "fast"
 
 
