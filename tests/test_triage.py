@@ -46,7 +46,7 @@ def test_deterministic_type_cve_is_vulnerability_else_none():
 
 def test_out_of_enum_type_is_rejected():
     with pytest.raises(ValidationError):
-        Triage(type="data_leak", target="x", category="", data_sensitivity="", facts=[])
+        Triage(type="data_leak", target="x", category="", data_sensitivity="", category_rationale="", facts=[])
 
 
 def test_out_of_enum_fact_kind_is_rejected():
@@ -60,7 +60,7 @@ def test_grounded_target_and_facts_are_kept():
     t = Triage(
         type=ItemType.VENDOR_BREACH,
         target="Woolworths",
-        category="", data_sensitivity="",
+        category="", data_sensitivity="", category_rationale="",
         facts=[
             _fact(FactKind.AFFECTED_COUNT, "up to 14 million Australians affected",
                   "Woolworths disclosed a data breach affecting up to 14 million Australians."),
@@ -78,7 +78,7 @@ def test_grounded_target_and_facts_are_kept():
 def test_ungrounded_target_is_flagged_not_dropped():
     # The analyst still sees the item (with its link); the target is just flagged.
     t = Triage(type=ItemType.VENDOR_BREACH, target="Okta identity provider",
-               category="", data_sensitivity="", facts=[])
+               category="", data_sensitivity="", category_rationale="", facts=[])
     p = process_triage(t, BREACH_TEXT)
     assert p.target == "Okta identity provider"
     assert p.target_grounded is False
@@ -86,7 +86,7 @@ def test_ungrounded_target_is_flagged_not_dropped():
 
 def test_fact_with_sentence_not_in_article_is_dropped_ungrounded():
     t = Triage(
-        type=ItemType.VENDOR_BREACH, target="Woolworths", category="", data_sensitivity="",
+        type=ItemType.VENDOR_BREACH, target="Woolworths", category="", data_sensitivity="", category_rationale="",
         facts=[_fact(FactKind.OTHER, "a ransom was paid",
                      "The company paid a ransom of 5 bitcoin.")],
     )
@@ -98,7 +98,7 @@ def test_fact_with_sentence_not_in_article_is_dropped_ungrounded():
 def test_fact_with_invented_number_is_dropped_value_ungrounded():
     # The sentence is real, but the value's figure is not in it: non-FUD guard.
     t = Triage(
-        type=ItemType.VENDOR_BREACH, target="Woolworths", category="", data_sensitivity="",
+        type=ItemType.VENDOR_BREACH, target="Woolworths", category="", data_sensitivity="", category_rationale="",
         facts=[_fact(FactKind.AFFECTED_COUNT, "50 million accounts affected",
                      "Woolworths disclosed a data breach affecting up to 14 million Australians.")],
     )
@@ -109,7 +109,7 @@ def test_fact_with_invented_number_is_dropped_value_ungrounded():
 
 def test_not_relevant_is_preserved():
     # Only the model may set it, and it must survive to the audit list.
-    t = Triage(type=ItemType.NOT_RELEVANT, target="", category="", data_sensitivity="", facts=[])
+    t = Triage(type=ItemType.NOT_RELEVANT, target="", category="", data_sensitivity="", category_rationale="", facts=[])
     p = process_triage(t, "An opinion piece on the state of cybersecurity.")
     assert p.type is ItemType.NOT_RELEVANT
     assert p.target_grounded is False
@@ -129,7 +129,7 @@ def _article(conn, *, url, ch, cves=(), text=BREACH_TEXT, published_iso="2026-12
 def test_save_and_get_triage_round_trip(conn):
     aid = _article(conn, url="https://news1/wool", ch="h1")
     t = Triage(
-        type=ItemType.VENDOR_BREACH, target="Woolworths", category="", data_sensitivity="",
+        type=ItemType.VENDOR_BREACH, target="Woolworths", category="", data_sensitivity="", category_rationale="",
         facts=[
             _fact(FactKind.AFFECTED_COUNT, "up to 14 million Australians affected",
                   "Woolworths disclosed a data breach affecting up to 14 million Australians."),
@@ -182,7 +182,7 @@ def test_articles_needing_triage_skips_current_hash_then_reappears_on_change(con
     conn.commit()
     since = "2026-12-01T00:00:00"
     assert aid in [r["id"] for r in db.articles_needing_triage(conn, since, 50)]
-    db.save_triage(conn, aid, process_triage(Triage(type=ItemType.NOT_RELEVANT, target="", category="", data_sensitivity="", facts=[]), ""),
+    db.save_triage(conn, aid, process_triage(Triage(type=ItemType.NOT_RELEVANT, target="", category="", data_sensitivity="", category_rationale="", facts=[]), ""),
                    content_hash="h1", source="model")
     # triaged at the current hash: skipped.
     assert aid not in [r["id"] for r in db.articles_needing_triage(conn, since, 50)]
@@ -190,3 +190,19 @@ def test_articles_needing_triage_skips_current_hash_then_reappears_on_change(con
     conn.execute("UPDATE articles SET content_hash = ? WHERE id = ?", ("h2", aid))
     conn.commit()
     assert aid in [r["id"] for r in db.articles_needing_triage(conn, since, 50)]
+
+
+def test_category_rationale_required_and_generated_before_category():
+    # Required (no default) so strict structured output keeps it, and ordered
+    # before category so the reasoning drives the pick, not a post-hoc gloss.
+    from valid.llm.client import output_format_for
+    sch = output_format_for(Triage)["schema"]
+    assert "category_rationale" in sch["required"]
+    props = list(sch["properties"])
+    assert props.index("category_rationale") < props.index("category")
+
+
+def test_process_triage_strips_category_rationale():
+    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme", category="Identity and access",
+               data_sensitivity="", category_rationale="  an identity provider role  ", facts=[])
+    assert process_triage(t, "Acme is here").category_rationale == "an identity provider role"

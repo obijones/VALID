@@ -36,7 +36,7 @@ def _row(**over):
         status="ok", type="vendor_breach", target="Acme", target_grounded=1,
         facts_json="[]", dropped_json="[]", review_reason=None,
         item_id=None, item_first_seen=None, item_last_activity=None,
-        category=None, data_sensitivity=None,
+        category=None, data_sensitivity=None, category_rationale=None,
     )
     base.update(over)
     return base
@@ -153,7 +153,7 @@ def _art(conn, url, *, ch="h", title="t"):
 
 
 def _breach(conn, aid, text):
-    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme", category="", data_sensitivity="",
+    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme", category="", data_sensitivity="", category_rationale="",
                facts=[StoryFact(kind=FactKind.DATA_EXPOSED, value="names", supporting_sentence=text)])
     db.save_triage(conn, aid, process_triage(t, text), content_hash="h", source="model")
 
@@ -162,7 +162,7 @@ def test_every_non_cve_article_surfaces_exactly_once(conn):
     text = "Acme exposed names."
     relevant = _art(conn, "https://x/ok"); _breach(conn, relevant, text)
     notrel = _art(conn, "https://x/nr")
-    db.save_triage(conn, notrel, process_triage(Triage(type=ItemType.NOT_RELEVANT, target="", category="", data_sensitivity="", facts=[]), ""),
+    db.save_triage(conn, notrel, process_triage(Triage(type=ItemType.NOT_RELEVANT, target="", category="", data_sensitivity="", category_rationale="", facts=[]), ""),
                    content_hash="h", source="model")
     reviewed = _art(conn, "https://x/rev")
     db.record_triage_incomplete(conn, reviewed, content_hash="h", status="review", source="model", review_reason="refusal")
@@ -276,7 +276,7 @@ def _save(conn, url, typ, category, data=""):
         published_iso="2026-12-05T00:00:00+00:00", summary="s", full_text="body",
         content_hash="h", kind="feed",
     )
-    t = Triage(type=typ, target="X", category=category, data_sensitivity=data,
+    t = Triage(type=typ, target="X", category=category, data_sensitivity=data, category_rationale="r",
                facts=[StoryFact(kind=FactKind.OTHER, value="v", supporting_sentence="s")])
     db.save_triage(conn, aid, process_triage(t, "s"), content_hash="h", source="model")
     return aid
@@ -294,3 +294,53 @@ def test_category_round_trips_through_storage_to_the_right_state(conn):
     assert items["https://x/2"]["bucket"] == "threat_landscape"
     assert items["https://x/3"]["score_basis"] == "unrecognized" and items["https://x/3"]["score_flagged"]
     assert items["https://x/4"]["score_basis"] == "not_categorized"
+
+
+# ---- the model's category rationale (its classification, not a fact) ----
+
+def test_rationale_renders_labeled_and_folds_dashes():
+    row = _row(type="vendor_breach", category="Identity and access",
+               facts_json=json.dumps([DATA_EXPOSED_FACT]),
+               category_rationale="identity provider role — central to access")
+    card = "\n".join(_render_non_cve_card(_build_scored([row])[0]))
+    assert "the model's reasoning, not a quote from the" in card  # labeled, not a fact
+    assert "—" not in card and "–" not in card          # dashes folded
+    assert "identity provider role" in card
+
+
+def test_rationale_omitted_when_absent_or_empty():
+    for val in (None, ""):
+        row = _row(type="vendor_breach", category="Identity and access",
+                   facts_json=json.dumps([DATA_EXPOSED_FACT]), category_rationale=val)
+        card = "\n".join(_render_non_cve_card(_build_scored([row])[0]))
+        assert "Why this category" not in card
+
+
+def test_rationale_truncated_with_a_visible_marker():
+    row = _row(type="malware_campaign", category="Developer supply chain",
+               category_rationale="x" * 600)
+    card = "\n".join(_render_non_cve_card(_build_scored([row])[0]))
+    assert "(rationale truncated)" in card
+
+
+def test_rationale_shows_on_a_threat_landscape_card():
+    row = _row(type="malware_campaign", category="none fits",
+               category_rationale="no listed target category applies to this item")
+    it = _build_scored([row])[0]
+    assert it["bucket"] == "threat_landscape"
+    assert "no listed target category applies" in "\n".join(_render_non_cve_card(it))
+
+
+def test_rationale_round_trips_through_storage_without_disturbing_the_score(conn):
+    aid = db.insert_article(
+        conn, source_id="testfeed", url="https://x/rat", title="t", published="raw",
+        published_iso="2026-12-05T00:00:00+00:00", summary="s", full_text="body",
+        content_hash="h", kind="feed",
+    )
+    t = Triage(type=ItemType.MALWARE_CAMPAIGN, target="X", category="Developer supply chain",
+               data_sensitivity="", category_rationale="a package registry role",
+               facts=[StoryFact(kind=FactKind.OTHER, value="v", supporting_sentence="s")])
+    db.save_triage(conn, aid, process_triage(t, "s"), content_hash="h", source="model")
+    it = _build_scored(db.triaged_non_cve_items(conn, None))[0]
+    assert it["category_rationale"] == "a package registry role"
+    assert it["score"] == 7 and it["score_basis"] == "targets"  # rationale is display only

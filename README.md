@@ -117,7 +117,9 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
   facts, with empty expected fact kinds marked and the source link always shown),
   and every in-window no-CVE article appears exactly once, with `not_relevant`,
   failed, and not-yet-triaged articles listed in audit sections rather than
-  dropped. Each item carries its role score and the relevance assumption; items
+  dropped. Each item carries its role score, the relevance assumption, and the
+  model's one-sentence reasoning for the category (labeled as the model's
+  classification, not a quoted fact, so the analyst can correct it); items
   the model found no category for are grouped under **Threat landscape**. These
   role scores are not folded into the CARVER total or a tier, so the page is
   labeled as such.
@@ -140,7 +142,7 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 368 offline tests, no network needed
+pytest                      # 375 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about

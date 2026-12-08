@@ -55,7 +55,7 @@ def _triage(conn, url, typ, target, facts, *, published_iso, ch="h", text=None):
         published_iso=published_iso, summary="s", full_text=text, content_hash=ch, kind="feed",
     )
     sf = [StoryFact(kind=k, value=v, supporting_sentence=s) for k, v, s in facts]
-    db.save_triage(conn, aid, process_triage(Triage(type=typ, target=target, category="", data_sensitivity="", facts=sf), f"t\n{text}"),
+    db.save_triage(conn, aid, process_triage(Triage(type=typ, target=target, category="", data_sensitivity="", category_rationale="", facts=sf), f"t\n{text}"),
                    content_hash=ch, source="model")
     return aid
 
@@ -110,7 +110,7 @@ def test_assign_is_idempotent_and_prunes_orphans(conn):
     assert second.assigned == 0 and second.new_items == 0  # already assigned
     # Re-triage to a different type: the article (item_id reset by the replace)
     # now maps to a new item, leaving the old vendor_breach item with no articles.
-    db.save_triage(conn, 1, process_triage(Triage(type=ItemType.MALWARE_CAMPAIGN, target="GitHub", category="", data_sensitivity="", facts=[]), "t\nGitHub"),
+    db.save_triage(conn, 1, process_triage(Triage(type=ItemType.MALWARE_CAMPAIGN, target="GitHub", category="", data_sensitivity="", category_rationale="", facts=[]), "t\nGitHub"),
                    content_hash="h", source="model")
     third = assign_non_cve_items(conn)
     assert third.assigned == 1 and third.new_items == 1 and third.orphans_removed == 1
