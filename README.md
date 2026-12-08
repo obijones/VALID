@@ -69,8 +69,8 @@ collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  triage  ->  report
   live smoke against the real no-CVE articles); it spends about a tenth of a cent
   an article on Claude Haiku, so set `enabled: false` to turn it off. With no
   `ANTHROPIC_API_KEY_VALID` set, the stage skips and the rest of the run still
-  completes. This version stores the triage result only; report rendering of
-  non-CVE items comes in a later stage.
+  completes. The triage result is rendered on a separate `non-cve.md` page (see
+  **report**); it is not CARVER-scored, tiered, or clustered yet.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
   one Markdown file per CVE, and `assessments.json`. Each CVE's page carries an
   **Attack chain and prerequisites** section, derived in code from the verified
@@ -87,6 +87,12 @@ collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  triage  ->  report
   members it names by identifier, so an analyst sees a flaw is only one link.
   Kept and dropped claims are rendered live from the claims
   table, each kept claim carrying an Admiralty Code rating (see below).
+  Triaged articles with no CVE are written to a separate `non-cve.md` page and
+  summarized in the index: each is a fact card (item type, target, grounded
+  facts, with empty expected fact kinds marked and the source link always shown),
+  and every in-window no-CVE article appears exactly once, with `not_relevant`,
+  failed, and not-yet-triaged articles listed in audit sections rather than
+  dropped. These items are not CARVER-scored yet, so the page is labeled as such.
 
 Each kept claim is tagged with an **Admiralty Code** rating, derived in code and
 computed live at report time: a source-reliability letter (A to F, from the
@@ -106,7 +112,7 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 313 offline tests, no network needed
+pytest                      # 321 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
@@ -183,8 +189,9 @@ name to `VALID_SOURCE_TYPES` in `config.py`.
 
 - Articles with no CVE ID (phishing campaigns, breaches, new social
   engineering tactics) are triaged by the optional Claude stage into an item
-  type and a grounded fact sheet, but that result is only stored so far: it is
-  not yet scored, clustered, or rendered in the report.
+  type and a grounded fact sheet and rendered on the `non-cve.md` page, but they
+  are not yet CARVER-scored, tiered, or clustered: each article is its own item,
+  so two reports of the same breach appear as two items until clustering lands.
 - No story clustering beyond the CVE ID, no circular-reporting detection,
   and no fear, uncertainty, and doubt (FUD) filtering yet.
 - NVD analysis lags for new CVEs. Items in that state are flagged and their

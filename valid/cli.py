@@ -26,7 +26,7 @@ from .config import ConfigError, load_config
 from .follow import follow_stage
 from .http import make_client
 from .pipeline import dumps, item_ids, run_enrichment, run_scoring, since_iso
-from .report import with_claims, write_reports
+from .report import build_non_cve_items, with_claims, write_reports
 from .triage_extract import triage_stage
 
 
@@ -151,19 +151,24 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command in ("report", "run"):
         assessments = db.latest_assessments(conn, since_iso(days))
-        if not assessments:
+        srcs = cfg.sources.get("sources", [])
+        reliability = {s["id"]: s.get("reliability") for s in srcs}
+        names = {s["id"]: s.get("name", s["id"]) for s in srcs}
+        # Non-CVE triaged items are surfaced alongside CVEs; a day with no CVEs
+        # but non-CVE items still writes a report.
+        non_cve = build_non_cve_items(
+            db.triaged_non_cve_items(conn, since_iso(days)), names, reliability)
+        if not assessments and not non_cve:
             print("Nothing to report. Run collect, enrich and score first.")
         else:
-            srcs = cfg.sources.get("sources", [])
-            reliability = {s["id"]: s.get("reliability") for s in srcs}
-            names = {s["id"]: s.get("name", s["id"]) for s in srcs}
-            try:
-                primary_letter = load_primary_config(args.config_dir).reliability
-            except ConfigError:
-                primary_letter = None
-            with_claims(conn, assessments, reliability=reliability, names=names,
-                        primary_letter=primary_letter)
-            out = write_reports(assessments, cfg.rubric, args.out)
+            if assessments:
+                try:
+                    primary_letter = load_primary_config(args.config_dir).reliability
+                except ConfigError:
+                    primary_letter = None
+                with_claims(conn, assessments, reliability=reliability, names=names,
+                            primary_letter=primary_letter)
+            out = write_reports(assessments, cfg.rubric, args.out, non_cve)
             print(f"Report: {out / 'index.md'}")
 
     conn.close()

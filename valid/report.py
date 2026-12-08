@@ -10,7 +10,7 @@ from typing import Any
 
 from urllib.parse import urlsplit
 
-from . import admiralty, attack_chain, db
+from . import admiralty, attack_chain, db, triage
 from .claims import chain_cves, claim_cves
 from .criticality import ASSUMPTION_LABEL
 from .enrich.nvd import load_nvd
@@ -335,6 +335,207 @@ def _render_claims(claims: dict[str, Any]) -> list[str]:
     return lines
 
 
+# ---- non-CVE items (Phase 3): triaged articles with no CVE, not scored yet ----
+
+# The order types are shown in, and their analyst-facing labels.
+_NONCVE_TYPE_ORDER = ("vendor_breach", "malware_campaign", "social_engineering", "vulnerability")
+_NONCVE_TYPE_LABEL = {
+    "vendor_breach": "Vendor breach",
+    "malware_campaign": "Malware campaign",
+    "social_engineering": "Social engineering",
+    "vulnerability": "Vulnerability (no CVE yet)",
+}
+_KIND_LABEL = {
+    "vendor_role": "Vendor role", "affected_count": "Affected count",
+    "breached_service": "Breached service", "data_exposed": "Data exposed",
+    "geographic_scope": "Geographic scope", "threat_actor": "Threat actor", "date": "Date",
+    "malware_family": "Malware family", "targeted_systems": "Targeted systems",
+    "delivery_vector": "Delivery vector", "targeted_function": "Targeted function",
+    "lure": "Lure", "other": "Other",
+}
+
+# String-keyed view of the taxonomy in triage.py, so a stored type/kind string
+# maps straight to the expected kinds without importing enum members here.
+_EXPECTED_KINDS = {t.value: [k.value for k in kinds] for t, kinds in triage.EXPECTED_KINDS.items()}
+
+
+def _kind_label(kind: str) -> str:
+    return _KIND_LABEL.get(kind, kind.replace("_", " ").capitalize())
+
+
+def build_non_cve_items(
+    rows: list[sqlite3.Row], names: dict[str, str], reliability: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Shape db.triaged_non_cve_items rows for the renderer, bucketing each so a
+    non-CVE article is surfaced exactly once. `sources` is a list (one entry for
+    now) so clustering can later group rows without changing the renderer."""
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        sid = r["source_id"]
+        status, typ = r["status"], r["type"]
+        if status == "ok" and typ and typ != "not_relevant":
+            bucket = "item"
+        elif status == "ok" and typ == "not_relevant":
+            bucket = "not_relevant"
+        elif status in ("review", "budget", "unavailable"):
+            bucket = "failed"
+        else:  # NULL: never triaged, or only at a stale content hash
+            bucket = "untriaged"
+        kept = json.loads(r["facts_json"]) if r["facts_json"] else []
+        dropped = json.loads(r["dropped_json"]) if r["dropped_json"] else []
+        present = {f["kind"] for f in kept}
+        dropped_kinds = {d["kind"] for d in dropped}
+        expected = _EXPECTED_KINDS.get(typ, []) if bucket == "item" else []
+        items.append({
+            "bucket": bucket,
+            "type": typ,
+            "target": r["target"],
+            "target_grounded": bool(r["target_grounded"]),
+            "facts": kept,
+            "dropped": dropped,
+            "empty_kinds": [k for k in expected if k not in present],
+            "dropped_kinds": dropped_kinds,
+            "expected": expected,
+            "review_reason": r["review_reason"],
+            "sources": [{
+                "source": names.get(sid, sid),
+                "reliability": reliability.get(sid),
+                "published": r["published"],
+                "url": r["url"],
+                "title": r["title"],
+            }],
+        })
+    return items
+
+
+def _noncve_source_line(s: dict[str, Any]) -> str:
+    return (
+        f"- **Source:** {_clean(s['source'])} ({_cell(s['reliability'] or 'unrated')}), "
+        f"{_cell(s['published'])}: [{_clean(s['title'])}]({s['url']})"
+    )
+
+
+def _render_non_cve_card(it: dict[str, Any]) -> list[str]:
+    label = _NONCVE_TYPE_LABEL.get(it["type"], it["type"])
+    target = _clean(it["target"]) if it["target"] else "(no target named)"
+    lines = [f"### {label}: {target}", ""]
+    if it["target"] and not it["target_grounded"]:
+        lines += ["_Target not verified against the article text; read the source._", ""]
+    for s in it["sources"]:
+        lines.append(_noncve_source_line(s))
+    lines.append("- **Facts**")
+    by_kind: dict[str, list[dict[str, Any]]] = {}
+    for fct in it["facts"]:
+        by_kind.setdefault(fct["kind"], []).append(fct)
+
+    def _emit(kind: str, facts: list[dict[str, Any]]) -> None:
+        for fct in facts:
+            lines.append(f"    - {_kind_label(kind)}: {_clean(fct['value'])}")
+            # The verbatim sentence the value is grounded in, so the analyst can
+            # check it without opening the article (mirrors _claim_line).
+            if fct.get("supporting_sentence"):
+                lines.append(f'      - "{_clean(fct["supporting_sentence"])}"')
+
+    # Expected kinds in order: show each kept fact, or an honest empty marker
+    # that says WHY it is empty.
+    for kind in it["expected"]:
+        if by_kind.get(kind):
+            _emit(kind, by_kind[kind])
+        else:
+            why = ("proposed but not verified against the text"
+                   if kind in it["dropped_kinds"]
+                   else "not in the extracted facts; check the source")
+            lines.append(f"    - {_kind_label(kind)}: not reported ({why})")
+    # Any kept facts outside the expected set (for example `other`), after.
+    for kind, facts in by_kind.items():
+        if kind not in it["expected"]:
+            _emit(kind, facts)
+    if it["dropped"]:
+        lines.append("- **Dropped facts (not grounded in the article)**")
+        for d in it["dropped"]:
+            lines.append(f"    - {_kind_label(d['kind'])}: {_clean(d['value'])} ({_cell(d.get('reason'))})")
+    lines.append("")
+    return lines
+
+
+def _render_non_cve_audit(title: str, blurb: str, items: list[dict[str, Any]], *, reason: bool) -> list[str]:
+    if not items:
+        return []
+    lines = [f"## {title}", "", blurb, ""]
+    for it in items:
+        s = it["sources"][0]
+        tail = f" ({_clean(it['review_reason'])})" if reason and it.get("review_reason") else ""
+        lines.append(f"- [{_clean(s['title'])}]({s['url']}) ({_clean(s['source'])}){tail}")
+    lines.append("")
+    return lines
+
+
+def render_non_cve(items: list[dict[str, Any]]) -> str:
+    lines = [
+        "# Non-CVE items (not scored yet)",
+        "",
+        "Feed articles with no CVE identifier, triaged into an item type with a "
+        "grounded fact sheet. These are a boost to an investigation, not a verdict: "
+        "every fact is quoted from the article, the article link is always shown, "
+        "and VALID makes no judgment about whether a named vendor is one the "
+        "business uses. They are not CARVER-scored or tiered yet, so a missing "
+        "score here does not mean low priority. Always read the source.",
+        "",
+    ]
+    real = [i for i in items if i["bucket"] == "item"]
+    if real:
+        lines += ["## Items", ""]
+        for typ in _NONCVE_TYPE_ORDER:
+            for it in [i for i in real if i["type"] == typ]:
+                lines += _render_non_cve_card(it)
+    else:
+        lines += ["No non-CVE items were classified in this window.", ""]
+
+    lines += _render_non_cve_audit(
+        "Reviewed, judged not security-relevant",
+        "Classified not_relevant (policy, opinion, marketing). Shown so the call "
+        "is visible, not silent; read the source if you disagree.",
+        [i for i in items if i["bucket"] == "not_relevant"], reason=False)
+    lines += _render_non_cve_audit(
+        "Needs a human (triage did not complete)",
+        "The model refused, was cut off, or the budget or API stopped the run. "
+        "Read the source directly.",
+        [i for i in items if i["bucket"] == "failed"], reason=True)
+    lines += _render_non_cve_audit(
+        "Not yet triaged",
+        "No credential was set, or these arrived after the last triage run. They "
+        "will be triaged on the next run.",
+        [i for i in items if i["bucket"] == "untriaged"], reason=False)
+    return "\n".join(lines)
+
+
+def _non_cve_index_section(items: list[dict[str, Any]]) -> list[str]:
+    if not items:
+        return []
+    counts: dict[str, int] = {}
+    for it in items:
+        key = it["type"] if it["bucket"] == "item" else it["bucket"]
+        counts[key] = counts.get(key, 0) + 1
+    lines = [
+        "## Non-CVE items (not scored)",
+        "",
+        f"{len(items)} feed article(s) with no CVE this window (not "
+        f"CARVER-scored). See [non-cve.md](non-cve.md).",
+        "",
+        "| Type or state | Count |",
+        "|---|---|",
+    ]
+    order = list(_NONCVE_TYPE_ORDER) + ["not_relevant", "failed", "untriaged"]
+    state_label = {"not_relevant": "not relevant (audit)", "failed": "needs a human (audit)",
+                   "untriaged": "not yet triaged (audit)"}
+    for key in order:
+        if key in counts:
+            label = _NONCVE_TYPE_LABEL.get(key, state_label.get(key, key))
+            lines.append(f"| {label} | {counts[key]} |")
+    lines.append("")
+    return lines
+
+
 def _tier_rank(rubric: dict[str, Any]) -> dict[str, int]:
     return {t["name"]: i for i, t in enumerate(rubric.get("tiers", []))}
 
@@ -461,35 +662,50 @@ def render_item(a: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def render_index(assessments: list[dict[str, Any]], generated: str) -> str:
+def render_index(
+    assessments: list[dict[str, Any]], generated: str,
+    non_cve: list[dict[str, Any]] | None = None,
+) -> str:
     lines = [
         "# CARVER assessment summary",
         "",
-        f"Generated {generated}. {len(assessments)} items, highest priority first. "
+        f"Generated {generated}. {len(assessments)} CVE item(s), highest priority first. "
         f"Scores are Criticality / Accessibility / Recuperability / Vulnerability / Effect / "
         f"Recognizability. {ASSUMPTION_LABEL}",
         "",
-        "| Tier | CVE | Title | Total | C / A / R / V / E / R | Change | Flags |",
-        "|---|---|---|---|---|---|---|",
     ]
-    for a in assessments:
-        lines.append(
-            f"| {a['tier']} | [{a['cve_id']}](items/{a['cve_id']}.md) | {_cell(a['facts']['title'])} | "
-            f"{a['total']} | {_score_line(a)} | {_change(a)} | {len(a['flags'])} |"
-        )
-    lines += ["", "## Key terms", ""]
+    if assessments:
+        lines += [
+            "| Tier | CVE | Title | Total | C / A / R / V / E / R | Change | Flags |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for a in assessments:
+            lines.append(
+                f"| {a['tier']} | [{a['cve_id']}](items/{a['cve_id']}.md) | {_cell(a['facts']['title'])} | "
+                f"{a['total']} | {_score_line(a)} | {_change(a)} | {len(a['flags'])} |"
+            )
+    else:
+        lines.append("No CVE items in the collection window.")
+    lines.append("")
+    lines += _non_cve_index_section(non_cve or [])
+    lines += ["## Key terms", ""]
     lines += [f"- **{abbr}:** {full}" for abbr, full in KEY_TERMS]
     lines.append("")
     return "\n".join(lines)
 
 
-def write_reports(assessments: list[dict[str, Any]], rubric: dict[str, Any], out_dir: str | Path) -> Path:
+def write_reports(
+    assessments: list[dict[str, Any]], rubric: dict[str, Any], out_dir: str | Path,
+    non_cve: list[dict[str, Any]] | None = None,
+) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S")
     run_dir = Path(out_dir) / stamp
     (run_dir / "items").mkdir(parents=True, exist_ok=True)
     ordered = sort_assessments(assessments, rubric)
     for a in ordered:
         (run_dir / "items" / f"{a['cve_id']}.md").write_text(render_item(a), encoding="utf-8")
-    (run_dir / "index.md").write_text(render_index(ordered, stamp), encoding="utf-8")
+    (run_dir / "index.md").write_text(render_index(ordered, stamp, non_cve), encoding="utf-8")
     (run_dir / "assessments.json").write_text(json.dumps(ordered, indent=2, default=str), encoding="utf-8")
+    if non_cve:
+        (run_dir / "non-cve.md").write_text(render_non_cve(non_cve), encoding="utf-8")
     return run_dir

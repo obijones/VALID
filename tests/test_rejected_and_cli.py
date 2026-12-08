@@ -79,6 +79,34 @@ def test_kev_listed_rejected_cve_is_scored_but_flagged(cfg, conn):
     assert cve in {a["cve_id"] for a in db.latest_assessments(conn, since_iso(7))}
 
 
+def test_report_renders_non_cve_items_when_there_are_no_cves(tmp_path):
+    # The report branch used to exit early when there were no CVE assessments,
+    # which would hide triaged non-CVE items. A day with only non-CVE items must
+    # still write a report (index.md + non-cve.md).
+    from valid.cli import main
+    from valid.triage import FactKind, ItemType, StoryFact, Triage, process_triage
+
+    dbpath = tmp_path / "valid.db"
+    conn = db.connect(str(dbpath))
+    text = "Acme exposed names."
+    aid = db.insert_article(
+        conn, source_id="testfeed", url="https://x/1", title="t", published="raw",
+        published_iso="2026-12-05T00:00:00+00:00", summary="s", full_text=text,
+        content_hash="h", kind="feed",
+    )
+    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme",
+               facts=[StoryFact(kind=FactKind.DATA_EXPOSED, value="names", supporting_sentence=text)])
+    db.save_triage(conn, aid, process_triage(t, text), content_hash="h", source="model")
+    conn.close()
+
+    out = tmp_path / "reports"
+    rc = main(["--db", str(dbpath), "--config-dir", "config", "report", "--days", "0", "--out", str(out)])
+    assert rc == 0
+    assert not db.latest_assessments(db.connect(str(dbpath)), None)  # no CVEs
+    assert len(list(out.glob("*/non-cve.md"))) == 1
+    assert len(list(out.glob("*/index.md"))) == 1
+
+
 def test_failed_sources_detects_a_broken_source(cfg, conn, client):
     # The mock transport 404s any host it does not recognize.
     bad = [{"id": "broken", "name": "Broken", "type": "rss", "enabled": True,
