@@ -24,7 +24,7 @@ When more than one type could fit, choose the one the article is mostly about. P
 
 The fact kinds, by type. Three are shared by every type:
 
-- threat_actor: the named group or actor the article credits, for any type.
+- threat_actor: the group or actor the article says carried out the activity, for any type. Never the researcher, vendor, security firm, or agency that reported, disclosed, or analyzed it, and never a note that no actor was named: if the article does not name who carried the activity out, omit this fact rather than filling it.
 - date: a date that matters, for example when a breach happened or was disclosed.
 - other: a useful fact that none of the kinds below fits.
 
