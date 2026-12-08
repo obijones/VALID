@@ -13,7 +13,7 @@
 # writer. Claude Opus is reserved as a refusal fallback only (see refusal_fallback
 # below), not as a primary task model.
 tasks:
-  triage:        {model: claude-haiku-5-5,  effort: low,    max_tokens: 1024}
+  triage:        {model: claude-haiku-5-5,  effort: low,    max_tokens: 4096}
   classify:      {model: claude-haiku-5-5,  effort: low,    max_tokens: 1024}
   claim_extract: {model: claude-sonnet-5-5, effort: medium, max_tokens: 8000}
   fud_label:     {model: claude-sonnet-5-5, effort: medium, max_tokens: 4000}
@@ -76,6 +76,30 @@ claims:
   # Rough per-article cost for the pre-run estimate line only. Measured at about
   # 0.018 on the first 15-article live run (2026-12-06); re-check llm_usage.
   est_cost_per_article_usd: 0.02
+
+# Phase 3 triage stage. Classifies an article with no linked CVE (a vendor
+# breach, a malware campaign, a social engineering tactic, or not a security
+# item at all) into an item type and a grounded fact sheet, on Claude Haiku. The
+# model only proposes; valid.triage decides in code which facts survive, exactly
+# as claims does. Ships `enabled: false`: no spend until an owner-approved live
+# smoke has measured per-type accuracy against the real no-CVE articles. It also
+# skips cleanly when no API credential is set. There is no bulk lane: it runs the
+# synchronous Messages call one article at a time, which is cheap at the few
+# no-CVE articles a day the feed carries. max_articles_per_run caps a single
+# run's spend; max_facts caps facts per article (thinking shares the task's
+# max_tokens, so an uncapped list risks a truncated, review-bound response);
+# max_chars truncates the article text that is sent and grounded against.
+triage:
+  enabled: false
+  max_facts: 12
+  max_articles_per_run: 150
+  max_chars: 20000
+  lane: fast
+  # Rough per-article cost for the pre-run estimate line only. Haiku 5.5 is $0.10
+  # per million input and $0.50 per million output tokens, so a short article
+  # plus a small fact sheet is well under a cent; re-measure from llm_usage after
+  # the first live run.
+  est_cost_per_article_usd: 0.005
 
 # On a safety refusal (exploit reporting can trip the model's cyber classifier),
 # re-issue the call on the model's `fallback` target above, chaining upward until

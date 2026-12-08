@@ -1,9 +1,10 @@
 """Command line entry point.
 
-    python -m valid run              # collect, enrich, score, follow, claims, report (last 24h)
+    python -m valid run              # collect, enrich, score, follow, claims, triage, report (last 24h)
     python -m valid collect [--source ID]
     python -m valid enrich  [--days N]
     python -m valid score   [--days N]
+    python -m valid triage  [--days N]   # classify non-CVE articles (Claude; off by default)
     python -m valid report  [--days N] [--out reports]
 
 --days is the review window and defaults to 1 (a daily 24h review); use --days 2
@@ -26,6 +27,7 @@ from .follow import follow_stage
 from .http import make_client
 from .pipeline import dumps, item_ids, run_enrichment, run_scoring, since_iso
 from .report import with_claims, write_reports
+from .triage_extract import triage_stage
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -56,7 +58,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("follow", help="fetch primary sources cited for in-window CVEs").add_argument(
         "--days", type=int, default=1, help=days_help)
 
-    a = sub.add_parser("run", help="collect, enrich, score, follow, claims, report")
+    sub.add_parser("triage", help="classify non-CVE articles into item types (Claude)").add_argument(
+        "--days", type=int, default=1, help=days_help)
+
+    a = sub.add_parser("run", help="collect, enrich, score, follow, claims, triage, report")
     a.add_argument("--days", type=int, default=1, help=days_help)
     a.add_argument("--out", default="reports")
     return p
@@ -129,6 +134,20 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
             logging.getLogger("valid.cli").warning("Claim extraction failed: %s", exc)
             print(f"Claim extraction error (skipped): {exc}", file=sys.stderr)
+
+    if args.command in ("triage", "run"):
+        # Like claims: a triage failure must never cost the analyst the day's
+        # report, so the whole stage is guarded here on top of its own internal
+        # skip-and-continue handling.
+        try:
+            tstats = triage_stage(
+                conn, days, config_dir=args.config_dir,
+                announce=lambda m: print(m, file=sys.stderr),
+            )
+            print("Triage:", dumps(vars(tstats)))
+        except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
+            logging.getLogger("valid.cli").warning("Triage failed: %s", exc)
+            print(f"Triage error (skipped): {exc}", file=sys.stderr)
 
     if args.command in ("report", "run"):
         assessments = db.latest_assessments(conn, since_iso(days))

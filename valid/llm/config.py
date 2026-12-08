@@ -61,6 +61,23 @@ class ClaimsSettings:
 
 
 @dataclass(frozen=True)
+class TriageSettings:
+    """Phase 3 triage stage: classify a non-CVE article into an item type and a
+    grounded fact sheet. Optional in llm.yaml; these defaults apply when the
+    `triage:` block is absent. Disabled by default so the stage never spends
+    credit until the owner turns it on. There is no bulk lane: the stage runs the
+    synchronous Messages call one article at a time (a few articles a day), so
+    only `fast` is allowed."""
+
+    enabled: bool = False
+    max_facts: int = 12
+    max_articles_per_run: int = 150
+    max_chars: int = 20000
+    lane: str = "fast"
+    est_cost_per_article_usd: float = 0.005
+
+
+@dataclass(frozen=True)
 class LLMConfig:
     tasks: dict[str, TaskSpec]
     models: dict[str, ModelPrices]
@@ -68,6 +85,7 @@ class LLMConfig:
     budget: BudgetSettings
     refusal_fallback: bool
     claims: ClaimsSettings = ClaimsSettings()
+    triage: TriageSettings = TriageSettings()
 
     def task(self, name: str) -> TaskSpec:
         try:
@@ -202,6 +220,7 @@ def load_llm_config(config_dir: str | Path = "config") -> LLMConfig:
         budget=budget,
         refusal_fallback=bool(data.get("refusal_fallback", True)),
         claims=_parse_claims(data.get("claims") or {}),
+        triage=_parse_triage(data.get("triage") or {}),
     )
 
 
@@ -222,6 +241,31 @@ def _parse_claims(raw: dict[str, Any]) -> ClaimsSettings:
     if est < 0:
         raise ConfigError("claims.est_cost_per_article_usd must not be negative")
     return ClaimsSettings(
+        enabled=bool(raw.get("enabled", defaults.enabled)),
+        lane=lane, est_cost_per_article_usd=est, **ints,
+    )
+
+
+def _parse_triage(raw: dict[str, Any]) -> TriageSettings:
+    if not isinstance(raw, dict):
+        raise ConfigError("llm.yaml triage must be a mapping")
+    defaults = TriageSettings()
+    ints = {}
+    for key in ("max_facts", "max_articles_per_run", "max_chars"):
+        value = int(raw.get(key, getattr(defaults, key)))
+        if value < 1:
+            raise ConfigError(f"triage.{key} must be at least 1")
+        ints[key] = value
+    lane = str(raw.get("lane", defaults.lane))
+    # No bulk lane for triage: the stage runs the synchronous Messages call, so a
+    # 'bulk' value would log a half-price cost for a full-price call and gate at
+    # the wrong budget threshold.
+    if lane != "fast":
+        raise ConfigError("triage.lane must be 'fast'")
+    est = float(raw.get("est_cost_per_article_usd", defaults.est_cost_per_article_usd))
+    if est < 0:
+        raise ConfigError("triage.est_cost_per_article_usd must not be negative")
+    return TriageSettings(
         enabled=bool(raw.get("enabled", defaults.enabled)),
         lane=lane, est_cost_per_article_usd=est, **ints,
     )

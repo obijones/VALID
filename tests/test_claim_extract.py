@@ -95,9 +95,12 @@ def test_credentials_available_reflects_env(monkeypatch):
 
 
 def test_prompt_files_have_no_em_dash():
-    # The output standards ban em-dashes in prompts that produce analyst text.
+    # The output standards ban em-dashes and en-dashes in prompts that produce
+    # analyst text.
     for path in (ROOT / "config" / "prompts").glob("*.md"):
-        assert "—" not in path.read_text(), path
+        text = path.read_text()
+        assert "—" not in text, path
+        assert "–" not in text, path
 
 
 def test_auth_typeerror_maps_to_unavailable():

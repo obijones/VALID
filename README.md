@@ -13,9 +13,9 @@ unit of assessment is one Common Vulnerabilities and Exposures (CVE) ID.
 ## Pipeline
 
 ```
-collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  report
- KEV          NVD         rule-based  primary      Claude       Markdown + JSON
- RSS feeds    EPSS        CARVER      sources      (optional)
+collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  triage  ->  report
+ KEV          NVD         rule-based  primary      Claude       Claude      Markdown + JSON
+ RSS feeds    EPSS        CARVER      sources      (optional)   (optional)
 ```
 
 - **collect**: CISA Known Exploited Vulnerabilities (KEV) catalog plus RSS
@@ -55,6 +55,21 @@ collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  report
   `enabled: false` to turn it off entirely. `valid claims --refilter` re-applies the grounding filter
   to already-stored claims with no model call (and no cost), so a filter change
   takes effect without re-extracting.
+- **triage** (optional, uses Claude): classifies each in-window article that has
+  no linked CVE (a vendor breach, a malware campaign, a social engineering
+  tactic, a vulnerability with no CVE identifier yet, or not a security item at
+  all) and extracts a grounded fact sheet for the analyst, on Claude Haiku. As
+  with claims, the model only proposes; the code keeps only the facts whose
+  supporting sentence matches the article verbatim, and records a failed attempt
+  so it is neither re-billed nor silently lost. The fact sheet is a boost to an
+  investigation, not a verdict: VALID holds no data about which vendors the
+  business uses, so it never decides relevance on that basis; when non-CVE items
+  are rendered, the report will always show the source link so the analyst can
+  keep investigating. Enabled in `config/llm.yaml` (`triage.enabled`);
+  ships `enabled: false` until an owner-approved live run has measured it. With
+  no `ANTHROPIC_API_KEY_VALID` set, the stage skips and the rest of the run still
+  completes. This version stores the triage result only; report rendering of
+  non-CVE items comes in a later stage.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
   one Markdown file per CVE, and `assessments.json`. Each CVE's page carries an
   **Attack chain and prerequisites** section, derived in code from the verified
@@ -90,7 +105,7 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 305 offline tests, no network needed
+pytest                      # 313 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
@@ -108,6 +123,7 @@ valid run --days 2              # a Monday run, covering the weekend
 valid -v run --days 7           # verbose, items active in the last 7 days
 valid collect --source thehackernews
 valid score --days 0            # score any not-yet-assessed items (0 = no date filter)
+valid triage                    # classify non-CVE articles (Claude; off by default)
 valid report --out reports
 ```
 
@@ -165,8 +181,9 @@ name to `VALID_SOURCE_TYPES` in `config.py`.
 ## Known limits of this version
 
 - Articles with no CVE ID (phishing campaigns, breaches, new social
-  engineering tactics) are stored but not scored. They need the Claude
-  extraction stage.
+  engineering tactics) are triaged by the optional Claude stage into an item
+  type and a grounded fact sheet, but that result is only stored so far: it is
+  not yet scored, clustered, or rendered in the report.
 - No story clustering beyond the CVE ID, no circular-reporting detection,
   and no fear, uncertainty, and doubt (FUD) filtering yet.
 - NVD analysis lags for new CVEs. Items in that state are flagged and their
