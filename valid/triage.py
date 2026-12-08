@@ -106,6 +106,58 @@ EXPECTED_KINDS: dict[ItemType, tuple[FactKind, ...]] = {
 }
 
 
+# Generic category words that are not an identity. A malware_family value made
+# only of these (a description, not a name) must not key a cluster, or unrelated
+# campaigns that happen to use, say, a "remote access trojan" would merge and
+# hide a distinct story. A named family (UltraMob, TZRat, Lunex) has none of
+# these as its whole token set.
+_GENERIC_FAMILY_WORDS = frozenset({
+    "malware", "trojan", "rat", "ransomware", "stealer", "hijacker", "loader",
+    "backdoor", "spyware", "worm", "botnet", "virus", "implant", "application",
+    "app", "extension", "tool", "clipper", "miner", "dropper", "rootkit",
+    "keylogger", "wiper", "framework", "kit", "payload", "campaign",
+})
+
+
+def _normalize_key(text: str) -> str:
+    """Lowercase, drop surrounding punctuation, collapse whitespace. Conservative
+    on purpose: two spellings that differ at all stay separate (a missed merge
+    just shows two items, a wrong merge hides one)."""
+    return " ".join(text.lower().strip(" .,:;\"'()[]").split())
+
+
+def cluster_key(
+    item_type: "ItemType | str", target: str, facts: list[dict], *, target_grounded: bool = True
+) -> str | None:
+    """A deterministic identity key for a non-CVE item, or None for a singleton
+    (keyed by nothing, so it never merges). A wrong merge hides a story, so this
+    keys only on signals that are a stable, verified identity:
+
+      - vendor_breach: the breached organization (the target), only when that
+        target is grounded in the article; an unverified target yields a singleton.
+      - malware_campaign: a NAMED family only (a short proper name); a generic or
+        descriptive value, or none, yields a singleton. The family comes from a
+        kept fact, which is already grounded, so it needs no extra check.
+      - social_engineering, vulnerability: singletons for now.
+
+    Never keys on threat_actor (often a reporter, a tracking id, or generic) or on
+    a dropped fact. `facts` is the list of kept fact dicts (kind, value)."""
+    t = item_type.value if hasattr(item_type, "value") else str(item_type)
+    if t == ItemType.VENDOR_BREACH.value:
+        return _normalize_key(target) or None if target_grounded else None
+    if t == ItemType.MALWARE_CAMPAIGN.value:
+        fam = next((f["value"] for f in facts if f.get("kind") == FactKind.MALWARE_FAMILY.value), None)
+        if not fam:
+            return None
+        key = _normalize_key(fam)
+        tokens = [tok.strip("()") for tok in key.split()]
+        # A name, not a description: at most two words and no generic category word.
+        if key and len(tokens) <= 2 and not any(tok in _GENERIC_FAMILY_WORDS for tok in tokens):
+            return key
+        return None
+    return None
+
+
 class StoryFact(BaseModel):
     kind: FactKind
     value: str

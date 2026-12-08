@@ -13,9 +13,9 @@ unit of assessment is one Common Vulnerabilities and Exposures (CVE) ID.
 ## Pipeline
 
 ```
-collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  triage  ->  report
- KEV          NVD         rule-based  primary      Claude       Claude      Markdown + JSON
- RSS feeds    EPSS        CARVER      sources      (optional)   (optional)
+collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
+ KEV        NVD       rule-    primary   Claude    Claude    rule-      Markdown
+ RSS feeds  EPSS      based    sources   (opt.)    (opt.)    based      + JSON
 ```
 
 - **collect**: CISA Known Exploited Vulnerabilities (KEV) catalog plus RSS
@@ -70,7 +70,15 @@ collect  ->  enrich  ->  score  ->  follow  ->  claims  ->  triage  ->  report
   an article on Claude Haiku, so set `enabled: false` to turn it off. With no
   `ANTHROPIC_API_KEY_VALID` set, the stage skips and the rest of the run still
   completes. The triage result is rendered on a separate `non-cve.md` page (see
-  **report**); it is not CARVER-scored, tiered, or clustered yet.
+  **report**); it is not CARVER-scored or tiered yet.
+- **cluster** (deterministic, no cost): gives each triaged non-CVE article a
+  stable item identity (a `non_cve_item`), the analog of a `cve_id`, so several
+  reports of one event become one item. Like scoring, it assigns once: an article
+  already linked to an item is left alone, and a new article joins an existing
+  item of the same type and key within a 14-day window or starts its own. The key
+  is conservative so a wrong merge cannot hide a story: the breached organization
+  for a vendor breach, a named malware family for a campaign, and a singleton
+  otherwise; it never keys on a threat actor or a dropped fact.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
   one Markdown file per CVE, and `assessments.json`. Each CVE's page carries an
   **Attack chain and prerequisites** section, derived in code from the verified
@@ -112,7 +120,7 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 321 offline tests, no network needed
+pytest                      # 334 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
@@ -188,12 +196,16 @@ name to `VALID_SOURCE_TYPES` in `config.py`.
 ## Known limits of this version
 
 - Articles with no CVE ID (phishing campaigns, breaches, new social
-  engineering tactics) are triaged by the optional Claude stage into an item
-  type and a grounded fact sheet and rendered on the `non-cve.md` page, but they
-  are not yet CARVER-scored, tiered, or clustered: each article is its own item,
-  so two reports of the same breach appear as two items until clustering lands.
-- No story clustering beyond the CVE ID, no circular-reporting detection,
-  and no fear, uncertainty, and doubt (FUD) filtering yet.
+  engineering tactics) are triaged by the optional Claude stage, clustered into
+  items, and rendered on the `non-cve.md` page, but they are not yet
+  CARVER-scored or tiered. Clustering keys only on strong identity signals
+  (breached organization, named malware family), so it errs toward singletons:
+  two reports of one event merge only when those match within the window, and
+  otherwise show as separate items. When several sources do merge into one item,
+  the card's fact sheet is drawn from the most recent source and says so; the
+  other sources are linked for the detail they may add.
+- No circular-reporting detection, and no fear, uncertainty, and doubt (FUD)
+  filtering yet.
 - NVD analysis lags for new CVEs. Items in that state are flagged and their
   defaults are marked low confidence. CISA Vulnrichment now supplies a fallback
   CVSS vector for these when it has one, though its coverage is partial.
