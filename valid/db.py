@@ -331,6 +331,30 @@ def _m009_article_triage(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m010_non_cve_items(conn: sqlite3.Connection) -> None:
+    """Phase 3 clustering: a non-CVE item is the stable identity a triaged
+    article (or several articles about one event) belongs to, the analog of a
+    cve_id for the CVE side. `cluster_key` is the deterministic key the assign
+    step grouped on (NULL for a singleton); `first_seen` and `last_activity`
+    bound the item's window so the same key reported again long after does not
+    rejoin a stale item. Each triaged article points to its item through
+    article_triage.item_id (NULL until assigned, or for not_relevant and failed
+    rows, which are never items). Forward-only: existing triaged articles are
+    assigned as the clustering step next runs, never backfilled silently."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS non_cve_items (
+            id            INTEGER PRIMARY KEY,
+            type          TEXT NOT NULL,
+            cluster_key   TEXT,
+            first_seen    TEXT NOT NULL,
+            last_activity TEXT NOT NULL
+        );
+        ALTER TABLE article_triage ADD COLUMN item_id INTEGER REFERENCES non_cve_items(id);
+        """
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
@@ -341,6 +365,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m007_article_links,
     _m008_article_kind,
     _m009_article_triage,
+    _m010_non_cve_items,
 ]
 
 
@@ -1145,6 +1170,64 @@ def get_triage(conn: sqlite3.Connection, article_id: int) -> sqlite3.Row | None:
     ).fetchone()
 
 
+def unassigned_non_cve_triage(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Triaged articles that are a real item (ok, a relevant type) but not yet
+    assigned to a non_cve_item. Oldest first, so the earliest article of a
+    cluster seeds it and sets first_seen. Used by the deterministic assign step,
+    which mirrors run_scoring over unassessed CVEs: no model, no spend."""
+    return conn.execute(
+        """SELECT t.article_id, t.type, t.target, t.target_grounded, t.facts_json, a.published_iso
+           FROM article_triage t JOIN articles a ON a.id = t.article_id
+           WHERE t.status = 'ok' AND t.type IS NOT NULL AND t.type != 'not_relevant'
+             AND t.item_id IS NULL
+           ORDER BY a.published_iso ASC, a.id ASC"""
+    ).fetchall()
+
+
+def find_open_non_cve_item(
+    conn: sqlite3.Connection, item_type: str, cluster_key: str, not_before: str
+) -> sqlite3.Row | None:
+    """The most recently active item of this type and key whose last_activity is
+    at or after `not_before` (the window floor), or None. A NULL key never
+    matches here, so a singleton never joins anything."""
+    return conn.execute(
+        """SELECT * FROM non_cve_items
+           WHERE type = ? AND cluster_key = ? AND last_activity >= ?
+           ORDER BY last_activity DESC LIMIT 1""",
+        (item_type, cluster_key, not_before),
+    ).fetchone()
+
+
+def create_non_cve_item(
+    conn: sqlite3.Connection, item_type: str, cluster_key: str | None, seen: str
+) -> int:
+    cur = conn.execute(
+        "INSERT INTO non_cve_items (type, cluster_key, first_seen, last_activity) VALUES (?,?,?,?)",
+        (item_type, cluster_key, seen, seen),
+    )
+    return int(cur.lastrowid)
+
+
+def attach_to_non_cve_item(conn: sqlite3.Connection, article_id: int, item_id: int, activity: str) -> None:
+    """Link an article to its item and advance the item's last_activity if this
+    article is newer (first_seen never moves backward because articles are
+    assigned oldest first)."""
+    conn.execute("UPDATE article_triage SET item_id = ? WHERE article_id = ?", (item_id, article_id))
+    conn.execute(
+        "UPDATE non_cve_items SET last_activity = ? WHERE id = ? AND last_activity < ?",
+        (activity, item_id, activity),
+    )
+
+
+def delete_orphan_non_cve_items(conn: sqlite3.Connection) -> int:
+    """Drop items no triaged article points at any longer (for example after a
+    re-triage reset item_id). Keeps the table honest; returns the count removed."""
+    cur = conn.execute(
+        "DELETE FROM non_cve_items WHERE id NOT IN (SELECT item_id FROM article_triage WHERE item_id IS NOT NULL)"
+    )
+    return cur.rowcount
+
+
 def triaged_non_cve_items(conn: sqlite3.Connection, since: str | None) -> list[sqlite3.Row]:
     """Every in-window feed article with no linked CVE, LEFT JOINed to its triage
     row at the current content hash. The report buckets these so each such
@@ -1152,19 +1235,26 @@ def triaged_non_cve_items(conn: sqlite3.Connection, since: str | None) -> list[s
     audit entry), a failed row (review/budget/unavailable) is an audit entry with
     its reason, and a NULL status (never triaged, or triaged only at a stale hash)
     is an audit entry too. Nothing else would surface a non-CVE article, so the
-    join must be LEFT, never INNER. Newest first; the report regroups by type."""
+    join must be LEFT, never INNER. Newest first; the report regroups by type.
+
+    The window matches the CVE side's "items active in the last N days": an item
+    active in the window brings every member, even one published earlier, so a
+    cluster is never shown with half its sources. An unclustered article (audit
+    entry, or a relevant article not yet assigned) windows on its own date."""
     params: list[Any] = []
     window = ""
     if since:
-        window = "AND a.published_iso >= ?"
+        window = "AND COALESCE(i.last_activity, a.published_iso) >= ?"
         params.append(since)
     return conn.execute(
         f"""SELECT a.id, a.source_id, a.title, a.url, a.published, a.published_iso,
                    t.status, t.type, t.target, t.target_grounded,
-                   t.facts_json, t.dropped_json, t.review_reason
+                   t.facts_json, t.dropped_json, t.review_reason, t.item_id,
+                   i.first_seen AS item_first_seen, i.last_activity AS item_last_activity
             FROM articles a
             LEFT JOIN article_triage t
               ON t.article_id = a.id AND t.content_hash IS a.content_hash
+            LEFT JOIN non_cve_items i ON i.id = t.item_id
             WHERE a.kind = 'feed'
               AND NOT EXISTS (SELECT 1 FROM article_cves ac WHERE ac.article_id = a.id)
               {window}

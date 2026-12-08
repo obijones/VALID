@@ -1,10 +1,11 @@
 """Command line entry point.
 
-    python -m valid run              # collect, enrich, score, follow, claims, triage, report (last 24h)
+    python -m valid run              # collect, enrich, score, follow, claims, triage, cluster, report (last 24h)
     python -m valid collect [--source ID]
     python -m valid enrich  [--days N]
     python -m valid score   [--days N]
     python -m valid triage  [--days N]   # classify non-CVE articles (Claude; off by default)
+    python -m valid cluster              # group triaged non-CVE articles into items (deterministic)
     python -m valid report  [--days N] [--out reports]
 
 --days is the review window and defaults to 1 (a daily 24h review); use --days 2
@@ -20,6 +21,7 @@ import sys
 
 from . import db
 from .claim_extract import claims_stage, refilter_claims
+from .cluster import assign_non_cve_items
 from .collectors import failed_sources, run_collectors
 from .collectors.primary import load_primary_config
 from .config import ConfigError, load_config
@@ -61,7 +63,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("triage", help="classify non-CVE articles into item types (Claude)").add_argument(
         "--days", type=int, default=1, help=days_help)
 
-    a = sub.add_parser("run", help="collect, enrich, score, follow, claims, triage, report")
+    sub.add_parser("cluster", help="assign triaged non-CVE articles to items (deterministic, no cost)")
+
+    a = sub.add_parser("run", help="collect, enrich, score, follow, claims, triage, cluster, report")
     a.add_argument("--days", type=int, default=1, help=days_help)
     a.add_argument("--out", default="reports")
     return p
@@ -148,6 +152,15 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
             logging.getLogger("valid.cli").warning("Triage failed: %s", exc)
             print(f"Triage error (skipped): {exc}", file=sys.stderr)
+
+    if args.command in ("cluster", "run"):
+        # Deterministic, no model, no spend: assign any triaged non-CVE article
+        # that has no item yet. Guarded so a failure never costs the report.
+        try:
+            print("Cluster:", dumps(vars(assign_non_cve_items(conn))))
+        except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
+            logging.getLogger("valid.cli").warning("Clustering failed: %s", exc)
+            print(f"Clustering error (skipped): {exc}", file=sys.stderr)
 
     if args.command in ("report", "run"):
         assessments = db.latest_assessments(conn, since_iso(days))

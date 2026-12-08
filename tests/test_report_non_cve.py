@@ -30,6 +30,7 @@ def _row(**over):
         published="Mon, 01 Dec 2026", published_iso="2026-12-05T00:00:00+00:00",
         status="ok", type="vendor_breach", target="Acme", target_grounded=1,
         facts_json="[]", dropped_json="[]", review_reason=None,
+        item_id=None, item_first_seen=None, item_last_activity=None,
     )
     base.update(over)
     return base

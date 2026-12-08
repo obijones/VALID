@@ -363,47 +363,69 @@ def _kind_label(kind: str) -> str:
     return _KIND_LABEL.get(kind, kind.replace("_", " ").capitalize())
 
 
+def _noncve_bucket(status: Any, typ: Any) -> str:
+    if status == "ok" and typ and typ != "not_relevant":
+        return "item"
+    if status == "ok" and typ == "not_relevant":
+        return "not_relevant"
+    if status in ("review", "budget", "unavailable"):
+        return "failed"
+    return "untriaged"  # NULL: never triaged, or only at a stale content hash
+
+
+def _noncve_source(r: sqlite3.Row, names: dict[str, str], reliability: dict[str, Any]) -> dict[str, Any]:
+    sid = r["source_id"]
+    return {
+        "source": names.get(sid, sid), "reliability": reliability.get(sid),
+        "published": r["published"], "url": r["url"], "title": r["title"],
+    }
+
+
 def build_non_cve_items(
     rows: list[sqlite3.Row], names: dict[str, str], reliability: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """Shape db.triaged_non_cve_items rows for the renderer, bucketing each so a
-    non-CVE article is surfaced exactly once. `sources` is a list (one entry for
-    now) so clustering can later group rows without changing the renderer."""
+    """Shape db.triaged_non_cve_items rows for the renderer, bucketing so every
+    non-CVE article is surfaced exactly once. Relevant articles are grouped by
+    their non_cve_item (so a story reported by several outlets is one card with
+    several sources); an unassigned relevant article falls back to its own card.
+    Rows arrive newest first, so a group's first member is its most recent
+    report, which the card speaks from. Audit rows stay one per article."""
+    groups: dict[tuple, list[sqlite3.Row]] = {}
+    group_order: list[tuple] = []
     items: list[dict[str, Any]] = []
     for r in rows:
-        sid = r["source_id"]
-        status, typ = r["status"], r["type"]
-        if status == "ok" and typ and typ != "not_relevant":
-            bucket = "item"
-        elif status == "ok" and typ == "not_relevant":
-            bucket = "not_relevant"
-        elif status in ("review", "budget", "unavailable"):
-            bucket = "failed"
-        else:  # NULL: never triaged, or only at a stale content hash
-            bucket = "untriaged"
-        kept = json.loads(r["facts_json"]) if r["facts_json"] else []
-        dropped = json.loads(r["dropped_json"]) if r["dropped_json"] else []
+        bucket = _noncve_bucket(r["status"], r["type"])
+        if bucket == "item":
+            gid = ("item", r["item_id"]) if r["item_id"] is not None else ("article", r["id"])
+            if gid not in groups:
+                groups[gid] = []
+                group_order.append(gid)
+            groups[gid].append(r)
+        else:
+            items.append({
+                "bucket": bucket, "type": r["type"], "review_reason": r["review_reason"],
+                "sources": [_noncve_source(r, names, reliability)],
+            })
+    for gid in group_order:
+        members = groups[gid]
+        rep = members[0]  # newest member: the card speaks from the latest report
+        typ = rep["type"]
+        kept = json.loads(rep["facts_json"]) if rep["facts_json"] else []
+        dropped = json.loads(rep["dropped_json"]) if rep["dropped_json"] else []
         present = {f["kind"] for f in kept}
-        dropped_kinds = {d["kind"] for d in dropped}
-        expected = _EXPECTED_KINDS.get(typ, []) if bucket == "item" else []
+        expected = _EXPECTED_KINDS.get(typ, [])
         items.append({
-            "bucket": bucket,
+            "bucket": "item",
             "type": typ,
-            "target": r["target"],
-            "target_grounded": bool(r["target_grounded"]),
+            "target": rep["target"],
+            "target_grounded": bool(rep["target_grounded"]),
             "facts": kept,
             "dropped": dropped,
             "empty_kinds": [k for k in expected if k not in present],
-            "dropped_kinds": dropped_kinds,
+            "dropped_kinds": {d["kind"] for d in dropped},
             "expected": expected,
-            "review_reason": r["review_reason"],
-            "sources": [{
-                "source": names.get(sid, sid),
-                "reliability": reliability.get(sid),
-                "published": r["published"],
-                "url": r["url"],
-                "title": r["title"],
-            }],
+            "first_seen": rep["item_first_seen"],
+            "sources": [_noncve_source(m, names, reliability) for m in members],
         })
     return items
 
@@ -421,8 +443,15 @@ def _render_non_cve_card(it: dict[str, Any]) -> list[str]:
     lines = [f"### {label}: {target}", ""]
     if it["target"] and not it["target_grounded"]:
         lines += ["_Target not verified against the article text; read the source._", ""]
+    n = len(it["sources"])
+    if it.get("first_seen"):
+        plural = "source" if n == 1 else "sources"
+        lines.append(f"- **First reported:** {_cell(str(it['first_seen'])[:10])} ({n} {plural})")
     for s in it["sources"]:
         lines.append(_noncve_source_line(s))
+    if n > 1:
+        lines.append("- _Facts below are from the most recent source; the other "
+                     "sources may add detail, so read them too._")
     lines.append("- **Facts**")
     by_kind: dict[str, list[dict[str, Any]]] = {}
     for fct in it["facts"]:
@@ -516,11 +545,12 @@ def _non_cve_index_section(items: list[dict[str, Any]]) -> list[str]:
     for it in items:
         key = it["type"] if it["bucket"] == "item" else it["bucket"]
         counts[key] = counts.get(key, 0) + 1
+    n_cards = sum(1 for it in items if it["bucket"] == "item")
     lines = [
         "## Non-CVE items (not scored)",
         "",
-        f"{len(items)} feed article(s) with no CVE this window (not "
-        f"CARVER-scored). See [non-cve.md](non-cve.md).",
+        f"{n_cards} non-CVE item(s) this window (not CARVER-scored), plus audit "
+        f"entries below. See [non-cve.md](non-cve.md).",
         "",
         "| Type or state | Count |",
         "|---|---|",
