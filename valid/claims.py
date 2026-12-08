@@ -204,20 +204,43 @@ def sentence_grounded(sentence: str, article_text: str) -> bool:
     return False
 
 
-def value_grounded(claim: Claim) -> bool:
-    """Every CVE id and every numeric token in the claim value must appear in the
-    supporting sentence. Tokens are compared whole, not as substrings, so value
-    "5.3" does not match a sentence that says "8.5.3". This stops the model from
-    pinning a fabricated version or a changed CVE digit onto a real sentence."""
-    sentence_tokens = set(_NUM_TOKEN.findall(normalize(claim.supporting_sentence)))
-    sentence_cves = set(extract_cves(claim.supporting_sentence))
-    for cve in extract_cves(claim.value):
+def value_tokens_grounded(value: str, supporting_sentence: str) -> bool:
+    """Every CVE id and every numeric token in `value` must appear in
+    `supporting_sentence`. Tokens are compared whole, not as substrings, so value
+    "5.3" does not match a sentence that says "8.5.3". This stops a fabricated
+    version, a changed CVE digit, or an invented count (an affected-account
+    figure, say) from being pinned onto a real sentence. Shared by claim values
+    and non-CVE story facts."""
+    sentence_tokens = set(_NUM_TOKEN.findall(normalize(supporting_sentence)))
+    sentence_cves = set(extract_cves(supporting_sentence))
+    for cve in extract_cves(value):
         if cve not in sentence_cves:
             return False
-    for token in _NUM_TOKEN.findall(normalize(claim.value)):
+    for token in _NUM_TOKEN.findall(normalize(value)):
         if token not in sentence_tokens:
             return False
     return True
+
+
+def value_grounded(claim: Claim) -> bool:
+    """The value-grounding rule for a claim: see value_tokens_grounded."""
+    return value_tokens_grounded(claim.value, claim.supporting_sentence)
+
+
+def phrase_grounded(phrase: str, text: str) -> bool:
+    """True when every distinctive token of `phrase` (length three or more, not a
+    stopword) appears as a whole token in `text`. Used to ground a short
+    descriptive value, such as a non-CVE item's target, in the article the way an
+    attributed source is grounded. An empty or all-stopword phrase is not
+    grounded, so a missing target cannot pass."""
+    distinctive = [
+        t for t in _TOKEN.findall(normalize(phrase))
+        if len(t) >= 3 and t not in _STOPWORDS
+    ]
+    if not distinctive:
+        return False
+    present = _tokens(text)
+    return all(t in present for t in distinctive)
 
 
 def _tokens(text: str) -> set[str]:
