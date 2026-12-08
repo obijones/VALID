@@ -1,5 +1,6 @@
 """Phase 3: triage of articles into item types, and the grounded fact sheet for
-a non-CVE item (vendor breach, malware campaign, social engineering tactic).
+a non-CVE item (a vendor breach, a malware campaign, a social engineering
+tactic, or a vulnerability whose CVE identifier is not in the text yet).
 
 This mirrors the claims split exactly. A model (wired in a later PR) proposes an
 item type, a target, and a set of atomic facts; this module decides, in code,
@@ -41,8 +42,12 @@ from .claims import phrase_grounded, sentence_grounded, value_tokens_grounded
 
 
 class ItemType(str, Enum):
-    """The item types, from the Sheet's "Other item types" tab plus the existing
-    CVE path (`vulnerability`) and the model-only `not_relevant`."""
+    """The item types, from the Sheet's "Other item types" tab plus `vulnerability`
+    and the model-only `not_relevant`. Code classifies an article the pipeline
+    already linked to a CVE as `vulnerability` (see deterministic_type); the model
+    may also return `vulnerability` for an article about a specific flaw whose CVE
+    identifier is not in the text it was given (not assigned yet, or only in a
+    part of the page the fetch missed)."""
 
     VULNERABILITY = "vulnerability"
     VENDOR_BREACH = "vendor_breach"
