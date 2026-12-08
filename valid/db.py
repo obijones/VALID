@@ -299,6 +299,38 @@ def _m008_article_kind(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE articles ADD COLUMN kind TEXT NOT NULL DEFAULT 'feed'")
 
 
+def _m009_article_triage(conn: sqlite3.Connection) -> None:
+    """Phase 3: the triage of a non-CVE article into an item type and a grounded
+    fact sheet, plus the per-article outcome of the attempt. One row per article,
+    keyed by article_id with its content_hash so a revised article is triaged
+    again (mirrors article_extractions). `status` records the outcome: 'ok' (a
+    type was decided), 'review' (a refusal, truncation, or unreadable output that
+    needs a human), or a retryable stop ('budget', 'unavailable'); `type` is null
+    unless the status is ok. Without this record a failed triage would either be
+    re-billed every run or vanish silently, and a non-CVE article has no CVE and
+    no item, so nothing else would ever surface it. Facts are stored as JSON,
+    kept and dropped separately, so the report can show the fact sheet and an
+    audit list the way claims do. Forward-only: existing articles are triaged as
+    they are next selected, never backfilled silently."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS article_triage (
+            article_id      INTEGER PRIMARY KEY REFERENCES articles(id),
+            content_hash    TEXT,
+            status          TEXT NOT NULL,
+            type            TEXT,
+            target          TEXT,
+            target_grounded INTEGER NOT NULL DEFAULT 0,
+            facts_json      TEXT NOT NULL DEFAULT '[]',
+            dropped_json    TEXT NOT NULL DEFAULT '[]',
+            review_reason   TEXT,
+            source          TEXT NOT NULL,
+            decided_at      TEXT NOT NULL
+        );
+        """
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
@@ -308,6 +340,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m006_claims,
     _m007_article_links,
     _m008_article_kind,
+    _m009_article_triage,
 ]
 
 
@@ -1031,4 +1064,114 @@ def claims_for_cve(
            WHERE ac.cve_id = ? AND cl.status = ?
            ORDER BY a.published_iso DESC, a.id DESC, cl.id""",
         (cve_id, status),
+    ).fetchall()
+
+
+# ---- triage (Phase 3: non-CVE items) ----
+
+def save_triage(
+    conn: sqlite3.Connection,
+    article_id: int,
+    processed: Any,
+    *,
+    content_hash: str | None,
+    source: str,
+    commit: bool = True,
+) -> None:
+    """Store (replacing) one article's triage. `processed` is shaped like
+    triage.ProcessedTriage (a `.type` with a `.value`, `.target`, a
+    `.target_grounded` bool, and `.facts`, each a ProcessedFact with a `.fact`
+    carrying kind/value/supporting_sentence, plus `.status` and `.reason`).
+    Duck-typed so storage does not depend on the triage module. Kept and dropped
+    facts are stored separately, the dropped with their reason for the audit."""
+    kept = [
+        {"kind": _enum_value(pf.fact.kind), "value": pf.fact.value,
+         "supporting_sentence": pf.fact.supporting_sentence}
+        for pf in processed.facts if pf.status == "kept"
+    ]
+    dropped = [
+        {"kind": _enum_value(pf.fact.kind), "value": pf.fact.value, "reason": pf.reason}
+        for pf in processed.facts if pf.status == "dropped"
+    ]
+    conn.execute("DELETE FROM article_triage WHERE article_id = ?", (article_id,))
+    conn.execute(
+        """INSERT INTO article_triage
+           (article_id, content_hash, status, type, target, target_grounded,
+            facts_json, dropped_json, review_reason, source, decided_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (article_id, content_hash, "ok", _enum_value(processed.type),
+         processed.target or None, 1 if processed.target_grounded else 0,
+         json.dumps(kept), json.dumps(dropped), None, source, utcnow()),
+    )
+    if commit:
+        conn.commit()
+
+
+def record_triage_incomplete(
+    conn: sqlite3.Connection,
+    article_id: int,
+    *,
+    content_hash: str | None,
+    status: str,
+    source: str,
+    review_reason: str | None = None,
+    commit: bool = True,
+) -> None:
+    """Record a triage attempt that produced no usable type (a refusal,
+    truncation, invalid output, a budget pause, or an unavailable model). The row
+    has a null type and no facts; `status` decides whether the article is tried
+    again (see articles_needing_triage). This is what keeps a failed non-CVE
+    article from being re-billed every run or vanishing without a trace."""
+    conn.execute("DELETE FROM article_triage WHERE article_id = ?", (article_id,))
+    conn.execute(
+        """INSERT INTO article_triage
+           (article_id, content_hash, status, type, target, target_grounded,
+            facts_json, dropped_json, review_reason, source, decided_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (article_id, content_hash, status, None, None, 0, "[]", "[]",
+         review_reason, source, utcnow()),
+    )
+    if commit:
+        conn.commit()
+
+
+def _enum_value(x: Any) -> str:
+    return x.value if hasattr(x, "value") else str(x)
+
+
+def get_triage(conn: sqlite3.Connection, article_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM article_triage WHERE article_id = ?", (article_id,)
+    ).fetchone()
+
+
+def articles_needing_triage(
+    conn: sqlite3.Connection, since: str | None, limit: int
+) -> list[sqlite3.Row]:
+    """Feed articles with no linked CVE, published within the window, that are not
+    already triaged at their current content hash with a non-retryable outcome.
+    These are the non-CVE items a later stage sends to the model. A 'budget' or
+    'unavailable' row is retryable, so the article comes back next run; an 'ok' or
+    'review' row does not. Newest first, capped to bound spend. In-window is by
+    published_iso (articles carry no last_activity of their own)."""
+    placeholders = ",".join("?" for _ in RETRYABLE_EXTRACTION)
+    params: list[Any] = list(RETRYABLE_EXTRACTION)
+    window = ""
+    if since:
+        window = "AND a.published_iso >= ?"
+        params.append(since)
+    params.append(int(limit))
+    return conn.execute(
+        f"""SELECT a.* FROM articles a
+            WHERE a.kind = 'feed'
+              AND NOT EXISTS (SELECT 1 FROM article_cves ac WHERE ac.article_id = a.id)
+              AND NOT EXISTS (
+                SELECT 1 FROM article_triage t
+                WHERE t.article_id = a.id AND t.content_hash IS a.content_hash
+                  AND t.status NOT IN ({placeholders})
+              )
+              {window}
+            ORDER BY a.published_iso DESC, a.id DESC
+            LIMIT ?""",
+        params,
     ).fetchall()

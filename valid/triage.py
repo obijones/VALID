@@ -1,0 +1,153 @@
+"""Phase 3: triage of articles into item types, and the grounded fact sheet for
+a non-CVE item (vendor breach, malware campaign, social engineering tactic).
+
+This mirrors the claims split exactly. A model (wired in a later PR) proposes an
+item type, a target, and a set of atomic facts; this module decides, in code,
+which of those survive. Nothing here calls a model or touches the database, so
+every rule is unit-testable offline.
+
+Intent (owner, 2026-12-07): a non-CVE item gives the analyst honest, grounded
+facts as a boost to an investigation, never a verdict and never fear,
+uncertainty and doubt. VALID holds no organizational data, so it does not decide
+whether a breached vendor is one the business uses; that, and the hand-off to a
+vendor-management team, stay the analyst's. VALID surfaces the vendor and its
+target, and the factual details (for a breach: date, number of affected
+accounts, service or product breached, geographic scope, data exposed, threat
+actor). The facts are often incomplete, so the report always keeps the source
+article link; this module only guarantees that each fact it keeps is grounded in
+the article text, and records the rest for the audit list.
+
+What the code enforces:
+  - Type is a closed enum, so the model cannot invent one.
+  - The target must be grounded: its distinctive tokens must appear in the
+    article. The target is the analyst's core need, so an ungrounded target is
+    kept but flagged, never silently trusted.
+  - Each fact must be grounded exactly as a claim is: the supporting sentence
+    must appear verbatim in the article, and every number or name in the value
+    must appear in that sentence, so an invented figure cannot survive.
+  - Code never sets `not_relevant`. Only the model may, and the result is stored
+    and shown in an audit list, because the analyst reviews everything and a
+    silent "not relevant" is the one call they cannot catch.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+from pydantic import BaseModel
+
+from .claims import phrase_grounded, sentence_grounded, value_tokens_grounded
+
+
+class ItemType(str, Enum):
+    """The item types, from the Sheet's "Other item types" tab plus the existing
+    CVE path (`vulnerability`) and the model-only `not_relevant`."""
+
+    VULNERABILITY = "vulnerability"
+    VENDOR_BREACH = "vendor_breach"
+    MALWARE_CAMPAIGN = "malware_campaign"
+    SOCIAL_ENGINEERING = "social_engineering"
+    NOT_RELEVANT = "not_relevant"
+
+
+class FactKind(str, Enum):
+    """The atomic facts an analyst hands on. The per-type groups follow the
+    Sheet's scoring basis; `other` keeps a useful fact from being forced into the
+    wrong kind. The vocabulary is a closed enum because the model's structured
+    output validates against it."""
+
+    # Shared across types.
+    THREAT_ACTOR = "threat_actor"
+    DATE = "date"
+    OTHER = "other"
+    # Vendor breach: the vendor's role and the data it holds.
+    VENDOR_ROLE = "vendor_role"
+    AFFECTED_COUNT = "affected_count"
+    BREACHED_SERVICE = "breached_service"
+    DATA_EXPOSED = "data_exposed"
+    GEOGRAPHIC_SCOPE = "geographic_scope"
+    # Malware campaign: the systems or data the campaign targets.
+    TARGETED_SYSTEMS = "targeted_systems"
+    MALWARE_FAMILY = "malware_family"
+    DELIVERY_VECTOR = "delivery_vector"
+    # Social engineering: the business function the tactic targets.
+    TARGETED_FUNCTION = "targeted_function"
+    LURE = "lure"
+
+
+class StoryFact(BaseModel):
+    kind: FactKind
+    value: str
+    supporting_sentence: str
+
+
+class Triage(BaseModel):
+    # The model's proposed triage of one non-CVE article. The API's strict
+    # structured output requires every property, so `target` and `facts` are
+    # always present but may be empty: a not_relevant item has no target, and a
+    # story whose article gave no details has no facts.
+    #
+    # `target` is who or what is targeted, in the article's own words, short
+    # enough to ground by its distinctive tokens. For a vendor breach it is the
+    # named vendor or product, which is the lookup handle the analyst uses to
+    # decide business use; the vendor's role and the data it holds go in the
+    # vendor_role and data_exposed facts, not here. For a malware campaign it is
+    # the systems or data targeted, for a social engineering tactic the business
+    # function targeted. Keeping target a bare handle is deliberate: a descriptive
+    # phrase would be flagged ungrounded on nearly every real item.
+    type: ItemType
+    target: str
+    facts: list[StoryFact]
+
+
+def deterministic_type(has_cve: bool) -> ItemType | None:
+    """The one code-only classification rule: an article the code already linked
+    to a CVE is a `vulnerability` and never goes to the model (the CVE pipeline
+    handles it). Everything else returns None and is left to the model."""
+    return ItemType.VULNERABILITY if has_cve else None
+
+
+@dataclass(frozen=True)
+class ProcessedFact:
+    fact: StoryFact
+    status: str  # "kept" or "dropped"
+    reason: str | None  # drop reason when dropped, else None
+
+
+@dataclass(frozen=True)
+class ProcessedTriage:
+    type: ItemType
+    target: str
+    target_grounded: bool
+    facts: list[ProcessedFact]
+
+    @property
+    def kept(self) -> list[StoryFact]:
+        return [pf.fact for pf in self.facts if pf.status == "kept"]
+
+
+def _fact_drop_reason(fact: StoryFact, article_text: str) -> str | None:
+    """The first rule that rejects a fact, or None if it survives. Same order and
+    reasons as a claim, so the audit list reads consistently."""
+    if not sentence_grounded(fact.supporting_sentence, article_text):
+        return "ungrounded"
+    if not value_tokens_grounded(fact.value, fact.supporting_sentence):
+        return "value_ungrounded"
+    return None
+
+
+def process_triage(triage: Triage, article_text: str) -> ProcessedTriage:
+    """Validate a proposed triage against the article it came from. The type is
+    trusted (a closed enum). The target is grounded against the whole article and
+    the result flagged rather than dropped, because an item with an ungrounded
+    target is still worth the analyst's eyes (with the source link). Each fact is
+    grounded like a claim; an ungrounded fact is dropped with a reason for the
+    audit list. `not_relevant` is preserved as-is."""
+    target = (triage.target or "").strip()
+    target_grounded = bool(target) and phrase_grounded(target, article_text)
+    facts: list[ProcessedFact] = []
+    for f in triage.facts:
+        reason = _fact_drop_reason(f, article_text)
+        facts.append(ProcessedFact(f, "dropped" if reason else "kept", reason))
+    return ProcessedTriage(triage.type, target, target_grounded, facts)

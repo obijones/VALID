@@ -90,7 +90,7 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 292 offline tests, no network needed
+pytest                      # 305 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
