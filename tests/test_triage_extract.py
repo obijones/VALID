@@ -49,8 +49,10 @@ class FakeClient:
     def __init__(self, results):
         self._results = list(results)
         self.calls = 0
+        self.last_system = None
 
     def run(self, task, *, schema, system, instructions, untrusted=None, item_ref="", lane="fast"):
+        self.last_system = system
         result = self._results[self.calls]
         self.calls += 1
         return result
@@ -74,7 +76,7 @@ def _breach_triage():
         kind=FactKind.AFFECTED_COUNT, value="40 million records",
         supporting_sentence="A sentence that is nowhere in the article.",
     )
-    return Triage(type=ItemType.VENDOR_BREACH, target="Woolworths", facts=[good, bogus])
+    return Triage(type=ItemType.VENDOR_BREACH, target="Woolworths", category="", data_sensitivity="", facts=[good, bogus])
 
 
 # ---- the worker ----
@@ -161,6 +163,9 @@ def _config_with(tmp_path, *, enabled: bool):
     (cfgdir / "prompts" / "triage.md").write_text(
         (ROOT / "config" / "prompts" / "triage.md").read_text()
     )
+    # The category guide is built from these, so the stage needs them present.
+    for name in ("criticality.yaml", "item_rubrics.yaml"):
+        (cfgdir / name).write_text((ROOT / "config" / name).read_text())
     return str(cfgdir)
 
 
@@ -184,6 +189,18 @@ def test_triage_stage_skips_with_no_credentials(conn, tmp_path):
     assert stats.skipped == "no_credentials"
 
 
+def test_triage_stage_skips_when_item_rubric_is_broken(conn, tmp_path):
+    # The category guide is built from the rubric, so a tuning typo in it must skip
+    # triage cleanly (never a raw YAMLError) and never reach the model.
+    from pathlib import Path
+    _non_cve_article(conn, "https://x/badrubric")
+    client = FakeClient([_mr(parsed=_breach_triage())])
+    cfgdir = _config_with(tmp_path, enabled=True)
+    (Path(cfgdir) / "item_rubrics.yaml").write_text("vendor_breach:\n  bad: [\n")
+    stats = triage_stage(conn, None, client=client, config_dir=cfgdir, sleep=False)
+    assert stats.skipped == "rubrics" and client.calls == 0
+
+
 def test_triage_stage_runs_once_then_is_idempotent(conn, tmp_path):
     _non_cve_article(conn, "https://x/stage")
     client = FakeClient([_mr(parsed=_breach_triage())])
@@ -191,6 +208,10 @@ def test_triage_stage_runs_once_then_is_idempotent(conn, tmp_path):
 
     first = triage_stage(conn, None, client=client, config_dir=cfgdir, sleep=False)
     assert first.triaged == 1 and client.calls == 1
+    # The category guide from the rubric is appended to the system prompt the
+    # model actually receives, so its category picks have the list to copy from.
+    assert "Copy a category name exactly" in client.last_system
+    assert "Developer supply chain" in client.last_system
 
     # Second run: the article is already triaged at its current hash with a
     # non-retryable outcome, so the model is not called again.

@@ -24,7 +24,7 @@ from .claim_extract import claims_stage, refilter_claims
 from .cluster import assign_non_cve_items
 from .collectors import failed_sources, run_collectors
 from .collectors.primary import load_primary_config
-from .config import ConfigError, load_config
+from .config import ConfigError, load_config, load_item_rubrics
 from .follow import follow_stage
 from .http import make_client
 from .pipeline import dumps, item_ids, run_enrichment, run_scoring, since_iso
@@ -168,9 +168,18 @@ def main(argv: list[str] | None = None) -> int:
         reliability = {s["id"]: s.get("reliability") for s in srcs}
         names = {s["id"]: s.get("name", s["id"]) for s in srcs}
         # Non-CVE triaged items are surfaced alongside CVEs; a day with no CVEs
-        # but non-CVE items still writes a report.
+        # but non-CVE items still writes a report. The item rubric is loaded here
+        # and guarded: if it fails, the items render without role scores rather
+        # than the report failing to write.
+        item_rubrics = None
+        try:
+            item_rubrics = load_item_rubrics(args.config_dir, cfg.criticality)
+        except ConfigError as exc:
+            logging.getLogger("valid.cli").warning("Item rubric did not load: %s", exc)
+            print(f"Item rubric error (non-CVE items shown without scores): {exc}", file=sys.stderr)
         non_cve = build_non_cve_items(
-            db.triaged_non_cve_items(conn, since_iso(days)), names, reliability)
+            db.triaged_non_cve_items(conn, since_iso(days)), names, reliability,
+            rubrics=item_rubrics, criticality=cfg.criticality)
         if not assessments and not non_cve:
             print("Nothing to report. Run collect, enrich and score first.")
         else:

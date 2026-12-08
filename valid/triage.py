@@ -180,6 +180,20 @@ class Triage(BaseModel):
     # phrase would be flagged ungrounded on nearly every real item.
     type: ItemType
     target: str
+    # The role category for scoring (the Sheet's Guardrails: the model assigns a
+    # category, code scores it from config/item_rubrics.yaml). For a vendor_breach
+    # it is the breached organization's role; for a malware_campaign what the
+    # campaign targets; for a social_engineering tactic the business function. The
+    # exact category names are listed in the system prompt, built from the rubric.
+    # The literal "none fits" means no listed row applies (the item becomes a
+    # threat-landscape entry). Empty for a vulnerability or not_relevant item.
+    # Not grounded (a classification, not a quote): code validates it against the
+    # rubric at score time, never trusts it as a fact.
+    category: str
+    # vendor_breach only: the sensitivity level of the data exposed (a listed
+    # name, or "not disclosed"). Empty for other types. Scored only when a
+    # data_exposed fact is also kept, so the score never rests on this alone.
+    data_sensitivity: str
     facts: list[StoryFact]
 
 
@@ -203,6 +217,10 @@ class ProcessedTriage:
     target: str
     target_grounded: bool
     facts: list[ProcessedFact]
+    # The model's category picks, carried through for storage. Not grounded (a
+    # classification, not a quote); validated against the rubric at score time.
+    category: str = ""
+    data_sensitivity: str = ""
 
     @property
     def kept(self) -> list[StoryFact]:
@@ -232,4 +250,8 @@ def process_triage(triage: Triage, article_text: str) -> ProcessedTriage:
     for f in triage.facts:
         reason = _fact_drop_reason(f, article_text)
         facts.append(ProcessedFact(f, "dropped" if reason else "kept", reason))
-    return ProcessedTriage(triage.type, target, target_grounded, facts)
+    return ProcessedTriage(
+        triage.type, target, target_grounded, facts,
+        category=(getattr(triage, "category", "") or "").strip(),
+        data_sensitivity=(getattr(triage, "data_sensitivity", "") or "").strip(),
+    )

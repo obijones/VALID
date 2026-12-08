@@ -94,7 +94,7 @@ def test_report_renders_non_cve_items_when_there_are_no_cves(tmp_path):
         published_iso="2026-12-05T00:00:00+00:00", summary="s", full_text=text,
         content_hash="h", kind="feed",
     )
-    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme",
+    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme", category="", data_sensitivity="",
                facts=[StoryFact(kind=FactKind.DATA_EXPOSED, value="names", supporting_sentence=text)])
     db.save_triage(conn, aid, process_triage(t, text), content_hash="h", source="model")
     conn.close()
@@ -115,3 +115,49 @@ def test_failed_sources_detects_a_broken_source(cfg, conn, client):
     results = run_collectors(bad, conn, client, cfg.defaults)
     assert "error" in results["broken"]
     assert failed_sources(results) == ["broken"]
+
+
+def _config_with_rubric(tmp_path, rubric_text):
+    import shutil
+    from pathlib import Path
+    cfgdir = tmp_path / "cfg"
+    shutil.copytree(Path("config"), cfgdir)
+    (cfgdir / "item_rubrics.yaml").write_text(rubric_text)
+    return str(cfgdir)
+
+
+def _one_breach_db(tmp_path, name):
+    from valid.triage import FactKind, ItemType, StoryFact, Triage, process_triage
+    dbpath = tmp_path / name
+    conn = db.connect(str(dbpath))
+    text = "Acme exposed names."
+    aid = db.insert_article(
+        conn, source_id="testfeed", url="https://x/1", title="t", published="raw",
+        published_iso="2026-12-05T00:00:00+00:00", summary="s", full_text=text,
+        content_hash="h", kind="feed",
+    )
+    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme", category="Identity and access",
+               data_sensitivity="", facts=[StoryFact(kind=FactKind.DATA_EXPOSED, value="names", supporting_sentence=text)])
+    db.save_triage(conn, aid, process_triage(t, text), content_hash="h", source="model")
+    conn.close()
+    return dbpath
+
+
+def test_report_writes_when_item_rubric_is_broken(tmp_path):
+    # A tuning typo in item_rubrics.yaml (unparseable, or valid YAML that fails
+    # validation) must not lose the report: non-CVE items render without role
+    # scores and the page says so.
+    from valid.cli import main
+    bad = {
+        "unparseable": "vendor_breach:\n  data_sensitivity:\n    - name: X\n  bad: [\n",
+        "invalid": "vendor_breach:\n  data_sensitivity:\n    - name: X\n      score: not_a_number\n",
+    }
+    for i, (label, text) in enumerate(bad.items()):
+        cfgdir = _config_with_rubric(tmp_path / label, text)
+        dbpath = _one_breach_db(tmp_path, f"valid{i}.db")
+        out = tmp_path / f"reports{i}"
+        rc = main(["--db", str(dbpath), "--config-dir", cfgdir, "report", "--days", "0", "--out", str(out)])
+        assert rc == 0, label
+        assert len(list(out.glob("*/index.md"))) == 1, label
+        page = next(out.glob("*/non-cve.md")).read_text()
+        assert "Role score unavailable" in page, label

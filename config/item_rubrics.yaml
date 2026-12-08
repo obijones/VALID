@@ -101,9 +101,11 @@ social_engineering:
       examples: broad credential harvesting with no specific privileged function
       score: 3   # Sheet "low"
 
-# Used when the model's category resolves to no row above, or none was assigned.
-# The item is still surfaced, with a review flag, never dropped (facts are a
-# boost, not a verdict).
-unclassified:
-  score: 5
-  review: true
+# When the model judges that no row fits, it returns the category "none fits"
+# and the item is marked THREAT LANDSCAPE (owner decision, 2026-12-08): surfaced
+# with its grounded facts and source link, but given no numeric role score, so an
+# item VALID knows less about never outranks one it knows is low. A category that
+# is not a current row (a rename, a cross-type pick) is "unrecognized" and flagged
+# for review; an article triaged before category assignment is "not categorized"
+# and retried next run. These states live in valid/item_score.py, not here, so
+# there is no numeric default to misread as a score.

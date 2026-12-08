@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 from valid import db
+from valid.config import load_criticality, load_item_rubrics
 from valid.report import (
     _non_cve_index_section,
     _render_non_cve_card,
@@ -19,9 +20,13 @@ from valid.report import (
     write_reports,
 )
 from valid.triage import FactKind, ItemType, StoryFact, Triage, process_triage
+from valid.triage_extract import build_category_guide
 
 NAMES = {"testfeed": "Test Feed"}
 RELIABILITY = {"testfeed": "B"}
+C = load_criticality("config")
+R = load_item_rubrics("config", C)
+DATA_EXPOSED_FACT = {"kind": "data_exposed", "value": "names", "supporting_sentence": "s"}
 
 
 def _row(**over):
@@ -31,6 +36,7 @@ def _row(**over):
         status="ok", type="vendor_breach", target="Acme", target_grounded=1,
         facts_json="[]", dropped_json="[]", review_reason=None,
         item_id=None, item_first_seen=None, item_last_activity=None,
+        category=None, data_sensitivity=None,
     )
     base.update(over)
     return base
@@ -38,6 +44,10 @@ def _row(**over):
 
 def _build(rows):
     return build_non_cve_items(rows, NAMES, RELIABILITY)
+
+
+def _build_scored(rows):
+    return build_non_cve_items(rows, NAMES, RELIABILITY, rubrics=R, criticality=C)
 
 
 # ---- empty-kind markers say WHY a kind is empty ----
@@ -109,11 +119,11 @@ def test_index_section_counts_and_cveless_day():
     ])
     idx = render_index([], "stamp", non_cve)
     assert "No CVE items in the collection window." in idx
-    assert "## Non-CVE items (not scored)" in idx
+    assert "## Non-CVE items (role scored, not tiered)" in idx
     assert "| Vendor breach | 1 |" in idx
     assert "| not relevant (audit) | 1 |" in idx
     # With no non-CVE items, the section is absent.
-    assert "## Non-CVE items (not scored)" not in render_index([], "stamp", [])
+    assert "## Non-CVE items (role scored, not tiered)" not in render_index([], "stamp", [])
     assert _non_cve_index_section([]) == []
 
 
@@ -143,7 +153,7 @@ def _art(conn, url, *, ch="h", title="t"):
 
 
 def _breach(conn, aid, text):
-    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme",
+    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme", category="", data_sensitivity="",
                facts=[StoryFact(kind=FactKind.DATA_EXPOSED, value="names", supporting_sentence=text)])
     db.save_triage(conn, aid, process_triage(t, text), content_hash="h", source="model")
 
@@ -152,7 +162,7 @@ def test_every_non_cve_article_surfaces_exactly_once(conn):
     text = "Acme exposed names."
     relevant = _art(conn, "https://x/ok"); _breach(conn, relevant, text)
     notrel = _art(conn, "https://x/nr")
-    db.save_triage(conn, notrel, process_triage(Triage(type=ItemType.NOT_RELEVANT, target="", facts=[]), ""),
+    db.save_triage(conn, notrel, process_triage(Triage(type=ItemType.NOT_RELEVANT, target="", category="", data_sensitivity="", facts=[]), ""),
                    content_hash="h", source="model")
     reviewed = _art(conn, "https://x/rev")
     db.record_triage_incomplete(conn, reviewed, content_hash="h", status="review", source="model", review_reason="refusal")
@@ -170,3 +180,117 @@ def test_every_non_cve_article_surfaces_exactly_once(conn):
     assert len(items) == 6  # the six non-CVE articles, each once
     buckets = sorted(it["bucket"] for it in items)
     assert buckets == ["failed", "failed", "item", "not_relevant", "untriaged", "untriaged"]
+
+
+# ---- role scoring on the card ----
+
+DATA_HI = "Regulated, financial, health, or mass-scale personal data"
+
+
+def test_scored_card_shows_role_score_and_assumption_label():
+    row = _row(type="vendor_breach", category="Identity and access",
+               facts_json=json.dumps([DATA_EXPOSED_FACT]))
+    card = "\n".join(_render_non_cve_card(_build_scored([row])[0]))
+    assert "Role score:" in card and "10/10" in card
+    assert "assumes relevance" in card  # the owner's assumption label
+
+
+def test_breach_scores_on_the_higher_axis_with_a_grounded_data_fact():
+    row = _row(type="vendor_breach", category="Marketing and engagement platform",
+               data_sensitivity=DATA_HI, facts_json=json.dumps([DATA_EXPOSED_FACT]))
+    it = _build_scored([row])[0]
+    assert it["score"] == 9 and it["score_basis"] == "data_sensitivity"  # data (9) beats role (3)
+
+
+def test_three_non_scored_states_render_distinctly():
+    tl = _render_non_cve_card(_build_scored([_row(type="malware_campaign", category="none fits")])[0])
+    nc = _render_non_cve_card(_build_scored([_row(type="malware_campaign", category=None)])[0])
+    ur = _render_non_cve_card(_build_scored([_row(type="malware_campaign", category="not a real row")])[0])
+    assert any("Threat landscape" in ln for ln in tl)
+    assert any("Triaged before category assignment" in ln for ln in nc)
+    assert any("not in the current rubric" in ln for ln in ur)
+
+
+def test_threat_landscape_item_is_in_its_own_section_not_items():
+    items = _build_scored([
+        _row(id=1, type="malware_campaign", category="Developer supply chain"),
+        _row(id=2, url="https://x/2", type="malware_campaign", category="none fits"),
+    ])
+    buckets = sorted(i["bucket"] for i in items)
+    assert buckets == ["item", "threat_landscape"]
+    page = render_non_cve(items)
+    assert "## Threat landscape" in page and "## Items" in page
+
+
+def test_a_renamed_category_is_unrecognized_not_threat_landscape():
+    # A stored value that is not a current rubric row must be flagged, not quietly
+    # dropped into the owner's threat-landscape bucket.
+    it = _build_scored([_row(type="malware_campaign", category="Old Row Name")])[0]
+    assert it["score_basis"] == "unrecognized" and it["bucket"] == "item" and it["score_flagged"]
+
+
+def test_data_level_ignored_without_a_grounded_data_exposed_fact():
+    # Same category and data level, but no kept data_exposed fact: the data axis
+    # is ignored, so with no role either the item is threat landscape.
+    it = _build_scored([_row(type="vendor_breach", category="none fits",
+                             data_sensitivity=DATA_HI, facts_json="[]")])[0]
+    assert it["score"] is None and it["bucket"] == "threat_landscape"
+
+
+def test_report_writes_without_scores_when_rubric_unavailable(tmp_path):
+    # rubrics=None models a rubric that did not load: the page still writes.
+    non_cve = build_non_cve_items([_row(type="vendor_breach", category="Identity and access")],
+                                  NAMES, RELIABILITY, rubrics=None, criticality=None)
+    page = render_non_cve(non_cve)
+    assert "Role score unavailable" in page
+    out = write_reports([], {"tiers": []}, tmp_path, non_cve)
+    assert (out / "non-cve.md").exists()
+
+
+def test_category_guide_lists_every_rubric_and_criticality_name():
+    guide = build_category_guide(R, C)
+    for cat in C["categories"]:
+        assert cat["name"] in guide
+    for name in ("Developer supply chain", "High-privilege business functions",
+                 DATA_HI, "Marketing and engagement platform", "none fits"):
+        assert name in guide
+
+
+def test_exactly_once_holds_with_a_threat_landscape_item():
+    rows = [
+        _row(id=1, type="vendor_breach", category="Identity and access"),
+        _row(id=2, url="https://x/2", type="malware_campaign", category="none fits"),
+        _row(id=3, url="https://x/3", status="ok", type="not_relevant", target=""),
+        _row(id=4, url="https://x/4", status="review", type=None, review_reason="refusal"),
+    ]
+    items = _build_scored(rows)
+    assert len(items) == 4  # one card each, across item / threat_landscape / audit buckets
+    assert sorted(i["bucket"] for i in items) == ["failed", "item", "not_relevant", "threat_landscape"]
+
+
+# ---- the three states round-trip through real storage, not just _row() ----
+
+def _save(conn, url, typ, category, data=""):
+    aid = db.insert_article(
+        conn, source_id="testfeed", url=url, title="t", published="raw",
+        published_iso="2026-12-05T00:00:00+00:00", summary="s", full_text="body",
+        content_hash="h", kind="feed",
+    )
+    t = Triage(type=typ, target="X", category=category, data_sensitivity=data,
+               facts=[StoryFact(kind=FactKind.OTHER, value="v", supporting_sentence="s")])
+    db.save_triage(conn, aid, process_triage(t, "s"), content_hash="h", source="model")
+    return aid
+
+
+def test_category_round_trips_through_storage_to_the_right_state(conn):
+    _save(conn, "https://x/1", ItemType.MALWARE_CAMPAIGN, "Developer supply chain")
+    _save(conn, "https://x/2", ItemType.MALWARE_CAMPAIGN, "none fits")
+    _save(conn, "https://x/3", ItemType.MALWARE_CAMPAIGN, "")  # a model miss, not "none fits"
+    nul = _save(conn, "https://x/4", ItemType.MALWARE_CAMPAIGN, "Developer supply chain")
+    conn.execute("UPDATE article_triage SET category=NULL WHERE article_id=?", (nul,))  # pre-migration row
+    conn.commit()
+    items = {it["sources"][0]["url"]: it for it in _build_scored(db.triaged_non_cve_items(conn, None))}
+    assert items["https://x/1"]["score_basis"] == "targets" and items["https://x/1"]["score"] == 7
+    assert items["https://x/2"]["bucket"] == "threat_landscape"
+    assert items["https://x/3"]["score_basis"] == "unrecognized" and items["https://x/3"]["score_flagged"]
+    assert items["https://x/4"]["score_basis"] == "not_categorized"

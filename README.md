@@ -69,8 +69,11 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
   live smoke against the real no-CVE articles); it spends about a tenth of a cent
   an article on Claude Haiku, so set `enabled: false` to turn it off. With no
   `ANTHROPIC_API_KEY_VALID` set, the stage skips and the rest of the run still
-  completes. The triage result is rendered on a separate `non-cve.md` page (see
-  **report**); it is not CARVER-scored or tiered yet.
+  completes. The triage also assigns the item a category (the organization's
+  role for a breach, what a campaign targets, the function a social engineering
+  lure abuses), which code turns into a role score (see **role scoring**). The
+  result is rendered on a separate `non-cve.md` page (see **report**); the role
+  score is not folded into the CARVER total or a tier.
 - **cluster** (deterministic, no cost): gives each triaged non-CVE article a
   stable item identity (a `non_cve_item`), the analog of a `cve_id`, so several
   reports of one event become one item. Like scoring, it assigns once: an article
@@ -79,12 +82,20 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
   is conservative so a wrong merge cannot hide a story: the breached organization
   for a vendor breach, a named malware family for a campaign, and a singleton
   otherwise; it never keys on a threat actor or a dropped fact.
-- **role scoring (foundation only, not wired yet)**: `config/item_rubrics.yaml`
-  holds the non-CVE role rubrics (a vendor breach on the higher of its role and
-  the data exposed, a malware campaign on what it targets, a social engineering
-  tactic on the business function), and `valid/item_score.py` turns a model
-  assigned category into a score from those tables, the same deterministic split
-  Criticality uses. The model assignment and the rendering are a later change.
+- **role scoring**: `config/item_rubrics.yaml` holds the non-CVE role rubrics (a
+  vendor breach on the higher of its role and the data exposed, a malware
+  campaign on what it targets, a social engineering tactic on the business
+  function), and `valid/item_score.py` turns the model's assigned category into a
+  score from those tables, the same deterministic split Criticality uses: the
+  model assigns a category, code owns the score. Tuning the YAML re-scores every
+  item with no re-triage, because the category is stored, not the score. A data
+  level counts only when a grounded `data_exposed` fact was kept, so a score never
+  rests on the model's guess. An item the model marks "none fits" is surfaced in a
+  **Threat landscape** section for awareness, not scored; a stored category that
+  is not a current rubric row is flagged for review rather than silently dropped.
+  The score assumes the item is relevant to your business (VALID holds no data on
+  which vendors or functions you use), and that assumption is printed with each
+  item.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
   one Markdown file per CVE, and `assessments.json`. Each CVE's page carries an
   **Attack chain and prerequisites** section, derived in code from the verified
@@ -106,7 +117,10 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
   facts, with empty expected fact kinds marked and the source link always shown),
   and every in-window no-CVE article appears exactly once, with `not_relevant`,
   failed, and not-yet-triaged articles listed in audit sections rather than
-  dropped. These items are not CARVER-scored yet, so the page is labeled as such.
+  dropped. Each item carries its role score and the relevance assumption; items
+  the model found no category for are grouped under **Threat landscape**. These
+  role scores are not folded into the CARVER total or a tier, so the page is
+  labeled as such.
 
 Each kept claim is tagged with an **Admiralty Code** rating, derived in code and
 computed live at report time: a source-reliability letter (A to F, from the
@@ -126,7 +140,7 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 355 offline tests, no network needed
+pytest                      # 368 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
@@ -203,8 +217,11 @@ name to `VALID_SOURCE_TYPES` in `config.py`.
 
 - Articles with no CVE ID (phishing campaigns, breaches, new social
   engineering tactics) are triaged by the optional Claude stage, clustered into
-  items, and rendered on the `non-cve.md` page, but they are not yet
-  CARVER-scored or tiered. Clustering keys only on strong identity signals
+  items, role scored from `item_rubrics.yaml`, and rendered on the `non-cve.md`
+  page. That role score is a single-axis signal and is not folded into the CARVER
+  total or a tier, so it is not comparable to a CVE's score; and because VALID
+  holds no data on which vendors or functions your business uses, the score
+  assumes the item is relevant to you. Clustering keys only on strong identity signals
   (breached organization, named malware family), so it errs toward singletons:
   two reports of one event merge only when those match within the window, and
   otherwise show as separate items. When several sources do merge into one item,

@@ -355,6 +355,25 @@ def _m010_non_cve_items(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m011_triage_category(conn: sqlite3.Connection) -> None:
+    """Phase 3 role scoring: the model's category assignment for a triaged item
+    (the Sheet's Guardrails: the model assigns a category, code scores it from
+    config/item_rubrics.yaml). `category` is the role/target/function pick for the
+    item's type (or the literal "none fits", or empty for a vulnerability or
+    not_relevant item); `data_sensitivity` is the vendor_breach data level (or
+    "not disclosed", empty otherwise). Both are classifications, NOT grounded
+    facts: code validates them against the rubric at score time and never trusts
+    them as facts. NULL on a row triaged before this migration, which the report
+    shows as "not categorized"; triage does not revisit an already-ok row, so a
+    manual re-triage is what fills these."""
+    conn.executescript(
+        """
+        ALTER TABLE article_triage ADD COLUMN category TEXT;
+        ALTER TABLE article_triage ADD COLUMN data_sensitivity TEXT;
+        """
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
@@ -366,6 +385,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m008_article_kind,
     _m009_article_triage,
     _m010_non_cve_items,
+    _m011_triage_category,
 ]
 
 
@@ -1122,11 +1142,16 @@ def save_triage(
     conn.execute(
         """INSERT INTO article_triage
            (article_id, content_hash, status, type, target, target_grounded,
-            facts_json, dropped_json, review_reason, source, decided_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            facts_json, dropped_json, review_reason, source, decided_at,
+            category, data_sensitivity)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (article_id, content_hash, "ok", _enum_value(processed.type),
          processed.target or None, 1 if processed.target_grounded else 0,
-         json.dumps(kept), json.dumps(dropped), None, source, utcnow()),
+         json.dumps(kept), json.dumps(dropped), None, source, utcnow(),
+         # Stored verbatim (even ""), so a NULL means only "triaged before category
+         # assignment" and is never confused with the model returning an empty pick.
+         getattr(processed, "category", ""),
+         getattr(processed, "data_sensitivity", "")),
     )
     if commit:
         conn.commit()
@@ -1250,6 +1275,7 @@ def triaged_non_cve_items(conn: sqlite3.Connection, since: str | None) -> list[s
         f"""SELECT a.id, a.source_id, a.title, a.url, a.published, a.published_iso,
                    t.status, t.type, t.target, t.target_grounded,
                    t.facts_json, t.dropped_json, t.review_reason, t.item_id,
+                   t.category, t.data_sensitivity,
                    i.first_seen AS item_first_seen, i.last_activity AS item_last_activity
             FROM articles a
             LEFT JOIN article_triage t

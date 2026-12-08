@@ -42,7 +42,13 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         raise ConfigError(f"Missing config file: {path}")
     with path.open("r", encoding="utf-8") as fh:
-        data = yaml.safe_load(fh) or {}
+        try:
+            data = yaml.safe_load(fh) or {}
+        except yaml.YAMLError as exc:
+            # A bad indent while tuning is the likeliest config typo. Surface it as
+            # a ConfigError so the callers that guard on ConfigError (the report and
+            # triage stages) keep running rather than crashing on a raw YAMLError.
+            raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"{path} must contain a YAML mapping at the top level")
     return data
@@ -114,11 +120,6 @@ def validate_item_rubrics(data: dict[str, Any], criticality_names: set[str]) -> 
     label = data.get("assumption_label")
     if not isinstance(label, str) or not label.strip():
         raise ConfigError("item_rubrics.yaml needs a non-empty assumption_label")
-    unc = data.get("unclassified") or {}
-    if not _pos_int_1_10(unc.get("score")):
-        raise ConfigError("item_rubrics.yaml unclassified.score must be an int in 1 to 10")
-    if not isinstance(unc.get("review"), bool):
-        raise ConfigError("item_rubrics.yaml unclassified.review must be true or false")
     for section, key in _ITEM_RUBRIC_REQUIRED:
         if not (data.get(section) or {}).get(key):
             raise ConfigError(f"item_rubrics.yaml needs a non-empty {section}.{key} table")
@@ -134,12 +135,25 @@ def validate_item_rubrics(data: dict[str, Any], criticality_names: set[str]) -> 
             seen.add(name)
             if not _pos_int_1_10(row.get("score")):
                 raise ConfigError(f"item_rubrics {section}.{key} row '{name}' needs a score in 1 to 10")
+    # Compare case-folded, matching how the scorer resolves a category, so a
+    # case-variant role_extra row cannot pass here and then silently shadow a
+    # criticality category at score time (role_extra is resolved first).
+    crit_folded = {n.casefold() for n in criticality_names}
     for row in (data.get("vendor_breach") or {}).get("role_extra") or []:
-        if row["name"] in criticality_names:
+        if row["name"].casefold() in crit_folded:
             raise ConfigError(
                 f"item_rubrics vendor_breach.role_extra '{row['name']}' collides with a "
                 f"criticality.yaml category; give the item-only row a distinct name"
             )
+
+
+def load_criticality(config_dir: str | Path) -> dict[str, Any]:
+    """Load and validate criticality.yaml on its own, without the rest of the
+    config. Used by the triage stage, which needs the category table to build
+    the prompt's category guide but not sources or the CARVER rubric."""
+    data = _load_yaml(Path(config_dir) / "criticality.yaml")
+    validate_criticality(data)
+    return data
 
 
 def load_item_rubrics(

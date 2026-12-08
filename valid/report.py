@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from . import admiralty, attack_chain, db, triage
 from .claims import chain_cves, claim_cves
 from .criticality import ASSUMPTION_LABEL
+from .item_score import THREAT_LANDSCAPE, score_item
 from .enrich.nvd import load_nvd
 from .extract import extract_cves
 
@@ -381,15 +382,41 @@ def _noncve_source(r: sqlite3.Row, names: dict[str, str], reliability: dict[str,
     }
 
 
+def _assignment(typ: str, rep: sqlite3.Row, kept: list[dict[str, Any]]) -> dict[str, Any]:
+    """The model's stored category picks, shaped for score_item. A data level is
+    offered only when a data_exposed fact was kept, so the score never rests on
+    the model's guess."""
+    cat = rep["category"]  # None on a row triaged before category assignment
+    if typ == "vendor_breach":
+        return {
+            "role_category": cat,
+            "data_sensitivity": rep["data_sensitivity"],
+            "has_data_exposed": any(f["kind"] == "data_exposed" for f in kept),
+        }
+    if typ == "malware_campaign":
+        return {"target_category": cat}
+    if typ == "social_engineering":
+        return {"function_category": cat}
+    return {}
+
+
 def build_non_cve_items(
-    rows: list[sqlite3.Row], names: dict[str, str], reliability: dict[str, Any]
+    rows: list[sqlite3.Row], names: dict[str, str], reliability: dict[str, Any],
+    rubrics: dict[str, Any] | None = None, criticality: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Shape db.triaged_non_cve_items rows for the renderer, bucketing so every
     non-CVE article is surfaced exactly once. Relevant articles are grouped by
     their non_cve_item (so a story reported by several outlets is one card with
     several sources); an unassigned relevant article falls back to its own card.
     Rows arrive newest first, so a group's first member is its most recent
-    report, which the card speaks from. Audit rows stay one per article."""
+    report, which the card speaks from, including its category (owner rule: score
+    from the newest source). Audit rows stay one per article.
+
+    When `rubrics` and `criticality` are given, each item is role-scored from its
+    stored category via score_item, and an item the model marked "none fits" is
+    bucketed as threat_landscape (surfaced, not scored). When they are None (the
+    rubric did not load), items are rendered without scores and the page says so,
+    so the report still writes."""
     groups: dict[tuple, list[sqlite3.Row]] = {}
     group_order: list[tuple] = []
     items: list[dict[str, Any]] = []
@@ -414,7 +441,7 @@ def build_non_cve_items(
         dropped = json.loads(rep["dropped_json"]) if rep["dropped_json"] else []
         present = {f["kind"] for f in kept}
         expected = _EXPECTED_KINDS.get(typ, [])
-        items.append({
+        item: dict[str, Any] = {
             "bucket": "item",
             "type": typ,
             "target": rep["target"],
@@ -426,7 +453,16 @@ def build_non_cve_items(
             "expected": expected,
             "first_seen": rep["item_first_seen"],
             "sources": [_noncve_source(m, names, reliability) for m in members],
-        })
+            "score": None, "score_basis": None, "score_evidence": [],
+            "score_flagged": False, "assumption_label": "",
+        }
+        if rubrics is not None and criticality is not None:
+            s = score_item(typ, _assignment(typ, rep, kept), rubrics, criticality)
+            item.update(score=s.score, score_basis=s.basis, score_evidence=s.evidence,
+                        score_flagged=s.flagged, assumption_label=s.assumption_label)
+            if s.basis == THREAT_LANDSCAPE:
+                item["bucket"] = "threat_landscape"
+        items.append(item)
     return items
 
 
@@ -437,12 +473,44 @@ def _noncve_source_line(s: dict[str, Any]) -> str:
     )
 
 
+_SCORE_BASIS_LABEL = {
+    "role": "organization role", "data_sensitivity": "data sensitivity",
+    "targets": "targeted systems", "functions": "business function",
+}
+_SCORE_STATE_NOTE = {
+    "threat_landscape": "Threat landscape: the model found no role category that fits. "
+                        "Shown for awareness with its facts, not role scored.",
+    "no_rubric": "Not role scored (vulnerabilities have no role rubric).",
+    "not_categorized": "Triaged before category assignment; re-triage to role score it.",
+    "unrecognized": "The model's category is not in the current rubric; needs review.",
+}
+
+
+def _noncve_score_line(it: dict[str, Any]) -> list[str]:
+    basis = it.get("score_basis")
+    if basis is None:  # the rubric did not load this run
+        return ["- _Role score unavailable (the item rubric did not load this run)._"]
+    lines: list[str] = []
+    if it.get("score") is not None:
+        why = _SCORE_BASIS_LABEL.get(basis, basis)
+        lines.append(f"- **Role score:** {it['score']}/10 (by {why}). {_clean(it['assumption_label'])}")
+        if it.get("score_evidence"):
+            lines.append(f"    - _{_clean('; '.join(it['score_evidence']))}_")
+        if it.get("score_flagged"):
+            lines.append("    - _Flagged: a category did not resolve; see evidence and read the source._")
+    else:
+        note = _SCORE_STATE_NOTE.get(basis, "Not role scored.")
+        lines.append(f"- _{note}_")
+    return lines
+
+
 def _render_non_cve_card(it: dict[str, Any]) -> list[str]:
     label = _NONCVE_TYPE_LABEL.get(it["type"], it["type"])
     target = _clean(it["target"]) if it["target"] else "(no target named)"
     lines = [f"### {label}: {target}", ""]
     if it["target"] and not it["target_grounded"]:
         lines += ["_Target not verified against the article text; read the source._", ""]
+    lines += _noncve_score_line(it)
     n = len(it["sources"])
     if it.get("first_seen"):
         plural = "source" if n == 1 else "sources"
@@ -450,8 +518,8 @@ def _render_non_cve_card(it: dict[str, Any]) -> list[str]:
     for s in it["sources"]:
         lines.append(_noncve_source_line(s))
     if n > 1:
-        lines.append("- _Facts below are from the most recent source; the other "
-                     "sources may add detail, so read them too._")
+        lines.append("- _The facts below and the role score are from the most recent "
+                     "source; the other sources may add detail, so read them too._")
     lines.append("- **Facts**")
     by_kind: dict[str, list[dict[str, Any]]] = {}
     for fct in it["facts"]:
@@ -499,26 +567,49 @@ def _render_non_cve_audit(title: str, blurb: str, items: list[dict[str, Any]], *
     return lines
 
 
+def _render_non_cve_cards(items: list[dict[str, Any]]) -> list[str]:
+    lines: list[str] = []
+    for typ in _NONCVE_TYPE_ORDER:
+        for it in [i for i in items if i["type"] == typ]:
+            lines += _render_non_cve_card(it)
+    return lines
+
+
 def render_non_cve(items: list[dict[str, Any]]) -> str:
     lines = [
-        "# Non-CVE items (not scored yet)",
+        "# Non-CVE items (role scored, not tiered)",
         "",
         "Feed articles with no CVE identifier, triaged into an item type with a "
-        "grounded fact sheet. These are a boost to an investigation, not a verdict: "
-        "every fact is quoted from the article, the article link is always shown, "
-        "and VALID makes no judgment about whether a named vendor is one the "
-        "business uses. They are not CARVER-scored or tiered yet, so a missing "
-        "score here does not mean low priority. Always read the source.",
+        "grounded fact sheet and given a role score from the item rubric. These are "
+        "a boost to an investigation, not a verdict: every fact is quoted from the "
+        "article, the article link is always shown, and VALID makes no judgment "
+        "about whether a named vendor is one the business uses. The role score "
+        "assumes relevance (it is shown with each item) and these items are not "
+        "folded into the CARVER total or a tier, so a lower score here does not "
+        "mean low priority. Always read the source.",
         "",
     ]
+    if any(i.get("score_basis") is None for i in items if i["bucket"] in ("item", "threat_landscape")):
+        lines += ["_Role scores are unavailable this run because the item rubric "
+                  "did not load. The items and their facts are shown without scores._", ""]
     real = [i for i in items if i["bucket"] == "item"]
     if real:
         lines += ["## Items", ""]
-        for typ in _NONCVE_TYPE_ORDER:
-            for it in [i for i in real if i["type"] == typ]:
-                lines += _render_non_cve_card(it)
+        lines += _render_non_cve_cards(real)
     else:
         lines += ["No non-CVE items were classified in this window.", ""]
+
+    landscape = [i for i in items if i["bucket"] == "threat_landscape"]
+    if landscape:
+        lines += [
+            "## Threat landscape",
+            "",
+            "The model found no role category that fits these items, so they are "
+            "not scored. They are real, triaged items, shown for awareness with "
+            "their facts and source links. Read the source.",
+            "",
+        ]
+        lines += _render_non_cve_cards(landscape)
 
     lines += _render_non_cve_audit(
         "Reviewed, judged not security-relevant",
@@ -545,19 +636,19 @@ def _non_cve_index_section(items: list[dict[str, Any]]) -> list[str]:
     for it in items:
         key = it["type"] if it["bucket"] == "item" else it["bucket"]
         counts[key] = counts.get(key, 0) + 1
-    n_cards = sum(1 for it in items if it["bucket"] == "item")
+    n_cards = sum(1 for it in items if it["bucket"] in ("item", "threat_landscape"))
     lines = [
-        "## Non-CVE items (not scored)",
+        "## Non-CVE items (role scored, not tiered)",
         "",
-        f"{n_cards} non-CVE item(s) this window (not CARVER-scored), plus audit "
-        f"entries below. See [non-cve.md](non-cve.md).",
+        f"{n_cards} non-CVE item(s) this window (role scored, not folded into a "
+        f"CARVER tier), plus audit entries below. See [non-cve.md](non-cve.md).",
         "",
         "| Type or state | Count |",
         "|---|---|",
     ]
-    order = list(_NONCVE_TYPE_ORDER) + ["not_relevant", "failed", "untriaged"]
-    state_label = {"not_relevant": "not relevant (audit)", "failed": "needs a human (audit)",
-                   "untriaged": "not yet triaged (audit)"}
+    order = list(_NONCVE_TYPE_ORDER) + ["threat_landscape", "not_relevant", "failed", "untriaged"]
+    state_label = {"threat_landscape": "threat landscape", "not_relevant": "not relevant (audit)",
+                   "failed": "needs a human (audit)", "untriaged": "not yet triaged (audit)"}
     for key in order:
         if key in counts:
             label = _NONCVE_TYPE_LABEL.get(key, state_label.get(key, key))
