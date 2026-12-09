@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from . import admiralty, attack_chain, db, triage
 from .claims import chain_cves, claim_cves
 from .criticality import ASSUMPTION_LABEL
-from .item_score import THREAT_LANDSCAPE, score_item
+from .item_score import NONE_FITS, THREAT_LANDSCAPE, _canon, _is_sentinel, score_item
 from .enrich.nvd import load_nvd
 from .extract import extract_cves
 
@@ -382,6 +382,20 @@ def _noncve_source(r: sqlite3.Row, names: dict[str, str], reliability: dict[str,
     }
 
 
+def _display_category(raw: Any) -> str | None:
+    """The stored category/data level as the matcher sees it, for the JSON: a
+    sentinel ("none fits", "not disclosed") is emitted in its canonical form even
+    when the model copied the guide's trailing gloss, and the "(examples: ...)"
+    suffix is stripped, so a consumer that compares strings is not tripped by a
+    near-miss. (bucket and score_basis stay authoritative; this is display.)"""
+    if raw is None:
+        return None
+    for sentinel in (NONE_FITS, "not disclosed"):
+        if _is_sentinel(raw, sentinel):
+            return sentinel
+    return _canon(raw) or None
+
+
 def _assignment(typ: str, rep: sqlite3.Row, kept: list[dict[str, Any]]) -> dict[str, Any]:
     """The model's stored category picks, shaped for score_item. A data level is
     offered only when a data_exposed fact was kept, so the score never rests on
@@ -456,6 +470,10 @@ def build_non_cve_items(
             "score": None, "score_basis": None, "score_evidence": [],
             "score_flagged": False, "assumption_label": "",
             "category_rationale": rep["category_rationale"],
+            # The model's picks in their cleaned, matcher-normalized form, for the
+            # JSON. None when nothing is stored (a pre-category row).
+            "category": _display_category(rep["category"]),
+            "data_sensitivity": _display_category(rep["data_sensitivity"]),
         }
         if rubrics is not None and criticality is not None:
             s = score_item(typ, _assignment(typ, rep, kept), rubrics, criticality)
@@ -833,6 +851,79 @@ def render_index(
     return "\n".join(lines)
 
 
+def _non_cve_ordered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Scored items then threat-landscape items, each by _NONCVE_TYPE_ORDER and
+    newest first within a type: the SAME order non-cve.md shows, deliberately NOT
+    sorted by score (ranking non-CVE items is the deferred tier decision, and the
+    score is not comparable across items). A consumer sorts by role_score itself."""
+    out: list[dict[str, Any]] = []
+    for bucket in ("item", "threat_landscape"):
+        for typ in _NONCVE_TYPE_ORDER:
+            out += [i for i in items if i["bucket"] == bucket and i["type"] == typ]
+    return out
+
+
+def non_cve_item_json(it: dict[str, Any]) -> dict[str, Any]:
+    """A stable JSON projection of one scored or threat-landscape non-CVE item.
+    Built explicitly (not the render dict, which carries a non-serializable set),
+    and NOT passed through _clean: this is a machine artifact, so strings are
+    verbatim, matching the CVE side of assessments.json."""
+    return {
+        "bucket": it["bucket"],
+        "item_type": it["type"],
+        "target": it["target"] or None,
+        "target_grounded": it["target_grounded"],
+        "category": it.get("category"),
+        "data_sensitivity": it.get("data_sensitivity"),
+        "category_rationale": (it.get("category_rationale") or None),
+        "role_score": it["score"],
+        "score_basis": it["score_basis"],
+        "score_flagged": it["score_flagged"],
+        # The derivation: both breach axes, or "data ignored: no grounded fact".
+        "score_evidence": list(it.get("score_evidence") or []),
+        "assumption_label": it["assumption_label"] or None,
+        "first_reported": it.get("first_seen"),
+        "facts": [
+            {"kind": f["kind"], "value": f["value"],
+             "supporting_sentence": f.get("supporting_sentence")}
+            for f in it["facts"]
+        ],
+        "dropped_facts": [
+            {"kind": d["kind"], "value": d["value"], "reason": d.get("reason")}
+            for d in it["dropped"]
+        ],
+        "empty_fact_kinds": list(it["empty_kinds"]),
+        "sources": it["sources"],
+    }
+
+
+def _non_cve_audit_json(it: dict[str, Any]) -> dict[str, Any]:
+    """An audit-bucket article (not_relevant, failed, untriaged) for the JSON, so a
+    model-only not_relevant call or a failed article is never a silent drop here
+    either (the same exactly-once guarantee the page gives)."""
+    return {
+        "bucket": it["bucket"],
+        "item_type": it.get("type"),
+        "review_reason": it.get("review_reason"),
+        "sources": it["sources"],
+    }
+
+
+def non_cve_json(non_cve: list[dict[str, Any]]) -> dict[str, Any]:
+    """The non-CVE half of assessments.json: the cards under non_cve_items (the
+    analog of a CVE assessment), the audit articles under non_cve_audit (so the
+    exactly-once invariant holds in the JSON too), and a flag that is false only
+    when the item rubric failed to load (score_basis is null throughout)."""
+    cards = [i for i in non_cve if i["bucket"] in ("item", THREAT_LANDSCAPE)]
+    audit = [i for i in non_cve if i["bucket"] not in ("item", THREAT_LANDSCAPE)]
+    scoring_available = not any(i["score_basis"] is None for i in cards)
+    return {
+        "non_cve_scoring_available": scoring_available,
+        "non_cve_items": [non_cve_item_json(i) for i in _non_cve_ordered(cards)],
+        "non_cve_audit": [_non_cve_audit_json(i) for i in audit],
+    }
+
+
 def write_reports(
     assessments: list[dict[str, Any]], rubric: dict[str, Any], out_dir: str | Path,
     non_cve: list[dict[str, Any]] | None = None,
@@ -844,7 +935,11 @@ def write_reports(
     for a in ordered:
         (run_dir / "items" / f"{a['cve_id']}.md").write_text(render_item(a), encoding="utf-8")
     (run_dir / "index.md").write_text(render_index(ordered, stamp, non_cve), encoding="utf-8")
-    (run_dir / "assessments.json").write_text(json.dumps(ordered, indent=2, default=str), encoding="utf-8")
+    # assessments.json is now an object: CVE assessments under cve_items (the old
+    # bare array), non-CVE items and audit alongside. Nothing read the old array.
+    payload = {"generated": stamp, "cve_items": ordered, **non_cve_json(non_cve or [])}
+    (run_dir / "assessments.json").write_text(
+        json.dumps(payload, indent=2, default=str), encoding="utf-8")
     if non_cve:
         (run_dir / "non-cve.md").write_text(render_non_cve(non_cve), encoding="utf-8")
     return run_dir

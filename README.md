@@ -97,7 +97,16 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
   which vendors or functions you use), and that assumption is printed with each
   item.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
-  one Markdown file per CVE, and `assessments.json`. Each CVE's page carries an
+  one Markdown file per CVE, and `assessments.json`. That JSON is an object:
+  `cve_items` (the CARVER assessments, sorted as in the index), `non_cve_items`
+  (the role-scored and threat-landscape non-CVE items, each with its category,
+  rationale, role score and basis, facts, and source links, in the page's order,
+  not ranked by score), `non_cve_audit` (not_relevant, failed, and untriaged
+  non-CVE articles, so none is a silent drop), and `non_cve_scoring_available`
+  (false only when the item rubric failed to load). JSON string values (article
+  text, titles, model prose) are verbatim and are NOT Markdown-escaped the way the
+  pages are, so a consumer that renders them must escape them first. Each CVE's
+  page carries an
   **Attack chain and prerequisites** section, derived in code from the verified
   facts: what the CVE targets, and the honest preconditions a threat actor needs
   (where they must be, what privileges and user interaction are required, how
@@ -142,7 +151,7 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 375 offline tests, no network needed
+pytest                      # 381 offline tests, no network needed
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about

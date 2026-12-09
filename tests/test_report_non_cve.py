@@ -15,6 +15,7 @@ from valid.report import (
     _non_cve_index_section,
     _render_non_cve_card,
     build_non_cve_items,
+    non_cve_json,
     render_index,
     render_non_cve,
     write_reports,
@@ -344,3 +345,87 @@ def test_rationale_round_trips_through_storage_without_disturbing_the_score(conn
     it = _build_scored(db.triaged_non_cve_items(conn, None))[0]
     assert it["category_rationale"] == "a package registry role"
     assert it["score"] == 7 and it["score_basis"] == "targets"  # rationale is display only
+
+
+# ---- non-CVE items in assessments.json (the combined object) ----
+
+def _load_assessments(tmp_path, cve, non_cve):
+    out = write_reports(cve, {"tiers": []}, tmp_path, non_cve)
+    return json.loads((out / "assessments.json").read_text())
+
+
+def test_assessments_json_combined_shape(tmp_path):
+    d = _load_assessments(tmp_path, [], _build_scored([_row(type="vendor_breach",
+        category="Identity and access", facts_json=json.dumps([DATA_EXPOSED_FACT]))]))
+    assert set(d) == {"generated", "cve_items", "non_cve_items", "non_cve_audit",
+                      "non_cve_scoring_available"}
+    assert d["cve_items"] == []  # old bare array is now under cve_items
+    assert d["non_cve_scoring_available"] is True
+    for key in ("cve_items", "non_cve_items", "non_cve_audit"):
+        assert isinstance(d[key], list)
+
+
+def test_assessments_json_item_shape_and_types(tmp_path):
+    # A stray set (the render dict's dropped_kinds) would serialize as a string via
+    # default=str, so assert the collection fields are really lists.
+    row = _row(type="malware_campaign", category="Developer supply chain")
+    it = _load_assessments(tmp_path, [], _build_scored([row]))["non_cve_items"][0]
+    assert it["item_type"] == "malware_campaign"
+    assert it["role_score"] == 7 and it["score_basis"] == "targets"
+    assert "(examples:" not in (it["category"] or "")  # cleaned form
+    for key in ("facts", "dropped_facts", "empty_fact_kinds", "score_evidence", "sources"):
+        assert isinstance(it[key], list), key
+
+
+def test_assessments_json_order_matches_the_page_not_the_score(tmp_path):
+    items = _build_scored([
+        _row(id=1, type="malware_campaign", category="End-user devices and consumer accounts"),  # score 4
+        _row(id=2, url="https://x/2", type="vendor_breach", category="Identity and access",
+             facts_json=json.dumps([DATA_EXPOSED_FACT])),  # score 10
+        _row(id=3, url="https://x/3", type="malware_campaign", category="none fits"),  # threat landscape
+    ])
+    d = _load_assessments(tmp_path, [], items)
+    kinds = [(i["item_type"], i["bucket"]) for i in d["non_cve_items"]]
+    # vendor_breach before malware_campaign (type order, NOT score 10 vs 4), threat landscape last
+    assert kinds == [("vendor_breach", "item"), ("malware_campaign", "item"),
+                     ("malware_campaign", "threat_landscape")]
+
+
+def test_assessments_json_exactly_once_reconciles_through_the_real_query(conn):
+    text = "Acme exposed names."
+    _breach(conn, _art(conn, "https://x/ok"), text)                 # item
+    db.save_triage(conn, _art(conn, "https://x/tl"), process_triage(
+        Triage(type=ItemType.MALWARE_CAMPAIGN, target="X", category="none fits",
+               data_sensitivity="", category_rationale="none", facts=[]), ""),
+        content_hash="h", source="model")                          # threat landscape
+    db.save_triage(conn, _art(conn, "https://x/nr"), process_triage(
+        Triage(type=ItemType.NOT_RELEVANT, target="", category="", data_sensitivity="",
+               category_rationale="", facts=[]), ""), content_hash="h", source="model")  # audit
+    db.record_triage_incomplete(conn, _art(conn, "https://x/rev"), content_hash="h",
+                                status="review", source="model", review_reason="refusal")  # audit
+    built = _build_scored(db.triaged_non_cve_items(conn, None))
+    d = non_cve_json(built)
+    assert len(d["non_cve_items"]) + len(d["non_cve_audit"]) == len(built)
+    assert len(d["non_cve_items"]) == 2 and len(d["non_cve_audit"]) == 2
+
+
+def test_assessments_json_serializes_when_scoring_unavailable(tmp_path):
+    non_cve = build_non_cve_items([_row(type="vendor_breach", category="Identity and access")],
+                                  NAMES, RELIABILITY, rubrics=None, criticality=None)
+    d = _load_assessments(tmp_path, [], non_cve)  # must not raise
+    assert d["non_cve_scoring_available"] is False
+    assert d["non_cve_items"][0]["role_score"] is None
+
+
+def test_assessments_json_normalizes_sentinels_in_category(tmp_path):
+    # The model may copy the guide's gloss: "None fits." or "not disclosed (when ...)".
+    # bucket/score_basis stay authoritative; the category string is normalized so a
+    # consumer comparing strings is not tripped by the near-miss.
+    tl = _load_assessments(tmp_path, [], _build_scored([
+        _row(type="malware_campaign", category="None fits.")]))["non_cve_items"][0]
+    assert tl["bucket"] == "threat_landscape" and tl["category"] == "none fits"
+    breach = _load_assessments(tmp_path, [], _build_scored([_row(
+        type="vendor_breach", category="Identity and access",
+        data_sensitivity="not disclosed (when the article does not say)",
+        facts_json=json.dumps([DATA_EXPOSED_FACT]))]))["non_cve_items"][0]
+    assert breach["data_sensitivity"] == "not disclosed"
