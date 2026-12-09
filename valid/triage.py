@@ -180,6 +180,15 @@ class Triage(BaseModel):
     # phrase would be flagged ungrounded on nearly every real item.
     type: ItemType
     target: str
+    # One short sentence of the model's reasoning for the category pick (for a
+    # vendor_breach, covering both the role and the data level, so it cannot
+    # justify the wrong axis when data wins the score). Generated BEFORE the
+    # category so the reasoning drives the pick, not a post-hoc justification.
+    # This is the model's classification, NOT a grounded fact: it is shown to the
+    # analyst clearly labeled as such and never checked against the article. The
+    # prompt forbids a name or number here, so no invented figure can ride along.
+    # Empty for a vulnerability or not_relevant item.
+    category_rationale: str
     # The role category for scoring (the Sheet's Guardrails: the model assigns a
     # category, code scores it from config/item_rubrics.yaml). For a vendor_breach
     # it is the breached organization's role; for a malware_campaign what the
@@ -221,6 +230,9 @@ class ProcessedTriage:
     # classification, not a quote); validated against the rubric at score time.
     category: str = ""
     data_sensitivity: str = ""
+    # The model's one-sentence reasoning for the category. Not grounded; shown
+    # labeled as the model's classification, analyst-correctable.
+    category_rationale: str = ""
 
     @property
     def kept(self) -> list[StoryFact]:
@@ -254,4 +266,5 @@ def process_triage(triage: Triage, article_text: str) -> ProcessedTriage:
         triage.type, target, target_grounded, facts,
         category=(getattr(triage, "category", "") or "").strip(),
         data_sensitivity=(getattr(triage, "data_sensitivity", "") or "").strip(),
+        category_rationale=(getattr(triage, "category_rationale", "") or "").strip(),
     )

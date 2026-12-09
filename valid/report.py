@@ -455,6 +455,7 @@ def build_non_cve_items(
             "sources": [_noncve_source(m, names, reliability) for m in members],
             "score": None, "score_basis": None, "score_evidence": [],
             "score_flagged": False, "assumption_label": "",
+            "category_rationale": rep["category_rationale"],
         }
         if rubrics is not None and criticality is not None:
             s = score_item(typ, _assignment(typ, rep, kept), rubrics, criticality)
@@ -504,6 +505,21 @@ def _noncve_score_line(it: dict[str, Any]) -> list[str]:
     return lines
 
 
+_RATIONALE_CAP = 400  # one sentence; a runaway value is cut with a visible marker
+
+
+def _noncve_rationale_line(it: dict[str, Any]) -> list[str]:
+    raw = (it.get("category_rationale") or "").strip()
+    if not raw:  # NULL (pre-migration) or "" (vulnerability / not_relevant): omit
+        return []
+    if len(raw) > _RATIONALE_CAP:
+        raw = raw[:_RATIONALE_CAP].rstrip() + " ... (rationale truncated)"
+    # Labeled as the model's classification, never a quoted fact, so the analyst
+    # corrects it if it is wrong (memory: the analyst owns the business-use call).
+    return [f"- **Why this category (the model's reasoning, not a quote from the "
+            f"article, correct it if wrong):** {_clean(raw)}"]
+
+
 def _render_non_cve_card(it: dict[str, Any]) -> list[str]:
     label = _NONCVE_TYPE_LABEL.get(it["type"], it["type"])
     target = _clean(it["target"]) if it["target"] else "(no target named)"
@@ -511,6 +527,7 @@ def _render_non_cve_card(it: dict[str, Any]) -> list[str]:
     if it["target"] and not it["target_grounded"]:
         lines += ["_Target not verified against the article text; read the source._", ""]
     lines += _noncve_score_line(it)
+    lines += _noncve_rationale_line(it)
     n = len(it["sources"])
     if it.get("first_seen"):
         plural = "source" if n == 1 else "sources"
@@ -518,8 +535,9 @@ def _render_non_cve_card(it: dict[str, Any]) -> list[str]:
     for s in it["sources"]:
         lines.append(_noncve_source_line(s))
     if n > 1:
-        lines.append("- _The facts below and the role score are from the most recent "
-                     "source; the other sources may add detail, so read them too._")
+        lines.append("- _The facts below, the role score, and the category reasoning are "
+                     "from the most recent source; the other sources may add detail, so "
+                     "read them too._")
     lines.append("- **Facts**")
     by_kind: dict[str, list[dict[str, Any]]] = {}
     for fct in it["facts"]:

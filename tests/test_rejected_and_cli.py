@@ -94,7 +94,7 @@ def test_report_renders_non_cve_items_when_there_are_no_cves(tmp_path):
         published_iso="2026-12-05T00:00:00+00:00", summary="s", full_text=text,
         content_hash="h", kind="feed",
     )
-    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme", category="", data_sensitivity="",
+    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme", category="", data_sensitivity="", category_rationale="",
                facts=[StoryFact(kind=FactKind.DATA_EXPOSED, value="names", supporting_sentence=text)])
     db.save_triage(conn, aid, process_triage(t, text), content_hash="h", source="model")
     conn.close()
@@ -137,7 +137,7 @@ def _one_breach_db(tmp_path, name):
         content_hash="h", kind="feed",
     )
     t = Triage(type=ItemType.VENDOR_BREACH, target="Acme", category="Identity and access",
-               data_sensitivity="", facts=[StoryFact(kind=FactKind.DATA_EXPOSED, value="names", supporting_sentence=text)])
+               data_sensitivity="", category_rationale="", facts=[StoryFact(kind=FactKind.DATA_EXPOSED, value="names", supporting_sentence=text)])
     db.save_triage(conn, aid, process_triage(t, text), content_hash="h", source="model")
     conn.close()
     return dbpath

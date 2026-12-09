@@ -76,7 +76,7 @@ def _breach_triage():
         kind=FactKind.AFFECTED_COUNT, value="40 million records",
         supporting_sentence="A sentence that is nowhere in the article.",
     )
-    return Triage(type=ItemType.VENDOR_BREACH, target="Woolworths", category="", data_sensitivity="", facts=[good, bogus])
+    return Triage(type=ItemType.VENDOR_BREACH, target="Woolworths", category="", data_sensitivity="", category_rationale="", facts=[good, bogus])
 
 
 # ---- the worker ----
