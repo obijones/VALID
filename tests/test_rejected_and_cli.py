@@ -105,6 +105,11 @@ def test_report_renders_non_cve_items_when_there_are_no_cves(tmp_path):
     assert not db.latest_assessments(db.connect(str(dbpath)), None)  # no CVEs
     assert len(list(out.glob("*/non-cve.md"))) == 1
     assert len(list(out.glob("*/index.md"))) == 1
+    # assessments.json carries the non-CVE items even on a CVE-less day.
+    import json
+    d = json.loads(next(out.glob("*/assessments.json")).read_text())
+    assert d["cve_items"] == [] and len(d["non_cve_items"]) == 1
+    assert d["non_cve_items"][0]["item_type"] == "vendor_breach"
 
 
 def test_failed_sources_detects_a_broken_source(cfg, conn, client):

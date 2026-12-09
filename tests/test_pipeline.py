@@ -71,6 +71,12 @@ def test_report_rendering(cfg, conn, client, tmp_path):
     item = (out / "items" / f"{EDGE_CVE}.md").read_text()
     assert "Criticality assumes the affected product is deployed." in item
     assert "—" not in index + item                    # no em-dashes
+    # assessments.json carries the CVE assessments under cve_items, in index order.
+    import json
+    d = json.loads((out / "assessments.json").read_text())
+    ids = [a["cve_id"] for a in d["cve_items"]]
+    assert ids.index(EDGE_CVE) < ids.index(LIB_CVE)   # same sort as the index
+    assert d["non_cve_items"] == [] and d["non_cve_audit"] == []
 
 
 def test_scored_cve_is_not_rescored(cfg, conn, client):
