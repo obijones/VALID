@@ -10,16 +10,17 @@
 #
 # DETERMINISTIC-FIRST (the Sheet's "Guardrails" tab): the model assigns a
 # category with a short justification; the SCORE comes from these tables, in
-# code. The category assignment, and rendering the score, are a later change;
-# this file with its loader and pure scorer is the scoring foundation only.
+# code (category assignment and score rendering shipped in PRs #34 and #35).
 #
-# PROVENANCE OF THE NUMBERS. Only two things here are owner-set: the ten Product
+# PROVENANCE OF THE NUMBERS. The scale anchors are owner-set: the ten Product
 # category rows, referenced from criticality.yaml by name and NOT copied (so the
 # 77-pair classifier gold set is never touched), and the three "Other item
 # types" anchors from the Sheet (vendor role high to low, campaign targets,
-# social engineering functions). Every other number is a PROPOSAL, anchored to
-# the 1 to 10 Criticality scale with a comment, for the analyst to confirm or
-# change. Referenced category names must be spelled exactly as in
+# social engineering functions). Every other number was first proposed here,
+# anchored to the 1 to 10 Criticality scale with a comment. The owner confirmed
+# all of these numbers as-is on 2026-12-09, and they are now recorded on the
+# Sheet's "Other item types" tab; change a number here and on the Sheet
+# together. Referenced category names must be spelled exactly as in
 # criticality.yaml; the loader fails on a name collision.
 
 # Shown next to every non-CVE role score (the "Other item types" Guardrail
@@ -50,8 +51,8 @@ vendor_breach:
       score: 3
 
   # DATA axis: sensitivity of the data exposed. Poles set by the owner (regulated
-  # personal data at scale is high, no personal data is low); the middle is
-  # proposed.
+  # personal data at scale is high, no personal data is low); the middle (6) was
+  # confirmed with them on 2026-12-09.
   data_sensitivity:
     - name: Regulated, financial, health, or mass-scale personal data
       examples: government identifiers, financial or payment data, health records, or personal data of millions
@@ -70,7 +71,8 @@ malware_campaign:
   # Owner decision (2026-12-08): its own target table, because campaigns target
   # things the product-role table does not cover (end users, developer
   # ecosystems, operational technology, individuals). Scored on WHAT the campaign
-  # targets, not on how many victims. Rows and scores proposed.
+  # targets, not on how many victims. Rows and scores confirmed by the owner
+  # 2026-12-09.
   targets:
     - name: Critical infrastructure or operational technology
       examples: water, wastewater, energy, industrial control systems, programmable logic controllers
@@ -91,8 +93,8 @@ malware_campaign:
 social_engineering:
   # Owner decision (2026-12-08): encode ONLY the three anchors the Sheet states;
   # anything else is unclassified and flagged for the analyst. Expand from real
-  # items later. The two high anchors share one row; the scores (9, 3) are
-  # proposed for the Sheet's "high" and "low".
+  # items later. The two high anchors share one row; the scores (9, 3) map to the
+  # Sheet's "high" and "low", confirmed by the owner 2026-12-09.
   functions:
     - name: High-privilege business functions
       examples: help desk password resets, finance payment approvals
