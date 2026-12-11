@@ -218,7 +218,8 @@ match as whole words, so `nas` does not match `nasdaq`.
 RSS or Atom: add an entry to `config/sources.yaml` with `type: rss`. Confirm the
 feed URL is a live RSS or Atom feed first, then set `enabled: true`. The shipped
 feeds are BleepingComputer, The Hacker News, GBHackers, Dark Reading, CISA
-advisories, and FBI IC3 public service announcements. A feed whose article pages
+advisories, and Federal Bureau of Investigation (FBI) Internet Crime Complaint
+Center (IC3) public service announcements. A feed whose article pages
 block automated fetches (Dark Reading returns HTTP 403) is kept with
 `fetch_full_text: false` so the RSS summary is used instead.
 
