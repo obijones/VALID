@@ -66,6 +66,7 @@ class ClaimField(str, Enum):
     INITIAL_ACCESS = "initial_access"
     PREREQUISITE = "prerequisite"
     CHAINED_WITH = "chained_with"
+    FIX_RELATIONSHIP = "fix_relationship"
     IMPACT = "impact"
     CVE_ID = "cve_id"
     OTHER = "other"
@@ -247,6 +248,37 @@ def _tokens(text: str) -> set[str]:
     return set(_TOKEN.findall(normalize(text)))
 
 
+# A fix_relationship claim asserts one CVE is in the other's fix lineage (an
+# incomplete or partial fix, a follow-up or completion, a bypass or regression, a
+# variant, or a supersedence). Grounding proves the quote is real and both CVEs
+# are linked, but not that the sentence states a lineage: "also fixed CVE-B in the
+# same component as CVE-A" would pass. This gate requires a lineage cue in the
+# supporting sentence, so a mere co-mention on a patch roundup is sent to the
+# audit list instead of surfaced as a relationship. It is the same shape as the
+# value_contradicts gate on the two action fields: a field-specific guard the
+# generic grounding rules cannot express.
+_LINEAGE_CUE = re.compile(
+    r"\b("
+    r"incomplete(ly)?|partial(ly)?|insufficient|"
+    r"bypass(es|ed|ing)?|regress(ion|es|ed)?|circumvent(s|ed)?|"
+    r"variant|follow[- ]?up|follow[- ]?on|re-?patch(es|ed)?|re-?fix(es|ed)?|"
+    r"supersed(e|es|ed)|supplant(s|ed)?|replaces|completes|complete(s|d)? the (fix|patch)|"
+    r"earlier (fix|patch|update|cve)|previous (fix|patch|update|cve)|original (fix|patch|cve)|"
+    r"same (flaw|bug|vulnerability|root cause|issue)|related (fix|patch|cve|flaw|vulnerability)|"
+    r"out[- ]of[- ]band"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def fix_relationship_grounded(claim: Claim) -> bool:
+    """A fix_relationship claim needs a lineage cue in its supporting sentence
+    (see _LINEAGE_CUE); other fields are unaffected."""
+    if claim.field is not ClaimField.FIX_RELATIONSHIP:
+        return True
+    return bool(_LINEAGE_CUE.search(claim.supporting_sentence))
+
+
 def value_contradicts(claim: Claim) -> bool:
     """For the two fields an analyst acts on (exploitation and patch status),
     catch the one dangerous inversion: the sentence negates ("was not exploited")
@@ -398,6 +430,8 @@ def _drop_reason(claim: Claim, article_text: str, article_cve_ids: set[str]) -> 
         return "attribution_ungrounded"
     if not cve_verified(claim, article_cve_ids):
         return "cve_unverified"
+    if not fix_relationship_grounded(claim):
+        return "no_lineage_cue"
     if claim.label is ClaimLabel.SPECULATION:
         return "speculation"
     return None
