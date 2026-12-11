@@ -189,7 +189,7 @@ Data lives in `data/valid.db` (SQLite). Delete it to start over.
 
 Tiers (first match wins, set in `carver_rubric.yaml`):
 
-1. **Act now**: KEV listed and Criticality 8 or higher
+1. **Act now**: KEV listed, and either Criticality 8 or higher or Effect 9 or higher
 2. **Prioritize**: KEV listed, or total 42 or higher
 3. **Routine**: total 30 or higher
 4. **Awareness**: everything else
