@@ -154,8 +154,12 @@ def test_articles_needing_triage_selects_only_untriaged_non_cve_in_window(conn):
     a1 = _article(conn, url="https://news1/a1", ch="c1")
     # a CVE article: never selected (the CVE pipeline owns it).
     _article(conn, url="https://news1/a2", ch="c2", cves=["CVE-2026-0001"])
-    # a non-CVE article outside the window: not selected.
-    _article(conn, url="https://news1/a3", ch="c3", published_iso="2026-11-01T00:00:00")
+    # a non-CVE article outside the window, already triaged at its current hash:
+    # not selected (the window applies to settled articles). A never-triaged old
+    # article would be selected instead, so one left behind is not stranded; that
+    # bypass is covered in test_claim_extract.
+    a3 = _article(conn, url="https://news1/a3", ch="c3", published_iso="2026-11-01T00:00:00")
+    db.record_triage_incomplete(conn, a3, content_hash="c3", status="ok", source="model")
     conn.commit()
     since = "2026-12-01T00:00:00"
     ids = [r["id"] for r in db.articles_needing_triage(conn, since, limit=50)]

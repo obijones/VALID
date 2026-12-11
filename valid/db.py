@@ -1073,13 +1073,31 @@ def articles_needing_claims(
     """Articles that should be sent for claim extraction this run: those linked
     to an in-window CVE that has been scored (so rejected and not-yet-scored CVEs
     are excluded), minus any already extracted at their current content hash with
-    a non-retryable outcome. Newest first, capped at `limit` to bound spend."""
+    a non-retryable outcome. Newest first, capped at `limit` to bound spend.
+
+    The activity window never strands an article that has no successful
+    extraction of any version yet: such an article qualifies whatever its CVE's
+    activity date. Without this, an article left unprocessed by one run (the cap,
+    newest-first, or a budget halt) could never be picked up by a later daily run,
+    because the window would by then exclude its older activity date. An article
+    re-fetched with changed content after a prior non-retryable extraction still
+    respects the window, so an old, long-settled page is not re-extracted forever.
+    The `limit` still bounds a run, so a backlog is worked off newest-first over
+    successive runs rather than all at once."""
     placeholders = ",".join("?" for _ in RETRYABLE_EXTRACTION)
     params: list[Any] = []
     window = ""
     if since:
-        window = "AND COALESCE(i.last_activity, i.first_seen) >= ?"
+        window = f"""AND (
+                COALESCE(i.last_activity, i.first_seen) >= ?
+                OR NOT EXISTS (
+                  SELECT 1 FROM article_extractions e2
+                  WHERE e2.article_id = a.id
+                    AND e2.status NOT IN ({placeholders})
+                )
+              )"""
         params.append(since)
+        params += list(RETRYABLE_EXTRACTION)
     params += list(RETRYABLE_EXTRACTION)
     params.append(int(limit))
     return conn.execute(
@@ -1308,13 +1326,29 @@ def articles_needing_triage(
     These are the non-CVE items a later stage sends to the model. A 'budget' or
     'unavailable' row is retryable, so the article comes back next run; an 'ok' or
     'review' row does not. Newest first, capped to bound spend. In-window is by
-    published_iso (articles carry no last_activity of their own)."""
+    published_iso (articles carry no last_activity of their own).
+
+    As with articles_needing_claims, the window never strands an article that has
+    no successful triage of any version yet: such an article qualifies whatever
+    its published date, so one left unprocessed by an earlier run (the cap,
+    newest-first, or a budget halt) is still picked up later instead of being
+    excluded forever once its date falls outside the window. A re-fetched, changed
+    article that was already triaged still respects the window. The `limit` still
+    bounds a run, so a backlog is worked off newest-first over successive runs."""
     placeholders = ",".join("?" for _ in RETRYABLE_EXTRACTION)
     params: list[Any] = list(RETRYABLE_EXTRACTION)
     window = ""
     if since:
-        window = "AND a.published_iso >= ?"
+        window = f"""AND (
+                a.published_iso >= ?
+                OR NOT EXISTS (
+                  SELECT 1 FROM article_triage t2
+                  WHERE t2.article_id = a.id
+                    AND t2.status NOT IN ({placeholders})
+                )
+              )"""
         params.append(since)
+        params += list(RETRYABLE_EXTRACTION)
     params.append(int(limit))
     return conn.execute(
         f"""SELECT a.* FROM articles a
