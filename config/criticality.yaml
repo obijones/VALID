@@ -108,10 +108,13 @@ categories:
       - catalyst
       - mikrotik
       - routeros
-      # Microsoft Internet Information Services: an internet-facing web server.
-      # Owner decision (2026-12-10): scored as edge/perimeter infrastructure, not a
-      # web application host, because an exposed IIS instance is perimeter-facing,
-      # so an actively-exploited IIS CVE can reach "Act now" on criticality.
+    # Microsoft Internet Information Services: an internet-facing web server.
+    # Owner decision (2026-12-10): scored as edge/perimeter infrastructure, not a
+    # web application host, because an exposed IIS instance is perimeter-facing,
+    # so an actively-exploited IIS CVE can reach "Act now" on criticality.
+    # Strong-text-only: match the product name, never a passing description
+    # mention, so a web app that merely runs on IIS is not pulled into edge.
+    strong_only_keywords:
       - iis
       - internet information services
 
@@ -259,7 +262,9 @@ categories:
       - umbraco
       - silverstripe
       - concrete5
-      # ASP.NET: Microsoft's web application framework (the web layer of .NET).
+    # ASP.NET: Microsoft's web application framework (the web layer of .NET).
+    # Strong-text-only: match the product name, not a passing description mention.
+    strong_only_keywords:
       - asp.net
 
   - name: Operating systems and browsers
@@ -306,8 +311,10 @@ categories:
       - apache commons
       - pear
       - yii
-      # Microsoft .NET Framework: a general application runtime/framework. The web
-      # layer (ASP.NET) is scored under web applications; IIS under edge.
+    # Microsoft .NET Framework: a general application runtime/framework. The web
+    # layer (ASP.NET) is scored under web applications; IIS under edge.
+    # Strong-text-only: match the product name, not a passing description mention.
+    strong_only_keywords:
       - .net framework
 
   - name: Desktop and consumer software

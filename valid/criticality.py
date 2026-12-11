@@ -86,6 +86,14 @@ def classify(
                 hit = True
             if hit:
                 matched.append(kw)
+        # Strong-text-only keywords match the vendor/product names (KEV, NVD CPE),
+        # never the free-text description. Used where a product name is a reliable
+        # signal but a passing description mention is not: an app that merely runs
+        # on IIS, or names .NET, must not be pulled into that product's category.
+        for kw in cat.get("strong_only_keywords", []):
+            if _kw_pattern(kw).search(strong):
+                weight += 2
+                matched.append(kw)
         if weight == 0:
             continue
         crit = point_score(cat["criticality_low"], cat["criticality_high"], point)

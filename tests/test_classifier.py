@@ -90,3 +90,19 @@ def test_microsoft_dotnet_aspnet_iis_classification(cfg):
     # The '.net framework' keyword must not swallow modern '.NET' CVEs it does not
     # cover: a bare '.NET 8' product is a known gap, left unclassified on purpose.
     assert cat(".NET 8") is None
+
+
+def test_iis_aspnet_dotnet_are_strong_text_only(cfg):
+    # These keywords match the product name but NOT a passing description mention,
+    # so a web app that merely runs on IIS (e.g. Cityworks, a KEV entry whose
+    # description names IIS) is not over-escalated into edge/perimeter.
+    def classify_desc(product: str, desc: str):
+        return classify("CVE-0000-0000", cfg.criticality, ["Trimble", product], desc)
+
+    runs_on_iis = ("A deserialization vulnerability in Cityworks allows an attacker "
+                   "to execute code on the Microsoft Internet Information Services (IIS) "
+                   "web server. ASP.NET is used for the .NET Framework based UI.")
+    res = classify_desc("Cityworks", runs_on_iis)
+    assert res.category is None, f"description mention must not classify, got {res.category!r}"
+    # But a product named for IIS still classifies (the strong match still fires).
+    assert classify("x", cfg.criticality, ["Microsoft", "IIS"], runs_on_iis).category == "Edge and perimeter"
