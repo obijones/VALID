@@ -65,8 +65,25 @@ def test_classify_unclassified_and_override(cfg):
 
 def test_tiers(cfg):
     r = cfg.rubric
-    assert assign_tier(r, kev_listed=True, criticality=9, total=40)["name"] == "Act now"
-    assert assign_tier(r, kev_listed=True, criticality=5, total=35)["name"] == "Prioritize"
-    assert assign_tier(r, kev_listed=False, criticality=9, total=44)["name"] == "Prioritize"
-    assert assign_tier(r, kev_listed=False, criticality=6, total=33)["name"] == "Routine"
-    assert assign_tier(r, kev_listed=False, criticality=3, total=20)["name"] == "Awareness"
+    # KEV + high-criticality product: Act now (the original branch).
+    assert assign_tier(r, kev_listed=True, criticality=9, effect=5, total=40)["name"] == "Act now"
+    # KEV + lower-criticality but high impact: Act now (the added branch).
+    t = assign_tier(r, kev_listed=True, criticality=6, effect=9, total=45)
+    assert t["name"] == "Act now" and "Effect 9 >= 9" in t["evidence"]
+    # KEV, lower criticality AND low impact: stays Prioritize.
+    assert assign_tier(r, kev_listed=True, criticality=5, effect=5, total=35)["name"] == "Prioritize"
+    # High impact but NOT exploited: the impact branch needs KEV, so Prioritize/Routine only.
+    assert assign_tier(r, kev_listed=False, criticality=6, effect=10, total=44)["name"] == "Prioritize"
+    assert assign_tier(r, kev_listed=False, criticality=9, effect=5, total=44)["name"] == "Prioritize"
+    assert assign_tier(r, kev_listed=False, criticality=6, effect=5, total=33)["name"] == "Routine"
+    assert assign_tier(r, kev_listed=False, criticality=3, effect=2, total=20)["name"] == "Awareness"
+
+
+def test_rubric_rejects_unknown_tier_condition_key(cfg):
+    import pytest
+    from valid.config import validate_rubric, ConfigError
+    bad = {"tiers": [{"name": "Act now", "when": {"kev_listed": True, "min_efect": 9}}]}
+    with pytest.raises(ConfigError, match="unknown key"):
+        validate_rubric(bad)
+    # The shipped rubric validates.
+    validate_rubric(cfg.rubric)

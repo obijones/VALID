@@ -65,12 +65,28 @@ recognizability:
   public_exploit_reference_bonus: 1
 
 # Tiers are checked top down; the first match wins.
+#
+# Condition keys (validated at config load; an unknown or misspelled key is
+# rejected rather than silently ignored): kev_listed (bool), min_criticality,
+# min_effect, min_total. A `when` block requires every key; a `when_any` list
+# matches if any one of its blocks fully matches.
 tiers:
   - name: Act now
-    meaning: Confirmed exploitation of a high-criticality product
-    when:
-      kev_listed: true
-      min_criticality: 8
+    meaning: Confirmed exploitation of a high-criticality product or high-impact vulnerability
+    # Owner decision (2026-12-10): confirmed exploitation (KEV) of EITHER a
+    # high-criticality product (the original rule) OR a high-impact vulnerability
+    # reaches "Act now", regardless of product category. min_effect 9 means the
+    # Effect dimension (CVSS confidentiality/integrity/availability impact, plus
+    # scope and ransomware bonuses) is severe; it needs a real CVSS vector (the
+    # no-CVSS default is 5), so a CVE with no impact data cannot reach this tier
+    # on impact alone. This lifts actively-exploited, high-impact CVEs on
+    # lower-criticality categories (developer libraries, web servers) out of
+    # Prioritize, the gap the .NET Framework / IIS use case exposed.
+    when_any:
+      - kev_listed: true
+        min_criticality: 8
+      - kev_listed: true
+        min_effect: 9
   - name: Prioritize
     meaning: Confirmed exploitation of a lower-criticality product, or a high total
     when_any:

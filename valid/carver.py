@@ -222,25 +222,53 @@ def score_recognizability(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore
 
 # ---- tiers ----
 
-def _condition_met(cond: dict[str, Any], kev_listed: bool, criticality: int, total: int) -> bool:
+def _condition_met(
+    cond: dict[str, Any], kev_listed: bool, criticality: int, effect: int, total: int
+) -> bool:
     if "kev_listed" in cond and bool(cond["kev_listed"]) != kev_listed:
         return False
     if "min_criticality" in cond and criticality < cond["min_criticality"]:
+        return False
+    if "min_effect" in cond and effect < cond["min_effect"]:
         return False
     if "min_total" in cond and total < cond["min_total"]:
         return False
     return True
 
 
-def assign_tier(rubric: dict[str, Any], kev_listed: bool, criticality: int, total: int) -> dict[str, str]:
+def _condition_reason(
+    cond: dict[str, Any], criticality: int, effect: int, total: int
+) -> str:
+    """Spell out why a matched condition fired, with the actual scores, so the
+    tier carries its own rule like every dimension does."""
+    parts = []
+    if cond.get("kev_listed"):
+        parts.append("confirmed exploitation (KEV-listed)")
+    if "min_criticality" in cond:
+        parts.append(f"Criticality {criticality} >= {cond['min_criticality']}")
+    if "min_effect" in cond:
+        parts.append(f"Effect {effect} >= {cond['min_effect']}")
+    if "min_total" in cond:
+        parts.append(f"total {total} >= {cond['min_total']}")
+    return " and ".join(parts) if parts else "default (no higher tier matched)"
+
+
+def assign_tier(
+    rubric: dict[str, Any], kev_listed: bool, criticality: int, effect: int, total: int
+) -> dict[str, str]:
     for tier in rubric["tiers"]:
-        if "when_any" in tier:
-            ok = any(_condition_met(c, kev_listed, criticality, total) for c in tier["when_any"])
-        else:
-            ok = _condition_met(tier.get("when") or {}, kev_listed, criticality, total)
-        if ok:
-            return {"name": tier["name"], "meaning": tier.get("meaning", "")}
-    return {"name": "Awareness", "meaning": ""}
+        conds = tier["when_any"] if "when_any" in tier else [tier.get("when") or {}]
+        matched = next(
+            (c for c in conds if _condition_met(c, kev_listed, criticality, effect, total)),
+            None,
+        )
+        if matched is not None:
+            return {
+                "name": tier["name"],
+                "meaning": tier.get("meaning", ""),
+                "evidence": _condition_reason(matched, criticality, effect, total),
+            }
+    return {"name": "Awareness", "meaning": "", "evidence": "default (no higher tier matched)"}
 
 
 def score_item(inp: Inputs, rubric: dict[str, Any]) -> dict[str, Any]:
@@ -253,7 +281,9 @@ def score_item(inp: Inputs, rubric: dict[str, Any]) -> dict[str, Any]:
         score_recognizability(inp, rubric),
     ]
     total = sum(d.score for d in dims)
-    tier = assign_tier(rubric, inp.kev_listed, dims[0].score, total)
+    # dims: Criticality, Accessibility, Recuperability, Vulnerability, Effect,
+    # Recognizability. The tier reads Criticality (0) and Effect (4).
+    tier = assign_tier(rubric, inp.kev_listed, dims[0].score, dims[4].score, total)
     flags = []
     if inp.classification.flagged:
         flags.append("Product category not recognized; Criticality uses the default")
@@ -290,6 +320,7 @@ def score_item(inp: Inputs, rubric: dict[str, Any]) -> dict[str, Any]:
         "max_total": 60,
         "tier": tier["name"],
         "tier_meaning": tier["meaning"],
+        "tier_evidence": tier["evidence"],
         "dimensions": [d.to_dict() for d in dims],
         "classification": inp.classification.to_dict(),
         "flags": flags,
