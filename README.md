@@ -32,7 +32,8 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
   (`config/criticality.yaml`), then applies `config/carver_rubric.yaml`.
   Every dimension records its score, the rule that fired, the evidence, and a
   confidence level. Each CVE is scored once, when first seen; later runs leave
-  an existing assessment unchanged and only score CVEs not yet assessed.
+  an existing assessment unchanged and only score CVEs not yet assessed (unless
+  you re-score with `valid score --rescore`).
 - **follow** (optional, off by default): fetches the primary sources an
   in-window scored CVE's reporting points to. Candidates are the allowlisted
   outbound links captured from feed articles plus the allowlisted NVD references
@@ -208,7 +209,8 @@ overrides:
 
 An override applies the next time a CVE is scored. Because each CVE is scored
 once, add overrides before an item is first scored; an override added after a
-CVE was already scored does not change its stored assessment.
+CVE was already scored does not change its stored assessment unless you re-score
+it (`valid score --rescore`).
 
 Adding keywords to a category fixes the same product for future CVEs. Keywords
 match as whole words, so `nas` does not match `nasdaq`.
