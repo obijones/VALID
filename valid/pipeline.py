@@ -138,17 +138,26 @@ def facts_for(conn: sqlite3.Connection, inp: Inputs, cfg: Config) -> dict[str, A
     }
 
 
-def run_scoring(conn: sqlite3.Connection, cfg: Config, cve_ids: list[str]) -> list[dict[str, Any]]:
+def run_scoring(
+    conn: sqlite3.Connection, cfg: Config, cve_ids: list[str], rescore: bool = False
+) -> list[dict[str, Any]]:
     scored_at = db.utcnow(precise=True)
     out = []
     for cve in cve_ids:
         # Owner decision: a CVE is scored once, when it is first seen, and is not
         # re-scored on later runs, even if its evidence changes. (A future
         # reviewed/triaged flag in the planned GUI will gate whether new articles
-        # about an already-handled CVE or product are surfaced at all.) An
-        # explicit operator re-score path would skip this guard, which is why the
-        # change-tracking block below is kept rather than removed.
-        if db.has_assessment(conn, cve):
+        # about an already-handled CVE or product are surfaced at all.) The
+        # explicit operator re-score path (`valid score --rescore`) skips this
+        # guard, which is why the change-tracking block below is kept rather than
+        # removed: a re-score records the prior assessment as `previous` and bumps
+        # item activity only when the total or tier actually changed. A re-score
+        # rebuilds EVERY dimension from the NVD, EPSS and KEV data already STORED
+        # for the CVE, not only the classification, so it overrides "scored once"
+        # for all stored evidence. It does not re-fetch NVD (enrichment skips a
+        # CVE that already has a record), so a newer NVD CPE is not picked up by a
+        # re-score alone.
+        if not rescore and db.has_assessment(conn, cve):
             continue
         inp = build_inputs(conn, cfg, cve)
         # A CVE the NVD withdrew is not a real vulnerability. Skip it unless KEV

@@ -57,7 +57,7 @@ categories:
       - identity provider
 
   - name: Edge and perimeter
-    examples: Virtual private network (VPN) gateways, firewalls, email gateways, managed file transfer
+    examples: Virtual private network (VPN) gateways, firewalls, email gateways, managed file transfer, internet-facing web servers (Microsoft Internet Information Services)
     criticality_low: 9
     criticality_high: 9
     recognizability: 9
@@ -108,6 +108,15 @@ categories:
       - catalyst
       - mikrotik
       - routeros
+    # Microsoft Internet Information Services: an internet-facing web server.
+    # Owner decision (2026-12-10): scored as edge/perimeter infrastructure, not a
+    # web application host, because an exposed IIS instance is perimeter-facing,
+    # so an actively-exploited IIS CVE can reach "Act now" on criticality.
+    # Strong-text-only: match the product name, never a passing description
+    # mention, so a web app that merely runs on IIS is not pulled into edge.
+    strong_only_keywords:
+      - iis
+      - internet information services
 
   - name: Remote management and orchestration
     examples: Remote monitoring and management tools, hypervisor management, backup consoles
@@ -222,7 +231,7 @@ categories:
       - readynas
 
   - name: Web applications and content management systems
-    examples: WordPress, Drupal, Adobe Experience Manager, GeoServer
+    examples: WordPress, Drupal, Adobe Experience Manager, GeoServer, ASP.NET
     # Role sits between developer libraries and components (5 to 7) and
     # collaboration and messaging servers (7): a content management system or web
     # application host runs business or public web services, a moderate role when
@@ -253,6 +262,10 @@ categories:
       - umbraco
       - silverstripe
       - concrete5
+    # ASP.NET: Microsoft's web application framework (the web layer of .NET).
+    # Strong-text-only: match the product name, not a passing description mention.
+    strong_only_keywords:
+      - asp.net
 
   - name: Operating systems and browsers
     examples: Windows, Linux kernel, Chrome
@@ -275,7 +288,7 @@ categories:
       - microsoft edge
 
   - name: Developer libraries and components
-    examples: Logging libraries, parsers
+    examples: Logging libraries, parsers, .NET Framework
     criticality_low: 5
     criticality_high: 7
     recognizability: 3
@@ -298,6 +311,11 @@ categories:
       - apache commons
       - pear
       - yii
+    # Microsoft .NET Framework: a general application runtime/framework. The web
+    # layer (ASP.NET) is scored under web applications; IIS under edge.
+    # Strong-text-only: match the product name, not a passing description mention.
+    strong_only_keywords:
+      - .net framework
 
   - name: Desktop and consumer software
     examples: Media players, utilities
