@@ -185,6 +185,87 @@ def test_articles_needing_claims_selection(conn):
     assert [r["id"] for r in db.articles_needing_claims(conn, None, 50)] == [aid]
 
 
+def _assess_at(conn, cve, when):
+    # Like _assess but with an explicit (old) activity date, so a window excludes it.
+    conn.execute(
+        "INSERT INTO items (cve_id, first_seen, origins, last_activity) VALUES (?,?,?,?)",
+        (cve, when, '["testfeed"]', when),
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO assessments (cve_id, scored_at, total, tier, data_json) "
+        "VALUES (?,?,?,?,?)",
+        (cve, db.utcnow(precise=True), 40, "Prioritize", "{}"),
+    )
+    conn.commit()
+
+
+def test_needing_claims_window_never_strands_unextracted(conn):
+    # The window filters on the CVE's activity date. A never-extracted article
+    # whose CVE activity predates the window must still be selected, or an article
+    # one run left behind (cap, newest-first, or a budget halt) is stranded forever.
+    OLD = "2026-11-01T00:00:00+00:00"
+    SINCE = "2026-12-10T00:00:00+00:00"  # a daily-run window; OLD is well before it
+    cve = "CVE-2026-82000"
+    _assess_at(conn, cve, OLD)
+    aid = _article(conn, "https://x/old", [cve], content_hash="v1")
+
+    # Never extracted, activity before the window: selected anyway.
+    assert [r["id"] for r in db.articles_needing_claims(conn, SINCE, 50)] == [aid]
+    # A retryable (budget) outcome still counts as not-yet-done: still selected.
+    db.record_extraction(conn, aid, content_hash="v1", model="m", status="budget")
+    assert [r["id"] for r in db.articles_needing_claims(conn, SINCE, 50)] == [aid]
+    # A deterministic failure (refusal) at the current hash is a final outcome:
+    # the window now applies, and the old article drops out (no infinite retry).
+    db.record_extraction(conn, aid, content_hash="v1", model="m", status="refusal")
+    assert db.articles_needing_claims(conn, SINCE, 50) == []
+    # Content changes (re-fetch) after that final outcome: the article was already
+    # processed once, so the window applies and an old, long-settled page is NOT
+    # re-extracted forever. (Intentional: the bypass is only for never-done ones.)
+    conn.execute("UPDATE articles SET content_hash='v2' WHERE id=?", (aid,))
+    conn.commit()
+    assert db.articles_needing_claims(conn, SINCE, 50) == []
+
+
+def test_needing_claims_window_still_selects_in_window(conn):
+    # A fresh, in-window article is selected as before; the window still works.
+    cve = "CVE-2026-82001"
+    _assess(conn, cve)  # activity = now, inside the window
+    aid = _article(conn, "https://x/fresh", [cve], content_hash="v1")
+    SINCE = "2026-12-10T00:00:00+00:00"
+    assert [r["id"] for r in db.articles_needing_claims(conn, SINCE, 50)] == [aid]
+
+
+def test_needing_claims_limit_bounds_stranded_backlog(conn):
+    # Two never-extracted old articles; the cap still bounds a single run, so a
+    # backlog is worked off over runs rather than all at once.
+    OLD = "2026-11-01T00:00:00+00:00"
+    SINCE = "2026-12-10T00:00:00+00:00"
+    for i in range(2):
+        cve = f"CVE-2026-8201{i}"
+        _assess_at(conn, cve, OLD)
+        _article(conn, f"https://x/old{i}", [cve], content_hash="v1")
+    assert len(db.articles_needing_claims(conn, SINCE, 1)) == 1
+
+
+def test_needing_triage_window_never_strands_untriaged(conn):
+    # Triage windows on published_iso and has the same gap; a never-triaged
+    # non-CVE feed article from before the window must still be selected.
+    OLD = "2026-11-01T00:00:00+00:00"
+    SINCE = "2026-12-10T00:00:00+00:00"
+    aid = db.insert_article(
+        conn, source_id="testfeed", url="https://x/triage-old", title="t",
+        published="raw", published_iso=OLD, summary="s", full_text="x",
+        content_hash="v1",
+    )
+    assert [r["id"] for r in db.articles_needing_triage(conn, SINCE, 50)] == [aid]
+    # Retryable: still selected.
+    db.record_triage_incomplete(conn, aid, content_hash="v1", status="budget", source="model")
+    assert [r["id"] for r in db.articles_needing_triage(conn, SINCE, 50)] == [aid]
+    # Final outcome at the current hash: the window applies, old article drops out.
+    db.record_triage_incomplete(conn, aid, content_hash="v1", status="ok", source="model")
+    assert db.articles_needing_triage(conn, SINCE, 50) == []
+
+
 def test_unassessed_cve_article_is_not_selected(conn):
     # An article whose only CVE has no assessment (rejected, or not yet scored).
     _article(conn, "https://x/noassess", ["CVE-2026-81999"])

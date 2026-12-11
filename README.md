@@ -46,7 +46,9 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
   Configured in `config/primary_sources.yaml` (`enabled`, allowlist, per-run
   fetch cap); ships `enabled: false`.
 - **claims** (optional, uses Claude): extracts atomic claims from each in-window
-  article, then keeps only those the code can ground: the supporting sentence
+  article (plus any earlier article a prior run never extracted, so one left
+  behind by the per-run cap or a budget halt is not stranded past the window),
+  then keeps only those the code can ground: the supporting sentence
   must match the article verbatim, and CVE ids, versions and numbers must check
   out. Dropped claims are kept for audit. Enabled in `config/llm.yaml`
   (`claims.enabled`); it spends API credit (about 1.8 cents an article, so
@@ -57,7 +59,8 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
   to already-stored claims with no model call (and no cost), so a filter change
   takes effect without re-extracting.
 - **triage** (optional, uses Claude): classifies each in-window article that has
-  no linked CVE (a vendor breach, a malware campaign, a social engineering
+  no linked CVE (plus any earlier such article a prior run never triaged, so it is
+  not stranded past the window) (a vendor breach, a malware campaign, a social engineering
   tactic, a vulnerability with no CVE identifier yet, or not a security item at
   all) and extracts a grounded fact sheet for the analyst, on Claude Haiku. As
   with claims, the model only proposes; the code keeps only the facts whose
