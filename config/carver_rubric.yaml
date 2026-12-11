@@ -88,7 +88,7 @@ tiers:
       - kev_listed: true
         min_effect: 9
   - name: Prioritize
-    meaning: Confirmed exploitation of a lower-criticality product, or a high total
+    meaning: Confirmed exploitation of a lower-criticality, lower-impact product, or a high total
     when_any:
       - kev_listed: true
       - min_total: 42
