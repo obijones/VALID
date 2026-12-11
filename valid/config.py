@@ -70,6 +70,40 @@ def validate_sources(data: dict[str, Any]) -> None:
             )
 
 
+_TIER_CONDITION_KEYS = {"kev_listed", "min_criticality", "min_effect", "min_total"}
+
+
+def validate_rubric(data: dict[str, Any]) -> None:
+    """Validate the CARVER tier rules. An unknown or misspelled condition key
+    (`min_efect` for `min_effect`, say) is rejected here: otherwise
+    `_condition_met` would silently ignore it, so `{kev_listed: true, min_efect: 9}`
+    would collapse to `{kev_listed: true}` and send every KEV item to the top tier."""
+    tiers = data.get("tiers")
+    if not isinstance(tiers, list) or not tiers:
+        raise ConfigError("carver_rubric.yaml needs a non-empty 'tiers' list")
+    for tier in tiers:
+        name = tier.get("name")
+        if not name:
+            raise ConfigError("carver_rubric.yaml has a tier with no name")
+        if "when" in tier and "when_any" in tier:
+            raise ConfigError(f"Tier '{name}' has both 'when' and 'when_any'; use one")
+        conds = tier["when_any"] if "when_any" in tier else [tier.get("when") or {}]
+        if "when_any" in tier and not isinstance(tier["when_any"], list):
+            raise ConfigError(f"Tier '{name}' when_any must be a list of conditions")
+        for cond in conds:
+            if not isinstance(cond, dict):
+                raise ConfigError(f"Tier '{name}' has a non-mapping condition")
+            unknown = set(cond) - _TIER_CONDITION_KEYS
+            if unknown:
+                raise ConfigError(
+                    f"Tier '{name}' condition has unknown key(s) {sorted(unknown)}. "
+                    f"Known keys: {sorted(_TIER_CONDITION_KEYS)}"
+                )
+            for key in ("min_criticality", "min_effect", "min_total"):
+                if key in cond and not isinstance(cond[key], int):
+                    raise ConfigError(f"Tier '{name}' {key} must be an integer")
+
+
 def validate_criticality(data: dict[str, Any]) -> None:
     if data.get("score_point", "mid") not in {"low", "mid", "high"}:
         raise ConfigError("criticality.yaml score_point must be low, mid, or high")
@@ -176,4 +210,5 @@ def load_config(config_dir: str | Path = "config") -> Config:
     rubric = _load_yaml(config_dir / "carver_rubric.yaml")
     validate_sources(sources)
     validate_criticality(criticality)
+    validate_rubric(rubric)
     return Config(sources=sources, criticality=criticality, rubric=rubric, config_dir=config_dir)

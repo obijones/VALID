@@ -725,6 +725,7 @@ def render_item(a: dict[str, Any]) -> str:
     lines = [f"# {a['cve_id']}: {f['title']}", ""]
     lines += [
         f"**Tier:** {a['tier']} ({a['tier_meaning']})  ",
+        *([f"**Tier basis:** {a['tier_evidence']}  "] if a.get("tier_evidence") else []),
         f"**CARVER total:** {a['total']} of {a['max_total']}  ",
         f"**Scored:** {a['scored_at']} ({_change(a)})",
         "",
