@@ -152,8 +152,11 @@ def run_scoring(
         # guard, which is why the change-tracking block below is kept rather than
         # removed: a re-score records the prior assessment as `previous` and bumps
         # item activity only when the total or tier actually changed. A re-score
-        # rebuilds EVERY dimension from current NVD, EPSS and KEV data, not only
-        # the classification, so it overrides "scored once" for all evidence.
+        # rebuilds EVERY dimension from the NVD, EPSS and KEV data already STORED
+        # for the CVE, not only the classification, so it overrides "scored once"
+        # for all stored evidence. It does not re-fetch NVD (enrichment skips a
+        # CVE that already has a record), so a newer NVD CPE is not picked up by a
+        # re-score alone.
         if not rescore and db.has_assessment(conn, cve):
             continue
         inp = build_inputs(conn, cfg, cve)

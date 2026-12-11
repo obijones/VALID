@@ -213,13 +213,19 @@ CVE was already scored does not change its stored assessment unless you re-score
 it (`valid score --rescore`).
 
 Adding keywords to a category fixes the same product for future CVEs. Keywords
-match as whole words, so `nas` does not match `nasdaq`.
+match as whole words, so `nas` does not match `nasdaq`. A category may also carry
+`strong_only_keywords`: these match the vendor and product names (the KEV fields
+and NVD CPE) but never the free-text description, so a term that reliably names a
+product but is often mentioned in passing (an app that merely runs on IIS, say)
+does not pull unrelated CVEs into the category.
 
 To apply an override or a new keyword to CVEs that were already scored, run
 `valid score --rescore` (add `--days 0` for all items, or `--days N` for the
-window). A re-score rebuilds every dimension from the current NVD, EPSS and KEV
-data, keeps the prior assessment as history, and a changed total or tier bumps
-the CVE back into the next report.
+window). A re-score rebuilds every dimension from the data already stored for the
+CVE (NVD, EPSS and KEV), keeps the prior assessment as history, and a changed
+total or tier bumps the CVE back into the next report. It does not re-fetch NVD,
+so a newer NVD record (a CPE added after the CVE was first enriched) is not
+picked up by a re-score alone.
 
 ## Adding a source
 
