@@ -215,9 +215,13 @@ match as whole words, so `nas` does not match `nasdaq`.
 
 ## Adding a source
 
-RSS or Atom: add an entry to `config/sources.yaml` with `type: rss`. The file
-already holds disabled entries for GBHackers, Dark Reading, and CISA
-advisories; confirm each feed URL, then set `enabled: true`.
+RSS or Atom: add an entry to `config/sources.yaml` with `type: rss`. Confirm the
+feed URL is a live RSS or Atom feed first, then set `enabled: true`. The shipped
+feeds are BleepingComputer, The Hacker News, GBHackers, Dark Reading, CISA
+advisories, and Federal Bureau of Investigation (FBI) Internet Crime Complaint
+Center (IC3) public service announcements. A feed whose article pages
+block automated fetches (Dark Reading returns HTTP 403) is kept with
+`fetch_full_text: false` so the RSS summary is used instead.
 
 A new source type: write a function with the signature
 `(source, conn, client, defaults) -> dict` in `valid/collectors/`,

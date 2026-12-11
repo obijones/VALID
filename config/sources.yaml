@@ -88,3 +88,27 @@ sources:
     options:
       fetch_full_text: true
       max_items: 40
+
+  # ---- FBI Internet Crime Complaint Center (IC3), added 2026-12-10 (defect 7) ----
+
+  - id: ic3-psa
+    name: FBI IC3 Public Service Announcements
+    type: rss
+    url: https://www.ic3.gov/PSA/RSS
+    enabled: true
+    reliability: A
+    options:
+      # Verified 2026-12-10 live, through collect_rss: valid RSS 2.0, the article
+      # pages are HTML and extract cleanly (851 to ~17000 chars), the -05:00
+      # timestamps parse, CVE alerts link CVEs, and a second run is all duplicates.
+      # FBI-authored PSAs: a mix of CVE alerts and non-CVE threat items (fraud,
+      # nation-state campaigns, election threats), both handled by the pipeline.
+      fetch_full_text: true
+      max_items: 40
+
+  # IC3 also publishes an "Industry Alerts" feed at https://www.ic3.gov/CSA/RSS.
+  # NOT added: its items have empty RSS summaries and link to PDFs, so with the
+  # HTML-only text extractor they would ingest as title-only articles with almost
+  # no CVE extraction. Enabling it needs PDF text extraction first (a new
+  # dependency, out of scope). The joint FBI/CISA "USG Partners" factsheets also
+  # live in this CSA feed, not the PSA feed above.
