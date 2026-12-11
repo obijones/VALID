@@ -3,7 +3,7 @@
     python -m valid run              # collect, enrich, score, follow, claims, triage, cluster, report (last 24h)
     python -m valid collect [--source ID]
     python -m valid enrich  [--days N]
-    python -m valid score   [--days N]
+    python -m valid score   [--days N] [--rescore]   # --rescore re-scores already-assessed CVEs
     python -m valid triage  [--days N]   # classify non-CVE articles (Claude; off by default)
     python -m valid cluster              # group triaged non-CVE articles into items (deterministic)
     python -m valid report  [--days N] [--out reports]
@@ -47,6 +47,14 @@ def build_parser() -> argparse.ArgumentParser:
     for name, helptext in (("enrich", "NVD and EPSS lookups"), ("score", "rule-based CARVER")):
         s = sub.add_parser(name, help=helptext)
         s.add_argument("--days", type=int, default=1, help=days_help)
+        if name == "score":
+            s.add_argument(
+                "--rescore", action="store_true",
+                help="re-score CVEs already assessed (overrides the score-once guard; "
+                     "rebuilds every dimension from current NVD, EPSS and KEV data). "
+                     "A changed total or tier bumps item activity, so the CVE returns "
+                     "to the next report; combine with --days 0 to re-score all items.",
+            )
 
     r = sub.add_parser("report", help="write Markdown and JSON")
     r.add_argument("--days", type=int, default=1, help=days_help)
@@ -104,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Enrich:", dumps(run_enrichment(conn, client, ids, nvd_key)))
 
     if args.command in ("score", "run"):
-        scored = run_scoring(conn, cfg, item_ids(conn, days))
+        scored = run_scoring(conn, cfg, item_ids(conn, days), rescore=getattr(args, "rescore", False))
         tiers: dict[str, int] = {}
         for a in scored:
             tiers[a["tier"]] = tiers.get(a["tier"], 0) + 1

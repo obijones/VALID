@@ -73,3 +73,20 @@ def test_library_referenced_by_a_cms_is_not_miscategorised_as_a_cms(cfg):
     # strong product-name match must keep them in developer libraries.
     assert _category_of(cfg, "pear", "archive_tar") == "Developer libraries and components"
     assert _category_of(cfg, "yiiframework", "yii") == "Developer libraries and components"
+
+
+def test_microsoft_dotnet_aspnet_iis_classification(cfg):
+    # The .NET / IIS use case (2026-12-10): these had no keyword and fell to
+    # unclassified (flagged, Criticality default). Owner-set placement:
+    #   .NET Framework -> developer libraries; ASP.NET -> web applications;
+    #   IIS -> edge and perimeter (owner decision, an internet-facing web server).
+    def cat(product: str) -> str | None:
+        return classify("CVE-0000-0000", cfg.criticality, ["Microsoft", product], "").category
+
+    assert cat("Microsoft .NET Framework") == "Developer libraries and components"
+    assert cat("ASP.NET Core") == "Web applications and content management systems"
+    assert cat("Internet Information Services (IIS)") == "Edge and perimeter"
+    assert cat("IIS") == "Edge and perimeter"
+    # The '.net framework' keyword must not swallow modern '.NET' CVEs it does not
+    # cover: a bare '.NET 8' product is a known gap, left unclassified on purpose.
+    assert cat(".NET 8") is None

@@ -213,6 +213,12 @@ CVE was already scored does not change its stored assessment.
 Adding keywords to a category fixes the same product for future CVEs. Keywords
 match as whole words, so `nas` does not match `nasdaq`.
 
+To apply an override or a new keyword to CVEs that were already scored, run
+`valid score --rescore` (add `--days 0` for all items, or `--days N` for the
+window). A re-score rebuilds every dimension from the current NVD, EPSS and KEV
+data, keeps the prior assessment as history, and a changed total or tier bumps
+the CVE back into the next report.
+
 ## Adding a source
 
 RSS or Atom: add an entry to `config/sources.yaml` with `type: rss`. Confirm the
