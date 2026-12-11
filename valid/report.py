@@ -150,6 +150,17 @@ def with_claims(
             # others, not that the chain has none.
             c["chain_single_cve"] = single_cve_article(c["article_id"])
         a["chain"] = chain
+        # Fix-lineage claims: this CVE reported as an incomplete/partial fix,
+        # follow-up, bypass, variant or supersedence of another. Surfaced in its
+        # own section, not the attack chain. Related CVEs resolve the same way as
+        # chain members; _claim_dicts already kept each only under the CVEs it names.
+        fixrel = [c for c in kept if c["field"] == "fix_relationship"]
+        for c in fixrel:
+            members = chain_cves(
+                c["value"], c["supporting_sentence"], article_cve_set(c["article_id"]))
+            c["related_cves"] = sorted(members - {cve.upper()})
+            c["relation_single_cve"] = single_cve_article(c["article_id"])
+        a["fix_relationships"] = fixrel
         a["claims"] = {"kept": kept, "dropped": dropped,
                        "incomplete": db.incomplete_extractions_for_cve(conn, cve)}
         a["corroboration"] = corr
@@ -176,12 +187,14 @@ def _claim_dicts(
         # invented identifier out of the audit list, which is exactly what the
         # analyst needs to see.
         if status == "kept":
-            if r["field"] == "chained_with":
-                # A chaining claim names other CVEs on purpose, so the general
-                # filter would wrongly drop it. Keep it only under the CVEs that
-                # are members of the chain: claims_for_cve returns it under every
-                # CVE the article links, and a contrastive or unrelated CVE on the
-                # same article must not inherit it.
+            if r["field"] in ("chained_with", "fix_relationship"):
+                # A chaining or fix-lineage claim names other CVEs on purpose, so
+                # the general filter would wrongly drop it. Keep it only under the
+                # CVEs it relates (chain members, or the CVEs in the fix lineage):
+                # claims_for_cve returns it under every CVE the article links, and a
+                # contrastive or unrelated CVE on the same article must not inherit
+                # it. The member-resolution (value, else sentence, else lone CVE) is
+                # the same for both fields.
                 linked = (
                     article_cves_of(r["article_id"]) if article_cves_of is not None
                     else {x[0].upper() for x in conn.execute(
@@ -265,6 +278,38 @@ def _render_chained_with(chain: list[dict[str, Any]]) -> list[str]:
         else:
             lines.append(
                 "  - The other chain member is not resolved from the quote; read it.")
+    lines.append("")
+    return lines
+
+
+def _render_fix_relationship(rels: list[dict[str, Any]]) -> list[str]:
+    """Markdown for the fix-lineage subsection: claims where the source reports
+    this CVE as an incomplete or partial fix, a follow-up, a bypass, a variant or
+    a supersedence of another vulnerability. Grounded and quote-backed; it is a
+    boost for the analyst's investigation, not a verdict, so the quote carries the
+    direction of the lineage and the related CVEs are listed where named."""
+    if not rels:
+        return []
+    lines = [
+        "## Related vulnerabilities (fix lineage)",
+        "_The source reports this CVE as related to another through patching or a "
+        "shared root cause (an incomplete fix, a follow-up, a bypass, a variant, or "
+        "a supersedence), not used together in one attack. Read the quote for the "
+        "direction; confirm against the vendor advisory before acting._",
+        "",
+    ]
+    for c in rels:
+        lines += _claim_line(c)
+        related = c.get("related_cves") or []
+        if related:
+            lines.append(
+                "  - Related CVEs (as reported): " + ", ".join(_clean(p) for p in related))
+        elif c.get("relation_single_cve"):
+            lines.append(
+                "  - The related vulnerability is not identified by CVE in the reporting.")
+        else:
+            lines.append(
+                "  - The related CVE is not resolved from the quote; read it.")
     lines.append("")
     return lines
 
@@ -788,6 +833,8 @@ def render_item(a: dict[str, Any]) -> str:
         f, reported_lines=(
             _render_reported_conditions(a.get("reported_conditions") or [])
             + _render_chained_with(a.get("chain") or [])))
+
+    lines += _render_fix_relationship(a.get("fix_relationships") or [])
 
     lines += ["## Source reporting", ""]
     # Rendered from a live query (attached by with_claims) so a reliability letter
