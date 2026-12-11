@@ -304,7 +304,10 @@ def _render_fix_relationship(rels: list[dict[str, Any]]) -> list[str]:
         if related:
             lines.append(
                 "  - Related CVEs (as reported): " + ", ".join(_clean(p) for p in related))
-        elif not c.get("relation_single_cve"):
+        elif c.get("relation_single_cve"):
+            lines.append(
+                "  - The related vulnerability is not identified by CVE in the reporting.")
+        else:
             lines.append(
                 "  - The related CVE is not resolved from the quote; read it.")
     lines.append("")

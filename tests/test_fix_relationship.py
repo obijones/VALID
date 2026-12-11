@@ -32,6 +32,22 @@ def test_fix_relationship_dropped_on_mere_co_mention():
     assert pc.status == "dropped" and pc.reason == "no_lineage_cue"
 
 
+def test_fix_relationship_gate_rejects_incidental_roundup_phrasing():
+    # Real roundup phrasings that a loose cue list would wrongly pass. Each names
+    # two linked CVEs and is grounded, but states no fix lineage.
+    cves = ["CVE-2026-142748", "CVE-2026-105519"]
+    for text in (
+        "Microsoft released an out-of-band update for two related vulnerabilities, "
+        "CVE-2026-142748 and CVE-2026-105519.",
+        "CVE-2026-142748 is an authentication bypass; CVE-2026-105519 was also fixed.",
+        "The advisory lists a variant command injection in CVE-2026-142748 and "
+        "CVE-2026-105519.",
+    ):
+        pc = _one("CVE-2026-142748 and CVE-2026-105519", text, text, cves,
+                  label=ClaimLabel.FACT_UNATTRIBUTED, attributed_to=None)
+        assert pc.status == "dropped" and pc.reason == "no_lineage_cue", (text, pc.reason)
+
+
 def test_fix_relationship_dropped_when_related_cve_not_linked():
     # The related CVE must be one the code already linked to the article; an
     # unlinked one is rejected by the inherited cve_verified guard.

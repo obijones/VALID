@@ -257,16 +257,23 @@ def _tokens(text: str) -> set[str]:
 # audit list instead of surfaced as a relationship. It is the same shape as the
 # value_contradicts gate on the two action fields: a field-specific guard the
 # generic grounding rules cannot express.
+# Multi-word lineage phrases only. Bare words (bypass, variant, partial,
+# out-of-band, related) were measured against the 13 stored multi-CVE articles
+# and flagged 4 false positives from ordinary roundup text ("an authentication
+# bypass", "two related vulnerabilities") against 1 true lineage; the phrases
+# below keep the true positive and drop all four. Keep this strict: a missed cue
+# only routes a real relationship to the audit list, where the analyst still sees
+# it, whereas a loose cue manufactures a false link in the report.
 _LINEAGE_CUE = re.compile(
-    r"\b("
-    r"incomplete(ly)?|partial(ly)?|insufficient|"
-    r"bypass(es|ed|ing)?|regress(ion|es|ed)?|circumvent(s|ed)?|"
-    r"variant|follow[- ]?up|follow[- ]?on|re-?patch(es|ed)?|re-?fix(es|ed)?|"
-    r"supersed(e|es|ed)|supplant(s|ed)?|replaces|completes|complete(s|d)? the (fix|patch)|"
-    r"earlier (fix|patch|update|cve)|previous (fix|patch|update|cve)|original (fix|patch|cve)|"
-    r"same (flaw|bug|vulnerability|root cause|issue)|related (fix|patch|cve|flaw|vulnerability)|"
-    r"out[- ]of[- ]band"
-    r")\b",
+    r"("
+    r"incomplete (fix|patch|update)|partial (fix|patch|update)|"
+    r"(fix|patch|update) (was|is|were) incomplete|insufficient (fix|patch|update)|"
+    r"patch bypass|bypass(es|ed|ing)? the (fix|patch|mitigation|update)|"
+    r"regression|variant of|supersed(e|es|ed)|supplant(s|ed)?|"
+    r"follow[- ]?up to|follow[- ]?on to|completes the (fix|patch|update)|"
+    r"(earlier|previous|original) (fix|patch|update)|re-?patch(es|ed)?|"
+    r"same (root cause|underlying (flaw|bug|vulnerability))"
+    r")",
     re.IGNORECASE,
 )
 
