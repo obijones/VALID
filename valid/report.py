@@ -772,7 +772,15 @@ def attach_eei(conn: sqlite3.Connection, assessments: list[dict[str, Any]], max_
     marked stale when its stored source hash no longer matches: a re-extraction or
     re-score can leave a narrative that cites claims no longer kept, and a stale
     one is flagged, not shown. Only a publishable ('ok') narrative whose hash still
-    matches is rendered as prose."""
+    matches is rendered as prose.
+
+    A no-op when the database has no eei table yet: the read-only dashboard cannot
+    run migrations, so a database written before the eei migration simply has no
+    narratives rather than crashing the view."""
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='eei'"
+    ).fetchone():
+        return
     for a in assessments:
         row = db.get_eei(conn, a["cve_id"])
         if row is None:
@@ -916,6 +924,77 @@ def render_item(a: dict[str, Any]) -> str:
 
     lines += _render_claims(a.get("claims") or {})
     return "\n".join(lines)
+
+
+def _attach_live(
+    conn: sqlite3.Connection, cfg: Any, config_dir: Any,
+    assessments: list[dict[str, Any]],
+) -> None:
+    """Attach live claims (and the EEI narrative when the eei config loads) to the
+    assessments in place, with the same guards the report uses. No-op on an empty
+    list. Shared by the report, the `run` command and the dashboard so the three
+    never drift in what they show."""
+    from .collectors.primary import load_primary_config
+    from .config import ConfigError
+    from .llm.config import load_llm_config
+
+    if not assessments:
+        return
+    srcs = cfg.sources.get("sources", [])
+    reliability = {s["id"]: s.get("reliability") for s in srcs}
+    names = {s["id"]: s.get("name", s["id"]) for s in srcs}
+    try:
+        primary_letter = load_primary_config(config_dir).reliability
+    except ConfigError:
+        primary_letter = None
+    with_claims(conn, assessments, reliability=reliability, names=names,
+                primary_letter=primary_letter)
+    try:
+        eei_chars = load_llm_config(config_dir).eei.max_chars
+    except ConfigError:
+        eei_chars = None
+    if eei_chars is not None:
+        attach_eei(conn, assessments, eei_chars)
+
+
+def assemble_day(
+    conn: sqlite3.Connection, cfg: Any, config_dir: Any, days: int | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """A day's CVE assessments (with live claims and EEI attached) and its non-CVE
+    items, exactly as the report builds them. Returns (assessments, non_cve)."""
+    import logging
+    from .pipeline import since_iso
+    from .config import ConfigError, load_item_rubrics
+
+    since = since_iso(days)
+    assessments = db.latest_assessments(conn, since)
+    srcs = cfg.sources.get("sources", [])
+    reliability = {s["id"]: s.get("reliability") for s in srcs}
+    names = {s["id"]: s.get("name", s["id"]) for s in srcs}
+    item_rubrics = None
+    try:
+        item_rubrics = load_item_rubrics(config_dir, cfg.criticality)
+    except ConfigError as exc:
+        logging.getLogger("valid.report").warning("Item rubric did not load: %s", exc)
+    non_cve = build_non_cve_items(
+        db.triaged_non_cve_items(conn, since), names, reliability,
+        rubrics=item_rubrics, criticality=cfg.criticality)
+    _attach_live(conn, cfg, config_dir, assessments)
+    return assessments, non_cve
+
+
+def load_one_cve(
+    conn: sqlite3.Connection, cfg: Any, config_dir: Any, cve_id: str,
+) -> dict[str, Any] | None:
+    """The latest assessment for one CVE, with live claims and EEI attached,
+    found regardless of the review window so a link from a wide-window index does
+    not 404 under the default window. Returns None if the CVE is not assessed."""
+    want = (cve_id or "").upper()
+    for a in db.latest_assessments(conn, None):
+        if (a.get("cve_id") or "").upper() == want:
+            _attach_live(conn, cfg, config_dir, [a])
+            return a
+    return None
 
 
 def render_index(

@@ -151,6 +151,19 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> eei -> re
   the model found no category for are grouped under **Threat landscape**. These
   role scores are not folded into the CARVER total or a tier, so the page is
   labeled as such.
+- **dashboard**: a read-only local web view of the same day's items, for an
+  analyst who would rather click than read Markdown. It renders from the same
+  assembly the report uses (so the two never disagree), and it is read-only by
+  construction: each request opens its own SQLite connection in `mode=ro`, so
+  pointing it at a database never migrates or writes it. An index lists CVEs by
+  tier with a review-window selector and the non-CVE items (every one keeping its
+  source links); a per-CVE page shows the CARVER matrix and its evidence, the
+  analyst briefing (shown or flagged by the same gate as the report), the
+  verified facts, the source reporting and the kept and dropped claims. Needs the
+  `web` extra (`pip install -e ".[web]"`); run it with
+  `python -m valid dashboard` (binds `127.0.0.1:8000`; it has no authentication,
+  so it warns if you bind it elsewhere). Analyst corrections that write back to
+  the database are a later phase; this view does not change anything.
 
 Each kept claim is tagged with an **Admiralty Code** rating, derived in code and
 computed live at report time: a source-reliability letter (A to F, from the
@@ -170,7 +183,14 @@ contradicted, which VALID does not have, so they are not assigned.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 381 offline tests, no network needed
+pytest                      # offline tests, no network needed
+```
+
+The analyst dashboard is opt-in, so the core install stays lean. Add the `web`
+extra (FastAPI, uvicorn, Jinja2) when you want it:
+
+```bash
+pip install -e ".[dev,web]"
 ```
 
 Optional but recommended: a free NVD API key raises the rate limit from about
@@ -191,6 +211,7 @@ valid score --days 0            # score any not-yet-assessed items (0 = no date 
 valid triage                    # classify non-CVE articles (Claude; off by default)
 valid eei                       # write the EEI narrative for scored CVEs (Claude; off by default)
 valid report --out reports
+valid dashboard --days 7        # read-only web view at http://127.0.0.1:8000 (needs the web extra)
 ```
 
 Data lives in `data/valid.db` (SQLite). Delete it to start over.

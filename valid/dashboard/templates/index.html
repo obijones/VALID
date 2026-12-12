@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+  <form method="get" action="/" class="row">
+    <label>Review window:
+      <input type="number" name="days" min="0" value="{{ days }}" style="width:4rem">
+      days (0 = all)
+    </label>
+    <button type="submit">Apply</button>
+  </form>
+
+  <h1>Scored CVEs ({{ items | length }})</h1>
+  {% if items %}
+    <table>
+      <thead>
+        <tr><th>Tier</th><th>Total</th><th>CVE</th><th>Title</th><th>Flags</th></tr>
+      </thead>
+      <tbody>
+        {% for a in items %}
+          <tr>
+            <td><span class="tier tier-{{ a.tier | lower | replace(' ', '') }}">{{ a.tier }}</span></td>
+            <td>{{ a.total }} / {{ a.max_total }}</td>
+            <td><a href="/cve/{{ a.cve_id }}">{{ a.cve_id }}</a></td>
+            <td>{{ a.facts.title }}</td>
+            <td>{% if a.flags %}<span class="flag">{{ a.flags | length }}</span>{% else %}0{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="note">No scored CVEs in this window.</p>
+  {% endif %}
+
+  <h1>Non-CVE items ({{ non_cve | length }})</h1>
+  <p class="note">An investigation boost, not a verdict; the analyst decides routing. Source links are kept on every item.</p>
+  {% if non_cve %}
+    {% for it in non_cve %}
+      <div class="card">
+        <p class="row">
+          <strong>{{ it.item_type }}</strong>{% if it.bucket == 'threat_landscape' %} <span class="muted">(threat landscape)</span>{% endif %}
+          &middot; {{ it.target or 'target not stated' }}{% if it.target and not it.target_grounded %} <span class="note">(ungrounded)</span>{% endif %}
+          &middot; {{ it.category or 'no category' }}{% if it.data_sensitivity %} / {{ it.data_sensitivity }}{% endif %}
+          &middot; role score {{ it.role_score if it.role_score is not none else 'n/a' }}{% if it.score_flagged %} <span class="flag">(flagged)</span>{% endif %}
+        </p>
+        <details>
+          <summary>Facts and sources</summary>
+          {% if it.facts %}
+            <ul>
+              {% for f in it.facts %}
+                <li><strong>{{ f.kind }}:</strong> {{ f.value }}{% if f.supporting_sentence %} <span class="note">"{{ f.supporting_sentence }}"</span>{% endif %}</li>
+              {% endfor %}
+            </ul>
+          {% else %}<p class="note">No grounded facts.</p>{% endif %}
+          <p class="row"><strong>Sources</strong></p>
+          <ul>
+            {% for s in it.sources %}
+              <li>{{ s.source }} ({{ s.reliability or 'unrated' }}), {{ s.published }}:
+                {% set h = s.url | safe_href %}{% if h %}<a href="{{ h }}">{{ s.title }}</a>{% else %}{{ s.title }} ({{ s.url }}){% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        </details>
+      </div>
+    {% endfor %}
+  {% else %}
+    <p class="note">No non-CVE items in this window.</p>
+  {% endif %}
+{% endblock %}

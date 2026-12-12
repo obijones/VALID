@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}{{ a.cve_id }} - VALID{% endblock %}
+{% block subhead %}<span>{{ a.cve_id }}</span>{% endblock %}
+{% block content %}
+  <h1>{{ a.cve_id }}: {{ a.facts.title }}</h1>
+  <p class="row">
+    <span class="tier tier-{{ a.tier | lower | replace(' ', '') }}">{{ a.tier }}</span>
+    {{ a.tier_meaning }} &middot; CARVER total {{ a.total }} of {{ a.max_total }}
+    &middot; scored {{ a.scored_at }}
+  </p>
+  {% if a.tier_evidence %}<p class="row"><strong>Tier basis:</strong> {{ a.tier_evidence }}</p>{% endif %}
+
+  {% if a.flags %}
+    <h2>Review flags</h2>
+    <ul>{% for fl in a.flags %}<li class="flag">{{ fl }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  <h2>Analyst briefing</h2>
+  {% if eei.show %}
+    <p class="note">Written by Claude from the verified facts, the CARVER result, and this CVE's grounded claims only; no source article text.</p>
+    <p>{{ eei.summary }}</p>
+    <p>{{ eei.assessment }}</p>
+  {% elif eei.flag %}
+    <p class="note">{{ eei.flag }}</p>
+  {% else %}
+    <p class="note">No briefing written for this CVE.</p>
+  {% endif %}
+
+  <h2>CARVER matrix</h2>
+  <table>
+    <thead><tr><th>Dimension</th><th>Score</th><th>Rule applied</th><th>Evidence</th><th>Confidence</th></tr></thead>
+    <tbody>
+      {% for d in a.dimensions %}
+        <tr>
+          <td>{{ d.dimension }}</td>
+          <td>{{ d.score }}</td>
+          <td>{{ d.rule }}</td>
+          <td>
+            {% if d.evidence %}
+              <details><summary>{{ d.evidence | length }} item(s)</summary>
+                <ul>{% for e in d.evidence %}<li>{{ e }}</li>{% endfor %}</ul>
+              </details>
+            {% else %}<span class="muted">None</span>{% endif %}
+          </td>
+          <td>{{ d.confidence }}</td>
+        </tr>
+      {% endfor %}
+      <tr><td><strong>Total</strong></td><td><strong>{{ a.total }}</strong></td><td></td><td></td><td></td></tr>
+    </tbody>
+  </table>
+
+  <h2>Verified facts</h2>
+  <ul>
+    {% set f = a.facts %}
+    {% if f.vendor or f.product %}<li><strong>Vendor and product:</strong> {{ f.vendor or '?' }} {{ f.product or '' }}</li>{% endif %}
+    {% if f.description %}<li><strong>Description (NVD or KEV):</strong> {{ f.description }}</li>{% endif %}
+    {% if f.cvss %}<li><strong>CVSS {{ f.cvss.version }}:</strong> {{ f.cvss.base_score }} <code>{{ f.cvss.vector }}</code>{% if f.cvss.origin == 'vulnrichment' %} (from CISA Vulnrichment, {{ f.cvss.source or 'CISA-ADP' }}){% endif %}</li>{% endif %}
+    {% if f.kev %}<li><strong>KEV:</strong> added {{ f.kev.date_added }}, federal due {{ f.kev.due_date }}, known ransomware use: {{ f.kev.known_ransomware_use }}</li>
+    {% else %}<li><strong>KEV:</strong> not listed</li>{% endif %}
+    {% if f.epss %}<li><strong>EPSS:</strong> {{ "%.4f" | format(f.epss.score) }} ({{ "%.1f" | format(f.epss.percentile * 100) }}th percentile) on {{ f.epss.date }}</li>{% endif %}
+    {% if f.nvd_status %}<li><strong>NVD status:</strong> {{ f.nvd_status }}</li>{% endif %}
+    {% for label, key in [('Patch', 'patch_refs'), ('Vendor advisory', 'vendor_advisories'), ('Public exploit', 'exploit_refs')] %}
+      {% for url in f.get(key) or [] %}
+        <li><strong>{{ label }}:</strong> {% set h = url | safe_href %}{% if h %}<a href="{{ h }}">{{ url }}</a>{% else %}{{ url }}{% endif %}</li>
+      {% endfor %}
+    {% endfor %}
+  </ul>
+
+  <h2>Source reporting</h2>
+  {% set rows = a.source_reporting if a.source_reporting is not none else a.facts.articles %}
+  {% if rows %}
+    <table>
+      <thead><tr><th>Source</th><th>Reliability</th><th>Published</th><th>Article</th></tr></thead>
+      <tbody>
+        {% for art in rows %}
+          <tr>
+            <td>{{ art.source }}</td>
+            <td>{{ art.reliability or 'unrated' }}</td>
+            <td>{{ art.published }}</td>
+            <td>{% set h = art.url | safe_href %}{% if h %}<a href="{{ h }}">{{ art.title }}</a>{% else %}{{ art.title }} ({{ art.url }}){% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="note">No news articles in the collection window mention this CVE.</p>
+  {% endif %}
+
+  {% if a.claims %}
+    {% set kept = a.claims.kept or [] %}
+    {% set dropped = a.claims.dropped or [] %}
+    <h2>Claims</h2>
+    <p class="note">Proposed by Claude, then kept only where the code matched the supporting sentence verbatim in the source text.</p>
+    {% if a.claims.incomplete %}<p class="note">Claim extraction did not complete for {{ a.claims.incomplete }} article(s); those need manual review.</p>{% endif %}
+    {% if kept %}
+      <ul>
+        {% for c in kept %}
+          <li>{% if c.kind == 'primary' %}[primary source] {% endif %}<strong>{{ c.field | replace('_', ' ') }}</strong>: {{ c.value }}
+            <ul><li class="note">"{{ c.supporting_sentence }}" ({{ c.source }})</li></ul>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}<p class="note">No proposed claim survived grounding.</p>{% endif %}
+    {% if dropped %}
+      <h3>Dropped claims (filtered, shown for audit)</h3>
+      <ul>
+        {% for c in dropped %}<li><span class="note">{{ c.drop_reason }}</span>: {{ c.value }} ({{ c.source }})</li>{% endfor %}
+      </ul>
+    {% endif %}
+  {% endif %}
+
+  <p class="row"><a href="/">&larr; back to the day's items</a></p>
+{% endblock %}
