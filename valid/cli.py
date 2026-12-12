@@ -7,6 +7,7 @@
     python -m valid triage  [--days N]   # classify non-CVE articles (Claude; off by default)
     python -m valid cluster              # group triaged non-CVE articles into items (deterministic)
     python -m valid eei     [--days N]   # write the EEI narrative for scored CVEs (Claude; off by default)
+    python -m valid dashboard [--days N] [--host H] [--port P]  # read-only analyst web UI (needs the web extra)
     python -m valid report  [--days N] [--out reports]
 
 --days is the review window and defaults to 1 (a daily 24h review); use --days 2
@@ -23,15 +24,13 @@ import sys
 from . import db
 from .claim_extract import claims_stage, refilter_claims
 from .eei_extract import eei_stage
-from .llm.config import load_llm_config
 from .cluster import assign_non_cve_items
 from .collectors import failed_sources, run_collectors
-from .collectors.primary import load_primary_config
-from .config import ConfigError, load_config, load_item_rubrics
+from .config import ConfigError, load_config
 from .follow import follow_stage
 from .http import make_client
-from .pipeline import dumps, item_ids, run_enrichment, run_scoring, since_iso
-from .report import attach_eei, build_non_cve_items, with_claims, write_reports
+from .pipeline import dumps, item_ids, run_enrichment, run_scoring
+from .report import assemble_day, write_reports
 from .triage_extract import triage_stage
 
 
@@ -79,6 +78,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("eei", help="write the EEI narrative for scored CVEs (Claude)").add_argument(
         "--days", type=int, default=1, help=days_help)
 
+    d = sub.add_parser("dashboard", help="serve the read-only analyst dashboard (local web UI)")
+    d.add_argument("--days", type=int, default=1, help=days_help)
+    d.add_argument("--host", default="127.0.0.1",
+                   help="bind address (default 127.0.0.1; the dashboard has no auth)")
+    d.add_argument("--port", type=int, default=8000, help="port (default 8000)")
+
     a = sub.add_parser("run", help="collect, enrich, score, follow, claims, triage, cluster, eei, report")
     a.add_argument("--days", type=int, default=1, help=days_help)
     a.add_argument("--out", default="reports")
@@ -96,6 +101,27 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Config error: {exc}", file=sys.stderr)
         return 2
+
+    if args.command == "dashboard":
+        # Handled before db.connect on purpose: db.connect runs migrations, and a
+        # read-only viewer must never migrate the database it points at. The
+        # dashboard opens its own read-only connections per request.
+        try:
+            from .dashboard import create_app
+            import uvicorn
+        except ImportError:
+            print('The dashboard needs the web extra: pip install -e ".[web]"',
+                  file=sys.stderr)
+            return 2
+
+        if args.host not in ("127.0.0.1", "localhost", "::1"):
+            print(f"Warning: binding {args.host} exposes an unauthenticated dashboard "
+                  "on the network.", file=sys.stderr)
+        app = create_app(args.db, config_dir=args.config_dir, default_days=args.days)
+        print(f"VALID dashboard on http://{args.host}:{args.port}  "
+              "(read-only; press Ctrl-C to stop)")
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+        return 0
 
     conn = db.connect(args.db)
     nvd_key = os.environ.get("NVD_API_KEY")
@@ -190,39 +216,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"EEI error (skipped): {exc}", file=sys.stderr)
 
     if args.command in ("report", "run"):
-        assessments = db.latest_assessments(conn, since_iso(days))
-        srcs = cfg.sources.get("sources", [])
-        reliability = {s["id"]: s.get("reliability") for s in srcs}
-        names = {s["id"]: s.get("name", s["id"]) for s in srcs}
-        # Non-CVE triaged items are surfaced alongside CVEs; a day with no CVEs
-        # but non-CVE items still writes a report. The item rubric is loaded here
-        # and guarded: if it fails, the items render without role scores rather
-        # than the report failing to write.
-        item_rubrics = None
-        try:
-            item_rubrics = load_item_rubrics(args.config_dir, cfg.criticality)
-        except ConfigError as exc:
-            logging.getLogger("valid.cli").warning("Item rubric did not load: %s", exc)
-            print(f"Item rubric error (non-CVE items shown without scores): {exc}", file=sys.stderr)
-        non_cve = build_non_cve_items(
-            db.triaged_non_cve_items(conn, since_iso(days)), names, reliability,
-            rubrics=item_rubrics, criticality=cfg.criticality)
+        # The day's CVE assessments (with live claims and EEI attached) and non-CVE
+        # items, assembled exactly as the dashboard assembles them. A day with no
+        # CVEs but non-CVE items still writes a report.
+        assessments, non_cve = assemble_day(conn, cfg, args.config_dir, days)
         if not assessments and not non_cve:
             print("Nothing to report. Run collect, enrich and score first.")
         else:
-            if assessments:
-                try:
-                    primary_letter = load_primary_config(args.config_dir).reliability
-                except ConfigError:
-                    primary_letter = None
-                with_claims(conn, assessments, reliability=reliability, names=names,
-                            primary_letter=primary_letter)
-                try:
-                    eei_chars = load_llm_config(args.config_dir).eei.max_chars
-                except ConfigError:
-                    eei_chars = None
-                if eei_chars is not None:
-                    attach_eei(conn, assessments, eei_chars)
             out = write_reports(assessments, cfg.rubric, args.out, non_cve)
             print(f"Report: {out / 'index.md'}")
 

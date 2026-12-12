@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}VALID analyst dashboard{% endblock %}</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font-family: system-ui, sans-serif; margin: 0; line-height: 1.5; }
+    header { padding: 0.6rem 1rem; border-bottom: 1px solid #8884; display: flex;
+             gap: 1rem; align-items: baseline; flex-wrap: wrap; }
+    header a { text-decoration: none; font-weight: 600; }
+    main { padding: 1rem; max-width: 70rem; margin: 0 auto; }
+    table { border-collapse: collapse; width: 100%; margin: 0.5rem 0; }
+    th, td { border: 1px solid #8884; padding: 0.35rem 0.5rem; text-align: left;
+             vertical-align: top; }
+    .tier { font-weight: 700; padding: 0.05rem 0.45rem; border-radius: 0.3rem;
+            border: 1px solid #8886; white-space: nowrap; }
+    .tier-actnow { background: #d33; color: #fff; }
+    .tier-prioritize { background: #e80; color: #fff; }
+    .tier-routine { background: #48c; color: #fff; }
+    .tier-awareness { background: #8884; }
+    .flag { color: #c22; }
+    .muted { color: #6668; }
+    .note { color: #888; font-style: italic; }
+    details { margin: 0.15rem 0; }
+    summary { cursor: pointer; }
+    code { font-size: 0.9em; }
+    .row { margin: 0.25rem 0; }
+    .card { border: 1px solid #8884; border-radius: 0.4rem; padding: 0.5rem 0.75rem;
+            margin: 0.5rem 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/">VALID dashboard</a>
+    <span class="muted">read-only</span>
+    {% block subhead %}{% endblock %}
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>

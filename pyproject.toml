@@ -18,12 +18,19 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# The analyst dashboard (Phase 5) is opt-in so the core stays lean: install with
+# `pip install -e ".[web]"`. uvicorn is only needed to serve; the tests drive the
+# app with Starlette's TestClient, over the HTTP client the core deps already pull in.
+web = ["fastapi>=0.110", "uvicorn>=0.29", "jinja2>=3.1"]
 
 [project.scripts]
 valid = "valid.cli:main"
 
 [tool.setuptools]
-packages = ["valid", "valid.collectors", "valid.enrich", "valid.llm"]
+packages = ["valid", "valid.collectors", "valid.enrich", "valid.llm", "valid.dashboard"]
+
+[tool.setuptools.package-data]
+"valid.dashboard" = ["templates/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
