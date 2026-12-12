@@ -1,11 +1,12 @@
 """Command line entry point.
 
-    python -m valid run              # collect, enrich, score, follow, claims, triage, cluster, report (last 24h)
+    python -m valid run              # collect, enrich, score, follow, claims, triage, cluster, eei, report (last 24h)
     python -m valid collect [--source ID]
     python -m valid enrich  [--days N]
     python -m valid score   [--days N] [--rescore]   # --rescore re-scores already-assessed CVEs
     python -m valid triage  [--days N]   # classify non-CVE articles (Claude; off by default)
     python -m valid cluster              # group triaged non-CVE articles into items (deterministic)
+    python -m valid eei     [--days N]   # write the EEI narrative for scored CVEs (Claude; off by default)
     python -m valid report  [--days N] [--out reports]
 
 --days is the review window and defaults to 1 (a daily 24h review); use --days 2
@@ -21,6 +22,8 @@ import sys
 
 from . import db
 from .claim_extract import claims_stage, refilter_claims
+from .eei_extract import eei_stage
+from .llm.config import load_llm_config
 from .cluster import assign_non_cve_items
 from .collectors import failed_sources, run_collectors
 from .collectors.primary import load_primary_config
@@ -28,7 +31,7 @@ from .config import ConfigError, load_config, load_item_rubrics
 from .follow import follow_stage
 from .http import make_client
 from .pipeline import dumps, item_ids, run_enrichment, run_scoring, since_iso
-from .report import build_non_cve_items, with_claims, write_reports
+from .report import attach_eei, build_non_cve_items, with_claims, write_reports
 from .triage_extract import triage_stage
 
 
@@ -73,7 +76,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("cluster", help="assign triaged non-CVE articles to items (deterministic, no cost)")
 
-    a = sub.add_parser("run", help="collect, enrich, score, follow, claims, triage, cluster, report")
+    sub.add_parser("eei", help="write the EEI narrative for scored CVEs (Claude)").add_argument(
+        "--days", type=int, default=1, help=days_help)
+
+    a = sub.add_parser("run", help="collect, enrich, score, follow, claims, triage, cluster, eei, report")
     a.add_argument("--days", type=int, default=1, help=days_help)
     a.add_argument("--out", default="reports")
     return p
@@ -170,6 +176,19 @@ def main(argv: list[str] | None = None) -> int:
             logging.getLogger("valid.cli").warning("Clustering failed: %s", exc)
             print(f"Clustering error (skipped): {exc}", file=sys.stderr)
 
+    if args.command in ("eei", "run"):
+        # Like claims: an EEI failure must never cost the analyst the day's
+        # report, so the whole stage is guarded on top of its own skip handling.
+        try:
+            estats = eei_stage(
+                conn, days, config_dir=args.config_dir,
+                announce=lambda m: print(m, file=sys.stderr),
+            )
+            print("EEI:", dumps(vars(estats)))
+        except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
+            logging.getLogger("valid.cli").warning("EEI stage failed: %s", exc)
+            print(f"EEI error (skipped): {exc}", file=sys.stderr)
+
     if args.command in ("report", "run"):
         assessments = db.latest_assessments(conn, since_iso(days))
         srcs = cfg.sources.get("sources", [])
@@ -198,6 +217,12 @@ def main(argv: list[str] | None = None) -> int:
                     primary_letter = None
                 with_claims(conn, assessments, reliability=reliability, names=names,
                             primary_letter=primary_letter)
+                try:
+                    eei_chars = load_llm_config(args.config_dir).eei.max_chars
+                except ConfigError:
+                    eei_chars = None
+                if eei_chars is not None:
+                    attach_eei(conn, assessments, eei_chars)
             out = write_reports(assessments, cfg.rubric, args.out, non_cve)
             print(f"Report: {out / 'index.md'}")
 
