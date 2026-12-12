@@ -104,6 +104,57 @@ triage:
   # under a cent; re-check llm_usage.
   est_cost_per_article_usd: 0.001
 
+# Phase 4 EEI (Essential Elements of Information) writer. Sonnet writes at most
+# two short paragraphs per scored CVE, from the CARVER result, the enrichment
+# facts (NVD, KEV, EPSS), and the subject CVE's own verified claim values only,
+# never from raw article text. Deterministic code-checks then verify the draft
+# (two single paragraphs; every number, date and CVE id traces to the brief;
+# acronyms expanded on first use; no em or en dashes; no banned FUD phrasing);
+# on failure the stage regenerates once, then stores the draft for analyst review
+# and the report shows a flag instead of unverified prose. Ships DISABLED: a live
+# run spends real money across many CVEs and needs a measured smoke first.
+# scope_tiers limits which tiers get an EEI (owner default: the tiers an analyst
+# acts on). max_cves_per_run caps a single run's spend; max_chars truncates the
+# assembled brief.
+eei:
+  enabled: false
+  scope_tiers: ["Act now", "Prioritize"]
+  max_cves_per_run: 150
+  max_chars: 12000
+  lane: fast
+  # Rough per-CVE cost for the pre-run estimate line only; re-check llm_usage
+  # after the first measured smoke (effort high, 8000 max_tokens on Sonnet).
+  est_cost_per_cve_usd: 0.03
+  # Acronyms that must be expanded on first use in the EEI prose (owner decision
+  # 2026-12-11: expand all, including KEV/CVSS/EPSS; CVE stays a bare label). The
+  # check accepts either order ("remote code execution (RCE)" or "RCE (remote
+  # code execution)") and the expansion appearing earlier in the text.
+  acronyms:
+    KEV: "Known Exploited Vulnerabilities"
+    CVSS: "Common Vulnerability Scoring System"
+    EPSS: "Exploit Prediction Scoring System"
+    RCE: "remote code execution"
+    LPE: "local privilege escalation"
+    SSRF: "server-side request forgery"
+    XSS: "cross-site scripting"
+    CSRF: "cross-site request forgery"
+    SQLI: "SQL injection"
+    DoS: "denial of service"
+    XXE: "XML external entity"
+    OOB: "out of bounds"
+    UAF: "use after free"
+  # FUD phrasing to reject (case-insensitive substring). Kept here so the owner
+  # can tune it without a code change.
+  banned_phrases:
+    - unprecedented
+    - could potentially
+    - catastrophic
+    - devastating
+    - nightmare
+    - cyber pearl harbor
+    - ticking time bomb
+    - wreak havoc
+
 # On a safety refusal (exploit reporting can trip the model's cyber classifier),
 # re-issue the call on the model's `fallback` target above, chaining upward until
 # a model answers or none is left, then route the item to analyst review. Set to

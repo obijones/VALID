@@ -383,6 +383,29 @@ def _m012_triage_category_rationale(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE article_triage ADD COLUMN category_rationale TEXT")
 
 
+def _m013_eei(conn: sqlite3.Connection) -> None:
+    """Phase 4: the EEI (Essential Elements of Information) narrative for a CVE.
+    One row per CVE (replaced on regeneration). source_hash is a digest of the
+    exact brief the model wrote from, so the report can tell a current narrative
+    from a stale one after a re-extraction or re-score, and the stage can skip a
+    CVE whose brief is unchanged. status 'ok' is publishable; 'review' means the
+    code-checks failed twice (the report shows a flag, not the unverified prose,
+    until an analyst surface lands in Phase 5); 'budget' or 'unavailable' are
+    retryable (RETRYABLE_EXTRACTION), so the CVE comes back next run."""
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS eei (
+            cve_id        TEXT PRIMARY KEY,
+            source_hash   TEXT NOT NULL,
+            model         TEXT,
+            created_at    TEXT NOT NULL,
+            status        TEXT NOT NULL,
+            review_reason TEXT,
+            summary       TEXT,
+            assessment    TEXT
+        )"""
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
@@ -396,6 +419,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m010_non_cve_items,
     _m011_triage_category,
     _m012_triage_category_rationale,
+    _m013_eei,
 ]
 
 
@@ -1138,6 +1162,41 @@ def claims_for_cve(
            ORDER BY a.published_iso DESC, a.id DESC, cl.id""",
         (cve_id, status),
     ).fetchall()
+
+
+# ---- EEI writer (Phase 4) ----
+
+def save_eei(
+    conn: sqlite3.Connection,
+    cve_id: str,
+    *,
+    source_hash: str,
+    model: str | None,
+    status: str,
+    summary: str | None,
+    assessment: str | None,
+    review_reason: str | None = None,
+    commit: bool = True,
+) -> None:
+    """Store (replacing) the EEI narrative for a CVE. One row per CVE: a
+    regeneration or a rewrite at a new brief hash overwrites the prior row."""
+    conn.execute(
+        """INSERT INTO eei (cve_id, source_hash, model, created_at, status,
+                            review_reason, summary, assessment)
+           VALUES (?,?,?,?,?,?,?,?)
+           ON CONFLICT(cve_id) DO UPDATE SET
+             source_hash=excluded.source_hash, model=excluded.model,
+             created_at=excluded.created_at, status=excluded.status,
+             review_reason=excluded.review_reason, summary=excluded.summary,
+             assessment=excluded.assessment""",
+        (cve_id, source_hash, model, utcnow(), status, review_reason, summary, assessment),
+    )
+    if commit:
+        conn.commit()
+
+
+def get_eei(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM eei WHERE cve_id = ?", (cve_id,)).fetchone()
 
 
 # ---- triage (Phase 3: non-CVE items) ----

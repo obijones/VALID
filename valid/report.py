@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from . import admiralty, attack_chain, db, triage
 from .claims import chain_cves, claim_cves
+from .eei import build_brief
 from .criticality import ASSUMPTION_LABEL
 from .item_score import NONE_FITS, THREAT_LANDSCAPE, _canon, _is_sentinel, score_item
 from .enrich.nvd import load_nvd
@@ -765,6 +766,54 @@ def _change(a: dict[str, Any]) -> str:
     return f"{diff:+d}" if diff else "no change"
 
 
+def attach_eei(conn: sqlite3.Connection, assessments: list[dict[str, Any]], max_chars: int) -> None:
+    """Attach each CVE's stored EEI narrative, read at report time. The brief is
+    rebuilt from the current facts, CARVER result and claims, so a narrative is
+    marked stale when its stored source hash no longer matches: a re-extraction or
+    re-score can leave a narrative that cites claims no longer kept, and a stale
+    one is flagged, not shown. Only a publishable ('ok') narrative whose hash still
+    matches is rendered as prose."""
+    for a in assessments:
+        row = db.get_eei(conn, a["cve_id"])
+        if row is None:
+            continue
+        brief = build_brief(conn, a, max_chars)
+        a["eei"] = {
+            "status": row["status"],
+            "summary": row["summary"],
+            "assessment": row["assessment"],
+            "review_reason": row["review_reason"],
+            "stale": row["source_hash"] != brief.source_hash,
+        }
+
+
+def _render_eei(eei: dict[str, Any] | None) -> list[str]:
+    """The analyst briefing section, or a one-line flag when the narrative is not
+    publishable (held for review, stale, or deferred). Never renders unverified or
+    out-of-date prose."""
+    if not eei:
+        return []
+    status, stale = eei.get("status"), eei.get("stale")
+    if status == "ok" and not stale:
+        return [
+            "## Analyst briefing",
+            "",
+            "_Written by Claude from the verified facts, the CARVER result, and this CVE's grounded claims only; no source article text._",
+            "",
+            (eei.get("summary") or "").strip(),
+            "",
+            (eei.get("assessment") or "").strip(),
+            "",
+        ]
+    if status == "ok" and stale:
+        note = "the underlying data changed since it was written; rerun the eei stage"
+    elif status == "review":
+        note = f"held for analyst review ({eei.get('review_reason') or 'checks failed'})"
+    else:
+        note = f"deferred ({status})"
+    return [f"_Analyst briefing not shown: {note}._", ""]
+
+
 def render_item(a: dict[str, Any]) -> str:
     f = a["facts"]
     lines = [f"# {a['cve_id']}: {f['title']}", ""]
@@ -779,6 +828,8 @@ def render_item(a: dict[str, Any]) -> str:
         lines.append("**Review flags**")
         lines += [f"- {fl}" for fl in a["flags"]]
         lines.append("")
+
+    lines += _render_eei(a.get("eei"))
 
     lines += [
         "## CARVER matrix",

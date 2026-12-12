@@ -13,7 +13,7 @@ unit of assessment is one Common Vulnerabilities and Exposures (CVE) ID.
 ## Pipeline
 
 ```
-collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
+collect -> enrich -> score -> follow -> claims -> triage -> cluster -> eei -> report
  KEV        NVD       rule-    primary   Claude    Claude    rule-      Markdown
  RSS feeds  EPSS      based    sources   (opt.)    (opt.)    based      + JSON
 ```
@@ -100,6 +100,21 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> report
   The score assumes the item is relevant to your business (VALID holds no data on
   which vendors or functions you use), and that assumption is printed with each
   item.
+- **eei** (optional, uses Claude): writes the Essential Elements of Information,
+  at most two short paragraphs per scored CVE, on Claude Sonnet. It writes only
+  from the CARVER result, the enrichment facts (NVD, KEV, EPSS), and the CVE's own
+  verified claim values (scoped to that CVE, so a roundup article's sibling claims
+  never bleed in); it never sees raw article text. Deterministic code then checks
+  the draft (two single paragraphs; every number, date and CVE id traces to that
+  brief; acronyms expanded on first use; no em or en dashes; no banned FUD
+  phrasing). On a failure it regenerates once, then stores the draft for analyst
+  review and the report shows a flag instead of unverified prose. The narrative is
+  stored with a hash of its brief, so a re-extraction or re-score marks it stale
+  rather than showing an out-of-date summary. Enabled in `config/llm.yaml`
+  (`eei.enabled`, off by default; `scope_tiers` limits which tiers get one, the
+  default being Act now and Prioritize); it spends API credit and needs
+  `ANTHROPIC_API_KEY_VALID` set. With no key, the stage skips and the rest of the
+  run still completes.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
   one Markdown file per CVE, and `assessments.json`. That JSON is an object:
   `cve_items` (the CARVER assessments, sorted as in the index), `non_cve_items`
@@ -174,6 +189,7 @@ valid -v run --days 7           # verbose, items active in the last 7 days
 valid collect --source thehackernews
 valid score --days 0            # score any not-yet-assessed items (0 = no date filter)
 valid triage                    # classify non-CVE articles (Claude; off by default)
+valid eei                       # write the EEI narrative for scored CVEs (Claude; off by default)
 valid report --out reports
 ```
 

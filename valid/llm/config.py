@@ -78,6 +78,28 @@ class TriageSettings:
 
 
 @dataclass(frozen=True)
+class EEISettings:
+    """Phase 4 EEI (Essential Elements of Information) writer: Sonnet writes at
+    most two short paragraphs per scored CVE, from the CARVER result, enrichment
+    facts and the subject CVE's own verified claim values only. Optional in
+    llm.yaml; these defaults apply when the `eei:` block is absent. Disabled by
+    default so the stage never spends credit until the owner turns it on. There
+    is no bulk lane: the stage runs one CVE at a time, so only `fast` is allowed.
+    `acronyms` maps an acronym to the expansion the check requires on first use;
+    `banned_phrases` is the FUD blocklist. Both are tuples so the frozen dataclass
+    stays hashable."""
+
+    enabled: bool = False
+    scope_tiers: tuple[str, ...] = ("Act now", "Prioritize")
+    max_cves_per_run: int = 150
+    max_chars: int = 12000
+    lane: str = "fast"
+    est_cost_per_cve_usd: float = 0.03
+    acronyms: tuple[tuple[str, str], ...] = ()
+    banned_phrases: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class LLMConfig:
     tasks: dict[str, TaskSpec]
     models: dict[str, ModelPrices]
@@ -86,6 +108,7 @@ class LLMConfig:
     refusal_fallback: bool
     claims: ClaimsSettings = ClaimsSettings()
     triage: TriageSettings = TriageSettings()
+    eei: EEISettings = EEISettings()
 
     def task(self, name: str) -> TaskSpec:
         try:
@@ -221,6 +244,7 @@ def load_llm_config(config_dir: str | Path = "config") -> LLMConfig:
         refusal_fallback=bool(data.get("refusal_fallback", True)),
         claims=_parse_claims(data.get("claims") or {}),
         triage=_parse_triage(data.get("triage") or {}),
+        eei=_parse_eei(data.get("eei") or {}),
     )
 
 
@@ -243,6 +267,43 @@ def _parse_claims(raw: dict[str, Any]) -> ClaimsSettings:
     return ClaimsSettings(
         enabled=bool(raw.get("enabled", defaults.enabled)),
         lane=lane, est_cost_per_article_usd=est, **ints,
+    )
+
+
+def _parse_eei(raw: dict[str, Any]) -> EEISettings:
+    if not isinstance(raw, dict):
+        raise ConfigError("llm.yaml eei must be a mapping")
+    defaults = EEISettings()
+    ints = {}
+    for key in ("max_cves_per_run", "max_chars"):
+        value = int(raw.get(key, getattr(defaults, key)))
+        if value < 1:
+            raise ConfigError(f"eei.{key} must be at least 1")
+        ints[key] = value
+    lane = str(raw.get("lane", defaults.lane))
+    # No bulk lane: the stage runs one CVE at a time, like triage.
+    if lane != "fast":
+        raise ConfigError("eei.lane must be 'fast'")
+    est = float(raw.get("est_cost_per_cve_usd", defaults.est_cost_per_cve_usd))
+    if est < 0:
+        raise ConfigError("eei.est_cost_per_cve_usd must not be negative")
+    tiers_raw = raw.get("scope_tiers", list(defaults.scope_tiers))
+    if not isinstance(tiers_raw, list) or not tiers_raw or not all(isinstance(t, str) for t in tiers_raw):
+        raise ConfigError("eei.scope_tiers must be a non-empty list of tier names")
+    acr_raw = raw.get("acronyms") or {}
+    if not isinstance(acr_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in acr_raw.items()):
+        raise ConfigError("eei.acronyms must be a mapping of acronym to expansion")
+    banned_raw = raw.get("banned_phrases") or []
+    if not isinstance(banned_raw, list) or not all(isinstance(p, str) for p in banned_raw):
+        raise ConfigError("eei.banned_phrases must be a list of strings")
+    return EEISettings(
+        enabled=bool(raw.get("enabled", defaults.enabled)),
+        scope_tiers=tuple(tiers_raw),
+        lane=lane,
+        est_cost_per_cve_usd=est,
+        acronyms=tuple(acr_raw.items()),
+        banned_phrases=tuple(banned_raw),
+        **ints,
     )
 
 
