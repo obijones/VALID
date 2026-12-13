@@ -292,6 +292,7 @@ def repatch_cve(conn: sqlite3.Connection, cfg: Config, cve_id: str, field: str) 
     if assessment is None:
         return False
     prev_total, prev_tier = assessment["total"], assessment["tier"]
+    was_patch = assessment.get("analyst_patched", False)
     inp = build_inputs(conn, cfg, cve_id)
     dims = assessment["dimensions"]
     idx = {d["dimension"]: i for i, d in enumerate(dims)}
@@ -306,6 +307,24 @@ def repatch_cve(conn: sqlite3.Connection, cfg: Config, cve_id: str, field: str) 
     apply_cve_overrides(conn, cfg, cve_id, assessment, inp)
     _retier(cfg, inp, assessment)  # in case no override is active (a full revert)
     assessment["scored_at"] = db.utcnow(precise=True)
+    assessment["analyst_patched"] = True
+    # Change-tracking pointer for the report: anchor `previous` to the last
+    # PIPELINE score (the baseline before analyst edits began), not the last
+    # edit. On the first edit since a score the superseded row IS that baseline;
+    # on later edits keep the baseline pointer the prior patch row already
+    # carries, so re-saving a reason or reverting an edit neither hides a real
+    # promotion nor invents a tier change. A --rescore builds a fresh dict with
+    # no marker, so the anchor resets to the rescore automatically. (Before this,
+    # the stale carried-over pointer read "new" for a scored-once CVE just
+    # edited, or named a long-gone prior tier.)
+    if not was_patch:
+        prev = db.previous_assessment(conn, cve_id, assessment["scored_at"])
+        if prev:
+            assessment["previous"] = {
+                "scored_at": prev["scored_at"], "total": prev["total"], "tier": prev["tier"]
+            }
+        else:
+            assessment.pop("previous", None)
     db.save_assessment(conn, assessment)
     if prev_total != assessment["total"] or prev_tier != assessment["tier"]:
         db.bump_item_activity(conn, cve_id, assessment["scored_at"])
