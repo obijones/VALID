@@ -125,6 +125,36 @@ def _role_score(name: str, rubrics: dict[str, Any], criticality: dict[str, Any])
     return None
 
 
+def category_names(
+    item_type: str, rubrics: dict[str, Any], criticality: dict[str, Any],
+) -> list[str]:
+    """The valid analyst category names (the role/target/function axis the
+    dashboard's category action sets) for a non-CVE item type, canonicalized for
+    display. Empty for a type with no category table (vulnerability, not_relevant).
+    For vendor_breach this is the item-only role_extra rows plus the Criticality
+    categories, matching how _role_score resolves a role."""
+    if item_type == "vendor_breach":
+        rows = (rubrics.get("vendor_breach") or {}).get("role_extra") or []
+        names = [r["name"] for r in rows]
+        names += [c["name"] for c in criticality.get("categories", [])]
+        return [_canon(n) for n in names]
+    single = {"malware_campaign": ("malware_campaign", "targets"),
+              "social_engineering": ("social_engineering", "functions")}.get(item_type)
+    if single is None:
+        return []
+    section, key = single
+    return [_canon(r["name"]) for r in (rubrics.get(section) or {}).get(key) or []]
+
+
+def is_valid_category(
+    item_type: str, name: str, rubrics: dict[str, Any], criticality: dict[str, Any],
+) -> bool:
+    """True if `name` is one of the item type's categories, matched the tolerant
+    way the scorer matches (canonical form, case-insensitive)."""
+    want = _canon(name).casefold()
+    return any(c.casefold() == want for c in category_names(item_type, rubrics, criticality))
+
+
 def score_item(
     item_type: str,
     assignment: dict[str, Any],

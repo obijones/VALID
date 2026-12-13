@@ -97,12 +97,16 @@
               <input type="text" name="reason" placeholder="reason (required)" required>
               <button type="submit">Not relevant</button>
             </form>
-            <form hx-post="/noncve/{{ it.card_id }}/category" {{ hx | safe }}>
-              <input type="hidden" name="days" value="{{ days }}">
-              <input type="text" name="value" placeholder="category" required>
-              <input type="text" name="reason" placeholder="reason (optional)">
-              <button type="submit">Set category</button>
-            </form>
+            {% if it.category_options %}
+              <form hx-post="/noncve/{{ it.card_id }}/category" {{ hx | safe }}>
+                <input type="hidden" name="days" value="{{ days }}">
+                <label>Set category
+                  <select name="value">{% for c in it.category_options %}<option>{{ c }}</option>{% endfor %}</select>
+                </label>
+                <input type="text" name="reason" placeholder="reason (optional)">
+                <button type="submit">Apply</button>
+              </form>
+            {% endif %}
             <form hx-post="/noncve/{{ it.card_id }}/merge" {{ hx | safe }}>
               <input type="hidden" name="days" value="{{ days }}">
               <label>Merge into
