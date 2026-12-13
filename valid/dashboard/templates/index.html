@@ -30,16 +30,40 @@
     <p class="note">No scored CVEs in this window.</p>
   {% endif %}
 
+<div id="noncve">
+  {% set hx = 'hx-target="#noncve" hx-select="#noncve" hx-swap="outerHTML"' %}
   <h1>Non-CVE items ({{ non_cve | length }})</h1>
   <p class="note">An investigation boost, not a verdict; the analyst decides routing. Source links are kept on every item.</p>
+
+  {% if actions_enabled and noncve_overrides %}
+    <div class="card">
+      <p class="row"><strong>Analyst corrections</strong> (applied to the items below each time the day is assembled):</p>
+      <ul>
+        {% for o in noncve_overrides %}
+          <li>
+            <span class="badge">{{ o.field }}</span> on <code>{{ o.target_id }}</code>
+            {% if o.value %}&rarr; {{ o.value }}{% endif %}
+            {% if o.reason %}<span class="note">"{{ o.reason }}"</span>{% endif %}
+            <form hx-post="/noncve/{{ o.target_id }}/revert" style="display:inline" {{ hx | safe }}>
+              <input type="hidden" name="value" value="{{ o.field }}">
+              <input type="hidden" name="days" value="{{ days }}">
+              <button type="submit">revert</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
   {% if non_cve %}
     {% for it in non_cve %}
       <div class="card">
         <p class="row">
           <strong>{{ it.item_type }}</strong>{% if it.bucket == 'threat_landscape' %} <span class="muted">(threat landscape)</span>{% endif %}
           &middot; {{ it.target or 'target not stated' }}{% if it.target and not it.target_grounded %} <span class="note">(ungrounded)</span>{% endif %}
-          &middot; {{ it.category or 'no category' }}{% if it.data_sensitivity %} / {{ it.data_sensitivity }}{% endif %}
+          &middot; {{ it.category or 'no category' }}{% if it.category_by_analyst %} <span class="badge">analyst</span>{% endif %}{% if it.data_sensitivity %} / {{ it.data_sensitivity }}{% endif %}
           &middot; role score {{ it.role_score if it.role_score is not none else 'n/a' }}{% if it.score_flagged %} <span class="flag">(flagged)</span>{% endif %}
+          {% if it.ack %} &middot; <span class="badge">reviewed{% if it.ack.note %}: {{ it.ack.note }}{% endif %}</span>{% endif %}
         </p>
         <details>
           <summary>Facts and sources</summary>
@@ -59,9 +83,45 @@
             {% endfor %}
           </ul>
         </details>
+        {% if actions_enabled and it.card_id %}
+          <div class="actions">
+            <form hx-post="/noncve/{{ it.card_id }}/not_relevant" {{ hx | safe }}>
+              <input type="hidden" name="days" value="{{ days }}">
+              <input type="text" name="reason" placeholder="reason (required)" required>
+              <button type="submit">Not relevant</button>
+            </form>
+            <form hx-post="/noncve/{{ it.card_id }}/category" {{ hx | safe }}>
+              <input type="hidden" name="days" value="{{ days }}">
+              <input type="text" name="value" placeholder="category" required>
+              <input type="text" name="reason" placeholder="reason (optional)">
+              <button type="submit">Set category</button>
+            </form>
+            <form hx-post="/noncve/{{ it.card_id }}/detach" {{ hx | safe }}>
+              <input type="hidden" name="days" value="{{ days }}">
+              <input type="text" name="reason" placeholder="reason (required)" required>
+              <button type="submit">Detach to own card</button>
+            </form>
+            <form hx-post="/noncve/{{ it.card_id }}/merge" {{ hx | safe }}>
+              <input type="hidden" name="days" value="{{ days }}">
+              <label>Merge into
+                <select name="value">
+                  {% for cid in card_ids %}{% if cid != it.card_id %}<option>{{ cid }}</option>{% endif %}{% endfor %}
+                </select>
+              </label>
+              <input type="text" name="reason" placeholder="reason (optional)">
+              <button type="submit">Merge</button>
+            </form>
+            <form hx-post="/noncve/{{ it.card_id }}/ack" {{ hx | safe }}>
+              <input type="hidden" name="days" value="{{ days }}">
+              <input type="text" name="value" placeholder="optional note">
+              <button type="submit">Mark reviewed</button>
+            </form>
+          </div>
+        {% endif %}
       </div>
     {% endfor %}
   {% else %}
     <p class="note">No non-CVE items in this window.</p>
   {% endif %}
+</div>
 {% endblock %}

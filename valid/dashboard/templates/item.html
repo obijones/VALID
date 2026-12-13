@@ -2,6 +2,7 @@
 {% block title %}{{ a.cve_id }} - VALID{% endblock %}
 {% block subhead %}<span>{{ a.cve_id }}</span>{% endblock %}
 {% block content %}
+<div id="cve-detail">
   <h1>{{ a.cve_id }}: {{ a.facts.title }}</h1>
   <p class="row">
     <span class="tier tier-{{ a.tier | lower | replace(' ', '') }}">{{ a.tier }}</span>
@@ -109,5 +110,50 @@
     {% endif %}
   {% endif %}
 
+  <h2>Analyst actions</h2>
+  {% if not actions_enabled %}
+    <p class="note">Actions are disabled: this database predates the analyst_overrides table. Run any <code>valid</code> command once against it to enable them.</p>
+  {% else %}
+    {% set hx = 'hx-target="#cve-detail" hx-select="#cve-detail" hx-swap="outerHTML"' %}
+    {% if overrides %}
+      <p class="row"><strong>Active overrides</strong> (recomputed into the scores above):</p>
+      <ul>
+        {% for o in overrides %}
+          <li>
+            <span class="badge">{{ o.field }}</span>
+            {% if o.value %}= {{ o.value }}{% endif %}
+            {% if o.reason %}<span class="note">"{{ o.reason }}"</span>{% endif %}
+            <form hx-post="/cve/{{ a.cve_id }}/revert" style="display:inline" {{ hx | safe }}>
+              <input type="hidden" name="field" value="{{ o.field }}">
+              <button type="submit">revert</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    <div class="actions">
+      <form hx-post="/cve/{{ a.cve_id }}/dimension" {{ hx | safe }}>
+        <label>Override dimension
+          <select name="dimension">{% for d in dimensions %}<option>{{ d }}</option>{% endfor %}</select>
+        </label>
+        <label>score <input type="number" name="score" min="1" max="10" required></label>
+        <input type="text" name="reason" placeholder="reason (required)" required>
+        <button type="submit">Apply</button>
+      </form>
+      <form hx-post="/cve/{{ a.cve_id }}/category" {{ hx | safe }}>
+        <label>Override Criticality category
+          <select name="category">{% for c in categories %}<option>{{ c }}</option>{% endfor %}</select>
+        </label>
+        <input type="text" name="reason" placeholder="reason (required)" required>
+        <button type="submit">Apply</button>
+      </form>
+      <form hx-post="/cve/{{ a.cve_id }}/ack" {{ hx | safe }}>
+        <label>Acknowledge <input type="text" name="note" placeholder="optional note"></label>
+        <button type="submit">Mark reviewed</button>
+      </form>
+    </div>
+  {% endif %}
+
   <p class="row"><a href="/">&larr; back to the day's items</a></p>
+</div>
 {% endblock %}
