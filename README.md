@@ -33,7 +33,13 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> eei -> re
   Every dimension records its score, the rule that fired, the evidence, and a
   confidence level. Each CVE is scored once, when first seen; later runs leave
   an existing assessment unchanged and only score CVEs not yet assessed (unless
-  you re-score with `valid score --rescore`).
+  you re-score with `valid score --rescore`). The one exception is CISA KEV: a
+  CVE whose KEV state escalates after it was scored (newly listed, or its
+  known-ransomware flag turning to Known) is re-tiered automatically at the end
+  of the score stage, so it reaches Act now and alerts when its Criticality or
+  Effect clear the bar, instead of keeping its pre-KEV tier. Analyst overrides,
+  history and the report's Change column are preserved. This is escalate-only: a
+  KEV entry CISA later withdraws does not de-escalate a stored assessment.
 - **follow** (optional, off by default): fetches the primary sources an
   in-window scored CVE's reporting points to. Candidates are the allowlisted
   outbound links captured from feed articles plus the allowlisted NVD references
@@ -269,10 +275,9 @@ and a retry is never lost when a CVE's activity ages out of the daily window. A
 failed send is not recorded, so it retries next run, and the command exits
 nonzero so a cron job notices.
 
-One gap to know: `valid score` scores each CVE once, so a CVE first scored
-Prioritize that CISA later adds to KEV stays Prioritize and does not alert on its
-own. A KEV listing is the most common real escalation, so to catch it re-score
-(`valid score --rescore`) or promote it from the dashboard.
+A CVE that CISA adds to KEV after it was first scored is re-tiered automatically
+(see the score stage above), so a newly exploited CVE escalates and alerts
+without a manual re-score.
 
 ## How the scores work
 

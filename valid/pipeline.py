@@ -180,9 +180,22 @@ def run_scoring(
         assessment["facts"] = facts_for(conn, inp, cfg)
         prev = db.previous_assessment(conn, cve, scored_at)
         if prev:
-            assessment["previous"] = {
-                "scored_at": prev["scored_at"], "total": prev["total"], "tier": prev["tier"]
-            }
+            # Anchor `previous` to the last PIPELINE score. When the row we
+            # supersede is an analyst patch, its own `previous` already points at
+            # that baseline, so carry it forward rather than pointing at the edit;
+            # otherwise the report's Change column would compare against the
+            # analyst's intermediate edit (bug #50, reachable here through the
+            # automatic KEV re-tier after an edit).
+            if prev.get("analyst_patched"):
+                anchor = prev.get("previous")
+                if anchor:
+                    assessment["previous"] = anchor
+                else:
+                    assessment.pop("previous", None)
+            else:
+                assessment["previous"] = {
+                    "scored_at": prev["scored_at"], "total": prev["total"], "tier": prev["tier"]
+                }
             # A genuine score change is activity; a re-run with the same result is not.
             if prev["total"] != assessment["total"] or prev["tier"] != assessment["tier"]:
                 db.bump_item_activity(conn, cve, scored_at)
@@ -330,6 +343,44 @@ def repatch_cve(conn: sqlite3.Connection, cfg: Config, cve_id: str, field: str) 
         db.bump_item_activity(conn, cve_id, assessment["scored_at"])
     conn.commit()
     return True
+
+
+def _kev_state_changed(stored_kev: dict[str, Any] | None, current_kev: Any) -> bool:
+    """True if a CVE's CISA KEV state ESCALATED since its last full score.
+    `stored_kev` is the assessment's facts["kev"] (a dict when it was KEV-listed,
+    else None); `current_kev` is the live `kev` row (or None). Fires on a new
+    listing, and on a known-ransomware flag turning to Known (which can push
+    Effect to 9 and so to Act now). Escalate-only by design: a CVE not currently
+    listed never fires (collect_kev never deletes a row, so a present -> None drop
+    cannot occur anyway), and a ransomware flag turning away from Known is
+    ignored, so this stage never silently de-escalates an assessment."""
+    if current_kev is None:
+        return False
+    if not stored_kev:
+        return True  # newly listed
+    current_rw = (current_kev["known_ransomware_use"] or "").casefold()
+    stored_rw = (stored_kev.get("known_ransomware_use") or "").casefold()
+    return current_rw == "known" and stored_rw != "known"
+
+
+def rescore_for_kev_changes(conn: sqlite3.Connection, cfg: Config) -> list[dict[str, Any]]:
+    """Re-score any already-scored CVE whose CISA KEV state changed since its last
+    full score. This is the one deliberate exception to the score-once rule: a CVE
+    CISA adds to KEV after it was first scored escalates (Vulnerability -> 10, and
+    to Act now when Criticality or Effect clear the bar) and so becomes alertable,
+    instead of keeping its pre-KEV tier until a manual --rescore. The signal is
+    facts["kev"], which only a full score writes (a dashboard patch carries it
+    forward untouched), so a KEV listing that lands between a score and an analyst
+    edit is still caught. Uses the shared rescore path, so analyst overrides,
+    history and the report's change pointer are all preserved. Returns the
+    re-scored assessments (empty when nothing changed)."""
+    stale = [
+        a["cve_id"] for a in db.latest_assessments(conn, None)
+        if _kev_state_changed((a.get("facts") or {}).get("kev"), db.get_kev(conn, a["cve_id"]))
+    ]
+    if not stale:
+        return []
+    return run_scoring(conn, cfg, stale, rescore=True)
 
 
 def dumps(obj: Any) -> str:

@@ -222,6 +222,24 @@ def test_edit_then_revert_reads_no_change(conn):
     assert _change(after) == "no change"
 
 
+def test_rescore_after_a_patch_anchors_previous_to_the_baseline(conn):
+    # A pipeline rescore that supersedes an analyst patch must compare against the
+    # last pipeline score (the baseline), not the analyst's intermediate edit, so
+    # the Change column stays honest when the automatic KEV re-tier fires after an
+    # edit (bug #50, via the rescore path).
+    cfg = _cfg()
+    seed = _seed_scored_at(conn, cfg, "2020-01-01T00:00:00+00:00")
+    db.save_override(conn, target_kind="cve", target_id=CVE, field="dim:Effect",
+                     value="10", reason="analyst edit")
+    repatch_cve(conn, cfg, CVE, "dim:Effect")
+    run_scoring(conn, cfg, [CVE], rescore=True)
+
+    after = db.latest_assessment(conn, CVE)
+    assert after["previous"]["scored_at"] == seed["scored_at"]
+    assert after["previous"]["total"] == seed["total"]
+    assert after["previous"]["tier"] == seed["tier"]
+
+
 def test_rescore_resets_the_change_anchor(conn):
     # A --rescore is a fresh pipeline score: the next edit anchors against it, not
     # an edit made before the rescore.

@@ -1,0 +1,108 @@
+"""KEV auto-escalation: a CVE CISA adds to KEV after it was first scored must
+re-tier and become alertable, the one deliberate exception to score-once. The
+signal is facts["kev"], which only a full score writes, so a KEV listing that
+lands between a score and a dashboard edit is still caught. Escalate-only.
+"""
+from __future__ import annotations
+
+import json
+
+from valid import alert, db
+from valid.collectors import run_collectors
+from valid.pipeline import (
+    _kev_state_changed, item_ids, repatch_cve, rescore_for_kev_changes,
+    run_enrichment, run_scoring,
+)
+
+from .conftest import EDGE_CVE, LIB_CVE
+
+
+def _run(cfg, conn, client):
+    run_collectors(cfg.enabled_sources(), conn, client, cfg.defaults)
+    ids = item_ids(conn, None)
+    run_enrichment(conn, client, ids, nvd_api_key=None, sleep=False)
+    return {a["cve_id"]: a for a in run_scoring(conn, cfg, ids)}
+
+
+def _dims(a):
+    return {d["dimension"]: d["score"] for d in a["dimensions"]}
+
+
+def test_kev_state_change_detection():
+    # new listing, ransomware flip, same, and the escalate-only boundaries.
+    assert _kev_state_changed(None, {"known_ransomware_use": "Unknown"}) is True
+    assert _kev_state_changed({"known_ransomware_use": "Unknown"},
+                              {"known_ransomware_use": "Known"}) is True
+    assert _kev_state_changed({"known_ransomware_use": "Known"},
+                              {"known_ransomware_use": "Known"}) is False
+    assert _kev_state_changed(None, None) is False
+    # escalate-only: a drop and a ransomware downgrade never fire.
+    assert _kev_state_changed({"known_ransomware_use": "Unknown"}, None) is False
+    assert _kev_state_changed({"known_ransomware_use": "Known"},
+                              {"known_ransomware_use": "Unknown"}) is False
+
+
+def test_newly_kev_listed_cve_escalates_and_is_alertable(cfg, conn, client):
+    run_collectors(cfg.enabled_sources(), conn, client, cfg.defaults)
+    ids = item_ids(conn, None)
+    run_enrichment(conn, client, ids, nvd_api_key=None, sleep=False)
+    # Score the edge CVE as if CISA had not listed it yet: pull its KEV row, keep
+    # the raw entry to re-list it in a moment.
+    raw = conn.execute("SELECT raw_json FROM kev WHERE cve_id = ?", (EDGE_CVE,)).fetchone()["raw_json"]
+    conn.execute("DELETE FROM kev WHERE cve_id = ?", (EDGE_CVE,))
+    conn.commit()
+    before = {a["cve_id"]: a for a in run_scoring(conn, cfg, ids)}[EDGE_CVE]
+    assert before["facts"]["kev"] is None
+    assert _dims(before)["Vulnerability"] != 10
+    assert before["tier"] != "Act now"
+
+    # CISA lists it. The stage re-tiers it this run.
+    db.upsert_kev(conn, json.loads(raw))
+    conn.commit()
+    changed = rescore_for_kev_changes(conn, cfg)
+    assert EDGE_CVE in [a["cve_id"] for a in changed]
+
+    after = db.latest_assessment(conn, EDGE_CVE)
+    assert _dims(after)["Vulnerability"] == 10
+    assert after["tier"] == "Act now"
+    assert after["facts"]["kev"] is not None
+
+    cfg.alerts = {"enabled": True, "trigger_tiers": ["Act now"]}
+    alertable = [x["cve_id"] for x in alert.alertable(conn, cfg, [after])]
+    assert EDGE_CVE in alertable
+
+
+def test_unchanged_kev_writes_no_new_assessment(cfg, conn, client):
+    # Score-once holds: with KEV unchanged, the stage re-scores nothing.
+    _run(cfg, conn, client)
+    n_before = conn.execute("SELECT COUNT(*) AS c FROM assessments").fetchone()["c"]
+    assert rescore_for_kev_changes(conn, cfg) == []
+    n_after = conn.execute("SELECT COUNT(*) AS c FROM assessments").fetchone()["c"]
+    assert n_after == n_before
+
+
+def test_kev_rescore_fires_after_an_unrelated_edit_and_keeps_overrides(cfg, conn, client):
+    # KEV arrives, then an analyst edits an unrelated dimension before the next
+    # run. The patch carries the pre-KEV facts forward, so the stage must still
+    # catch the KEV change, and the analyst's override must survive the rescore.
+    _run(cfg, conn, client)
+    assert db.latest_assessment(conn, LIB_CVE)["facts"]["kev"] is None
+
+    db.upsert_kev(conn, {
+        "cveID": LIB_CVE, "vendorProject": "OpenSSL", "product": "OpenSSL",
+        "vulnerabilityName": "OpenSSL RCE", "dateAdded": "2026-02-01",
+        "shortDescription": "exploited in the wild", "requiredAction": "patch",
+        "dueDate": "2026-02-15", "knownRansomwareCampaignUse": "Unknown"})
+    db.save_override(conn, target_kind="cve", target_id=LIB_CVE,
+                     field="dim:Accessibility", value="7", reason="analyst note")
+    repatch_cve(conn, cfg, LIB_CVE, "dim:Accessibility")
+    patched = db.latest_assessment(conn, LIB_CVE)
+    assert patched["facts"]["kev"] is None            # pre-KEV facts carried forward
+    assert _dims(patched)["Accessibility"] == 7
+
+    changed = rescore_for_kev_changes(conn, cfg)
+    assert LIB_CVE in [a["cve_id"] for a in changed]
+    after = db.latest_assessment(conn, LIB_CVE)
+    assert _dims(after)["Vulnerability"] == 10        # KEV now drives Vulnerability
+    assert after["facts"]["kev"] is not None
+    assert _dims(after)["Accessibility"] == 7         # override survived the rescore
