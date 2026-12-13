@@ -1,21 +1,32 @@
-"""The FastAPI app for the read-only analyst dashboard.
+"""The FastAPI app for the analyst dashboard.
 
-Read-only on purpose: each request opens its own SQLite connection in
-`mode=ro` (no migrations, so pointing the dashboard at a database never changes
-it), and FastAPI runs the sync routes in a threadpool, so a per-request
+Reads open their own SQLite connection in `mode=ro` (no migrations, so a read
+never changes the database). Analyst actions open a separate `mode=rw`
+connection that still never migrates: the pipeline owns the schema, so if the
+database predates the analyst_overrides table the dashboard disables its actions
+and says to run any `valid` command once, rather than migrate behind the
+pipeline's back. FastAPI runs the sync routes in a threadpool, so a per-request
 connection is also what keeps SQLite's single-thread rule satisfied.
+
+Writes are guarded against cross-site posting: a loopback-only server with no
+auth would otherwise let any page the analyst has open POST to it. Every write
+requires the HX-Request header (which a cross-origin form cannot set and no
+preflight is allowed for) and a loopback Host (to block DNS rebinding).
 """
 from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from .. import db
 from ..config import load_config
+from ..pipeline import DIMENSION_NAMES, repatch_cve
 from ..report import (
     _non_cve_ordered,
     assemble_day,
@@ -25,11 +36,30 @@ from ..report import (
 )
 from .view import eei_display, safe_href
 
+_LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
+_STATIC = Path(__file__).parent / "static"
+
 
 def _ro_connect(db_path: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row  # match db.connect, minus the migrations
     return conn
+
+
+def _rw_connect(db_path: str | Path) -> sqlite3.Connection:
+    # mode=rw opens an existing database for writing but, unlike db.connect, runs
+    # no SCHEMA and no migrate(): the pipeline owns the schema.
+    conn = sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=rw", uri=True)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _actions_enabled(db_path: str | Path) -> bool:
+    conn = _ro_connect(db_path)
+    try:
+        return db.has_table(conn, "analyst_overrides") and db.schema_current(conn)
+    finally:
+        conn.close()
 
 
 def create_app(
@@ -38,27 +68,100 @@ def create_app(
     app = FastAPI(title="VALID analyst dashboard")
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
     templates.env.filters["safe_href"] = safe_href
+    app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
     cfg = load_config(config_dir)  # read-only; loaded once at startup
+    categories = [c["name"] for c in cfg.criticality.get("categories", [])]
+
+    def _guard_write(request: Request) -> None:
+        if request.headers.get("hx-request") != "true":
+            raise HTTPException(status_code=403, detail="write requires the dashboard UI")
+        host = (request.headers.get("host") or "").rsplit(":", 1)[0]
+        if host not in _LOOPBACK:
+            raise HTTPException(status_code=403, detail="writes are loopback-only")
+        if not _actions_enabled(db_path):
+            raise HTTPException(
+                status_code=409,
+                detail="actions are disabled: run any `valid` command once to migrate this database",
+            )
+
+    def _write(apply: Callable[[sqlite3.Connection], None]) -> None:
+        conn = _rw_connect(db_path)
+        try:
+            apply(conn)
+        finally:
+            conn.close()
+
+    def _index_context(days: int) -> dict[str, Any]:
+        conn = _ro_connect(db_path)
+        enabled = db.has_table(conn, "analyst_overrides") and db.schema_current(conn)
+        try:
+            assessments, non_cve = assemble_day(conn, cfg, config_dir, days)
+            noncve_overrides = (
+                [dict(o) for o in db.all_overrides(conn, "non_cve")] if enabled else [])
+        finally:
+            conn.close()
+        ordered = _non_cve_ordered(non_cve)
+        cards = []
+        for it in ordered:
+            card = non_cve_item_json(it)
+            card["card_id"] = it.get("card_id")
+            card["ack"] = it.get("ack")
+            card["category_by_analyst"] = bool(it.get("category_by_analyst"))
+            cards.append(card)
+        return {
+            "days": days,
+            "items": sort_assessments(assessments, cfg.rubric),
+            "non_cve": cards,
+            "card_ids": [c["card_id"] for c in cards if c["card_id"]],
+            "noncve_overrides": noncve_overrides,
+            "actions_enabled": enabled,
+        }
+
+    def _detail_context(cve_id: str) -> dict[str, Any] | None:
+        conn = _ro_connect(db_path)
+        enabled = db.has_table(conn, "analyst_overrides") and db.schema_current(conn)
+        try:
+            a = load_one_cve(conn, cfg, config_dir, cve_id)
+            overrides = (
+                [dict(o) for o in db.get_overrides(conn, "cve", a["cve_id"])]
+                if (a and enabled) else []
+            )
+        finally:
+            conn.close()
+        if a is None:
+            return None
+        return {
+            "a": a,
+            "eei": eei_display(a.get("eei")),
+            "dimensions": list(DIMENSION_NAMES),
+            "categories": categories,
+            "overrides": overrides,
+            "actions_enabled": enabled,
+        }
+
+    def _render_index(request: Request, days: int) -> Any:
+        return templates.TemplateResponse(
+            request=request, name="index.html", context=_index_context(days))
+
+    def _render_detail(request: Request, cve_id: str) -> Any:
+        ctx = _detail_context(cve_id)
+        if ctx is None:
+            raise HTTPException(status_code=404, detail=f"No assessment for {cve_id}")
+        return templates.TemplateResponse(request=request, name="item.html", context=ctx)
+
+    # ---- reads ----
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request, days: int = default_days) -> Any:
-        conn = _ro_connect(db_path)
-        try:
-            assessments, non_cve = assemble_day(conn, cfg, config_dir, days)
-        finally:
-            conn.close()
-        return templates.TemplateResponse(
-            request=request,
-            name="index.html",
-            context={
-                "days": days,
-                "items": sort_assessments(assessments, cfg.rubric),
-                "non_cve": [non_cve_item_json(it) for it in _non_cve_ordered(non_cve)],
-            },
-        )
+        return _render_index(request, days)
 
     @app.get("/cve/{cve_id}", response_class=HTMLResponse)
     def detail(request: Request, cve_id: str) -> Any:
+        return _render_detail(request, cve_id)
+
+    # ---- CVE actions ----
+
+    def _require_assessed(cve_id: str) -> str:
         conn = _ro_connect(db_path)
         try:
             a = load_one_cve(conn, cfg, config_dir, cve_id)
@@ -66,9 +169,123 @@ def create_app(
             conn.close()
         if a is None:
             raise HTTPException(status_code=404, detail=f"No assessment for {cve_id}")
-        return templates.TemplateResponse(
-            request=request, name="item.html",
-            context={"a": a, "eei": eei_display(a.get("eei"))},
-        )
+        return a["cve_id"]  # canonical casing
+
+    @app.post("/cve/{cve_id}/dimension", response_class=HTMLResponse)
+    def cve_dimension(
+        request: Request, cve_id: str,
+        dimension: str = Form(...), score: int = Form(...), reason: str = Form(...),
+    ) -> Any:
+        _guard_write(request)
+        cve = _require_assessed(cve_id)
+        if dimension not in DIMENSION_NAMES:
+            raise HTTPException(status_code=422, detail="unknown dimension")
+        if not 1 <= score <= 10:
+            raise HTTPException(status_code=422, detail="score must be 1 to 10")
+        if not reason.strip():
+            raise HTTPException(status_code=422, detail="a reason is required")
+
+        def apply(conn: sqlite3.Connection) -> None:
+            field = f"dim:{dimension}"
+            db.save_override(conn, target_kind="cve", target_id=cve, field=field,
+                             value=str(score), reason=reason.strip(), commit=False)
+            if dimension == "Criticality":  # one Criticality source at a time
+                db.clear_override(conn, target_kind="cve", target_id=cve,
+                                  field="criticality_category", commit=False)
+            conn.commit()
+            repatch_cve(conn, cfg, cve, field)
+        _write(apply)
+        return _render_detail(request, cve)
+
+    @app.post("/cve/{cve_id}/category", response_class=HTMLResponse)
+    def cve_category(
+        request: Request, cve_id: str,
+        category: str = Form(...), reason: str = Form(...),
+    ) -> Any:
+        _guard_write(request)
+        cve = _require_assessed(cve_id)
+        if category not in categories:
+            raise HTTPException(status_code=422, detail="unknown Criticality category")
+        if not reason.strip():
+            raise HTTPException(status_code=422, detail="a reason is required")
+
+        def apply(conn: sqlite3.Connection) -> None:
+            db.save_override(conn, target_kind="cve", target_id=cve,
+                             field="criticality_category", value=category,
+                             reason=reason.strip(), commit=False)
+            db.clear_override(conn, target_kind="cve", target_id=cve,
+                              field="dim:Criticality", commit=False)
+            conn.commit()
+            repatch_cve(conn, cfg, cve, "criticality_category")
+        _write(apply)
+        return _render_detail(request, cve)
+
+    @app.post("/cve/{cve_id}/ack", response_class=HTMLResponse)
+    def cve_ack(request: Request, cve_id: str, note: str = Form("")) -> Any:
+        _guard_write(request)
+        cve = _require_assessed(cve_id)
+        _write(lambda conn: db.save_override(
+            conn, target_kind="cve", target_id=cve, field="ack", value=note.strip()))
+        return _render_detail(request, cve)
+
+    @app.post("/cve/{cve_id}/revert", response_class=HTMLResponse)
+    def cve_revert(request: Request, cve_id: str, field: str = Form(...)) -> Any:
+        _guard_write(request)
+        cve = _require_assessed(cve_id)
+        if field not in {f"dim:{n}" for n in DIMENSION_NAMES} | {"criticality_category", "ack"}:
+            raise HTTPException(status_code=422, detail="unknown field")
+
+        def apply(conn: sqlite3.Connection) -> None:
+            db.clear_override(conn, target_kind="cve", target_id=cve, field=field)
+            if field != "ack":
+                repatch_cve(conn, cfg, cve, field)
+        _write(apply)
+        return _render_detail(request, cve)
+
+    # ---- non-CVE actions (read overlay; no re-score needed) ----
+
+    def _article_of(card_id: str) -> int:
+        kind, _, rest = card_id.partition(":")
+        if kind != "article" or not rest.isdigit():
+            raise HTTPException(status_code=422, detail="bad card id")
+        aid = int(rest)
+        conn = _ro_connect(db_path)
+        try:
+            if not conn.execute("SELECT 1 FROM articles WHERE id = ?", (aid,)).fetchone():
+                raise HTTPException(status_code=404, detail="no such article")
+        finally:
+            conn.close()
+        return aid
+
+    @app.post("/noncve/{card_id}/{action}", response_class=HTMLResponse)
+    def noncve_action(
+        request: Request, card_id: str, action: str,
+        reason: str = Form(""), value: str = Form(""), days: int = Form(default_days),
+    ) -> Any:
+        _guard_write(request)
+        if action == "revert":
+            field = value  # the field being cleared
+            if field not in {"not_relevant", "category", "merge_into", "detach", "ack"}:
+                raise HTTPException(status_code=422, detail="unknown field")
+            _write(lambda conn: db.clear_override(
+                conn, target_kind="non_cve", target_id=card_id, field=field))
+            return _render_index(request, days)
+        field_for = {"not_relevant": "not_relevant", "category": "category",
+                     "merge": "merge_into", "detach": "detach", "ack": "ack"}
+        if action not in field_for:
+            raise HTTPException(status_code=422, detail="unknown action")
+        src = _article_of(card_id)  # also 404s an unknown article
+        if action in ("not_relevant", "detach") and not reason.strip():
+            raise HTTPException(status_code=422, detail="a reason is required")
+        if action == "category" and not value.strip():
+            raise HTTPException(status_code=422, detail="a category is required")
+        if action == "merge":
+            dest = _article_of(value.strip())  # 422/404 if missing
+            if dest == src:
+                raise HTTPException(status_code=422, detail="cannot merge a card into itself")
+        _write(lambda conn: db.save_override(
+            conn, target_kind="non_cve", target_id=card_id, field=field_for[action],
+            value=value.strip() or None, reason=reason.strip() or None))
+        return _render_index(request, days)
 
     return app

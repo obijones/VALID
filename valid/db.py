@@ -406,6 +406,32 @@ def _m013_eei(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m014_analyst_overrides(conn: sqlite3.Connection) -> None:
+    """Phase 5: analyst corrections, saved in the database so a review survives a
+    re-run and the next scoring pass honors it. One row per (target, field),
+    replaced on change and deleted on revert. `target_kind` is 'cve' or 'non_cve';
+    `target_id` is the CVE id, or a non-CVE card id ('item:<n>' or 'article:<n>').
+    `field` names what was corrected (a CARVER dimension 'dim:<Name>', the
+    'criticality_category', an 'ack', or for non-CVE cards 'not_relevant',
+    'category', 'merge_into' and 'detach'); `value` is the payload and `reason`
+    the analyst's note. CVE corrections are patched straight into the stored
+    assessment when written; non-CVE corrections are a read overlay applied when
+    the report and dashboard assemble the day, so they never fight re-triage or
+    re-clustering."""
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS analyst_overrides (
+            target_kind TEXT NOT NULL,
+            target_id   TEXT NOT NULL,
+            field       TEXT NOT NULL,
+            value       TEXT,
+            reason      TEXT,
+            actor       TEXT NOT NULL DEFAULT 'analyst',
+            created_at  TEXT NOT NULL,
+            PRIMARY KEY (target_kind, target_id, field)
+        )"""
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
@@ -420,12 +446,26 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m011_triage_category,
     _m012_triage_category_rationale,
     _m013_eei,
+    _m014_analyst_overrides,
 ]
 
 
 def _schema_version(conn: sqlite3.Connection) -> int:
     row = conn.execute("SELECT version FROM schema_version LIMIT 1").fetchone()
     return int(row["version"]) if row else 0
+
+
+def has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    ).fetchone() is not None
+
+
+def schema_current(conn: sqlite3.Connection) -> bool:
+    """True when the database has every migration this code knows. A read-only
+    viewer that cannot migrate uses this to decide whether its write actions and
+    overlay reads are available on the database it was pointed at."""
+    return _schema_version(conn) >= len(MIGRATIONS)
 
 
 def migrate(conn: sqlite3.Connection) -> int:
@@ -869,6 +909,16 @@ def previous_assessment(conn: sqlite3.Connection, cve_id: str, before: str) -> d
     return json.loads(row["data_json"]) if row else None
 
 
+def latest_assessment(conn: sqlite3.Connection, cve_id: str) -> dict[str, Any] | None:
+    """The most recent stored assessment dict for one CVE, window or not. Used by
+    the analyst-override patch, which recomputes the overridden dimension in place."""
+    row = conn.execute(
+        "SELECT data_json FROM assessments WHERE cve_id = ? ORDER BY scored_at DESC LIMIT 1",
+        (cve_id,),
+    ).fetchone()
+    return json.loads(row["data_json"]) if row else None
+
+
 # ---- LLM usage, batches, and the pending-work queue (Phase 1) ----
 
 def log_llm_usage(
@@ -1197,6 +1247,55 @@ def save_eei(
 
 def get_eei(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM eei WHERE cve_id = ?", (cve_id,)).fetchone()
+
+
+# ---- analyst overrides (Phase 5) ----
+
+def save_override(
+    conn: sqlite3.Connection, *, target_kind: str, target_id: str, field: str,
+    value: str | None = None, reason: str | None = None, actor: str = "analyst",
+    commit: bool = True,
+) -> None:
+    """Record (replacing) one analyst correction. See _m014 for the field vocabulary."""
+    conn.execute(
+        """INSERT INTO analyst_overrides
+             (target_kind, target_id, field, value, reason, actor, created_at)
+           VALUES (?,?,?,?,?,?,?)
+           ON CONFLICT(target_kind, target_id, field) DO UPDATE SET
+             value=excluded.value, reason=excluded.reason,
+             actor=excluded.actor, created_at=excluded.created_at""",
+        (target_kind, target_id, field, value, reason, actor, utcnow(precise=True)),
+    )
+    if commit:
+        conn.commit()
+
+
+def clear_override(
+    conn: sqlite3.Connection, *, target_kind: str, target_id: str, field: str,
+    commit: bool = True,
+) -> None:
+    conn.execute(
+        "DELETE FROM analyst_overrides WHERE target_kind=? AND target_id=? AND field=?",
+        (target_kind, target_id, field),
+    )
+    if commit:
+        conn.commit()
+
+
+def get_overrides(
+    conn: sqlite3.Connection, target_kind: str, target_id: str,
+) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM analyst_overrides WHERE target_kind=? AND target_id=?",
+        (target_kind, target_id),
+    ).fetchall()
+
+
+def all_overrides(conn: sqlite3.Connection, target_kind: str) -> list[sqlite3.Row]:
+    """Every override for a kind, for the assembly overlay (one query per day)."""
+    return conn.execute(
+        "SELECT * FROM analyst_overrides WHERE target_kind=?", (target_kind,)
+    ).fetchall()
 
 
 # ---- triage (Phase 3: non-CVE items) ----

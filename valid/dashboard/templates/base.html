@@ -29,7 +29,15 @@
     .row { margin: 0.25rem 0; }
     .card { border: 1px solid #8884; border-radius: 0.4rem; padding: 0.5rem 0.75rem;
             margin: 0.5rem 0; }
+    .actions { border-top: 1px dashed #8884; margin-top: 0.5rem; padding-top: 0.5rem; }
+    .actions form { display: inline-flex; gap: 0.3rem; align-items: baseline;
+                    flex-wrap: wrap; margin: 0.2rem 0; }
+    .actions input[type=text] { min-width: 10rem; }
+    .actions input[type=number] { width: 4rem; }
+    .badge { font-size: 0.85em; padding: 0.05rem 0.4rem; border-radius: 0.3rem;
+             border: 1px solid #8886; background: #8882; }
   </style>
+  <script src="/static/htmx.min.js"></script>
 </head>
 <body>
   <header>
