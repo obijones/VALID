@@ -168,7 +168,9 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> eei -> re
   acknowledge it as reviewed, and revert any of these. An override recomputes
   that CVE's stored assessment in the same request, touching only the dimension
   you changed and recomputing the total and tier, so the five you did not touch
-  keep their scores; a revert recomputes that dimension's baseline exactly. On a
+  keep their scores; a revert recomputes that dimension from the evidence stored
+  now (the same inputs, so in a single review session it restores the prior
+  value). On a
   non-CVE card: mark it not relevant, correct its category, detach an article to
   its own card, merge one card into another, acknowledge, and revert. Non-CVE
   corrections are a read overlay reapplied every time the day is assembled, so

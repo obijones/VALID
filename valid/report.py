@@ -425,6 +425,7 @@ def _noncve_source(r: sqlite3.Row, names: dict[str, str], reliability: dict[str,
     return {
         "source": names.get(sid, sid), "reliability": reliability.get(sid),
         "published": r["published"], "url": r["url"], "title": r["title"],
+        "article_id": r["id"],  # stable key for a per-source analyst action (detach)
     }
 
 
@@ -464,39 +465,40 @@ def _assignment(
     return {}
 
 
-def _card_id(gid: tuple) -> str:
-    return f"{gid[0]}:{gid[1]}"
+def _article_id(card_id: str) -> int | None:
+    """The article id inside an "article:<n>" card/override id, or None."""
+    kind, _, rest = (card_id or "").partition(":")
+    return int(rest) if kind == "article" and rest.isdigit() else None
 
 
-def _gid(card_id: str) -> tuple:
-    kind, _, rest = card_id.partition(":")
-    return (kind, int(rest) if rest.isdigit() else rest)
-
-
-def _noncve_overlay(override_rows: list[sqlite3.Row]) -> tuple:
-    """Turn stored non-CVE overrides into lookup maps: articles pulled out to
-    their own card (detach), card-to-card merges, and per-card corrections
-    (not_relevant, category, ack)."""
-    detach: set[str] = set()
-    merge: dict[str, str] = {}
-    per_card: dict[str, dict[str, sqlite3.Row]] = {}
+def _noncve_overlay(override_rows: list[sqlite3.Row]) -> dict[int, dict[str, sqlite3.Row]]:
+    """Index non-CVE overrides by the article they name. Every non-CVE override is
+    keyed on a member article id, which never changes, rather than the item id,
+    which re-triage and re-clustering reset. A card is corrected when any of its
+    member articles carries the override."""
+    by_article: dict[int, dict[str, sqlite3.Row]] = {}
     for o in override_rows:
-        tid, f = o["target_id"], o["field"]
-        if f == "detach":
-            detach.add(tid)
-        elif f == "merge_into":
-            merge[tid] = o["value"]
-        else:
-            per_card.setdefault(tid, {})[f] = o
-    return detach, merge, per_card
+        aid = _article_id(o["target_id"])
+        if aid is not None:
+            by_article.setdefault(aid, {})[o["field"]] = o
+    return by_article
 
 
-def _resolve_merge(cid: str, merge: dict[str, str]) -> str:
-    seen = {cid}
-    while cid in merge and merge[cid] not in seen:
-        cid = merge[cid]
-        seen.add(cid)
-    return cid
+class _Union:
+    """Tiny union-find over group ids, for applying analyst merges."""
+
+    def __init__(self) -> None:
+        self.parent: dict[Any, Any] = {}
+
+    def find(self, x: Any) -> Any:
+        self.parent.setdefault(x, x)
+        while self.parent[x] != x:
+            self.parent[x] = self.parent[self.parent[x]]
+            x = self.parent[x]
+        return x
+
+    def union(self, a: Any, b: Any) -> None:
+        self.parent[self.find(a)] = self.find(b)
 
 
 def build_non_cve_items(
@@ -517,40 +519,69 @@ def build_non_cve_items(
     bucketed as threat_landscape (surfaced, not scored). When they are None (the
     rubric did not load), items are rendered without scores and the page says so,
     so the report still writes."""
-    detach, merge, per_card = _noncve_overlay(overrides or [])
+    by_article = _noncve_overlay(overrides or [])
+    # Pass 1: group item rows by their natural card (the non_cve_item, or the
+    # article itself when unclustered), applying any analyst detach that splits an
+    # article to its own card. row_order keeps the newest-first order so a group's
+    # representative stays the latest report.
     groups: dict[tuple, list[sqlite3.Row]] = {}
     group_order: list[tuple] = []
+    row_order: dict[int, int] = {}
     items: list[dict[str, Any]] = []
-    for r in rows:
+    for i, r in enumerate(rows):
         bucket = _noncve_bucket(r["status"], r["type"])
-        if bucket == "item":
-            # Analyst split: an article detached from its item becomes its own card.
-            if f"article:{r['id']}" in detach:
-                gid: tuple = ("article", r["id"])
-            else:
-                gid = ("item", r["item_id"]) if r["item_id"] is not None else ("article", r["id"])
-            # Analyst merge: route a card's rows to the card it was merged into.
-            gid = _gid(_resolve_merge(_card_id(gid), merge))
-            if gid not in groups:
-                groups[gid] = []
-                group_order.append(gid)
-            groups[gid].append(r)
-        else:
+        if bucket != "item":
             items.append({
                 "bucket": bucket, "type": r["type"], "review_reason": r["review_reason"],
                 "sources": [_noncve_source(r, names, reliability)],
             })
+            continue
+        aid = r["id"]
+        row_order[aid] = i
+        if "detach" in by_article.get(aid, {}):
+            gid: tuple = ("article", aid)
+        else:
+            gid = ("item", r["item_id"]) if r["item_id"] is not None else ("article", aid)
+        if gid not in groups:
+            groups[gid] = []
+            group_order.append(gid)
+        groups[gid].append(r)
+    # Pass 2: apply analyst merges. A merge names a member article of each card, so
+    # union the groups those two articles currently belong to. Keyed on article
+    # ids, a merge survives the re-triage and re-clustering that reset item ids.
+    where = {r["id"]: gid for gid, ms in groups.items() for r in ms}
+    uf = _Union()
+    for aid, fields in by_article.items():
+        mo = fields.get("merge_into")
+        if mo and aid in where:
+            dest = _article_id(mo["value"])
+            if dest in where:
+                uf.union(where[aid], where[dest])
+    merged: dict[tuple, list[sqlite3.Row]] = {}
+    merged_order: list[tuple] = []
     for gid in group_order:
-        ov = per_card.get(_card_id(gid), {})
-        members = groups[gid]
+        root = uf.find(gid)
+        if root not in merged:
+            merged[root] = []
+            merged_order.append(root)
+        merged[root] += groups[gid]
+    # Pass 3: build each card.
+    for root in merged_order:
+        members = sorted(merged[root], key=lambda m: row_order[m["id"]])
         rep = members[0]  # newest member: the card speaks from the latest report
         typ = rep["type"]
+        # Card-level overrides are read from any member, the representative first,
+        # so a correction holds even if the member it was keyed on is no longer rep.
+        card_ov: dict[str, sqlite3.Row] = {}
+        for m in members:
+            for f, o in by_article.get(m["id"], {}).items():
+                card_ov.setdefault(f, o)
         # Analyst marked the whole card not relevant: it leaves the items and goes
         # to the audit list with the analyst's reason, still surfaced exactly once.
-        if "not_relevant" in ov:
+        if "not_relevant" in card_ov:
             items.append({
                 "bucket": "not_relevant", "type": typ,
-                "review_reason": ov["not_relevant"]["reason"] or "analyst marked not relevant",
+                "review_reason": card_ov["not_relevant"]["reason"] or "analyst marked not relevant",
                 "by_analyst": True,
                 "sources": [_noncve_source(m, names, reliability) for m in members],
             })
@@ -561,7 +592,7 @@ def build_non_cve_items(
         expected = _EXPECTED_KINDS.get(typ, [])
         item: dict[str, Any] = {
             "bucket": "item",
-            "card_id": _card_id(gid),
+            "card_id": f"article:{rep['id']}",
             "type": typ,
             "target": rep["target"],
             "target_grounded": bool(rep["target_grounded"]),
@@ -580,12 +611,12 @@ def build_non_cve_items(
             "category": _display_category(rep["category"]),
             "data_sensitivity": _display_category(rep["data_sensitivity"]),
         }
-        cat_override = ov["category"]["value"] if "category" in ov else None
+        cat_override = card_ov["category"]["value"] if "category" in card_ov else None
         if cat_override is not None:
             item["category"] = _display_category(cat_override)
             item["category_by_analyst"] = True
-        if "ack" in ov:
-            item["ack"] = {"note": ov["ack"]["value"] or "", "actor": ov["ack"]["actor"]}
+        if "ack" in card_ov:
+            item["ack"] = {"note": card_ov["ack"]["value"] or "", "actor": card_ov["ack"]["actor"]}
         if rubrics is not None and criticality is not None:
             s = score_item(typ, _assignment(typ, rep, kept, cat_override), rubrics, criticality)
             item.update(score=s.score, score_basis=s.basis, score_evidence=s.evidence,
@@ -707,9 +738,12 @@ def _render_non_cve_audit(title: str, blurb: str, items: list[dict[str, Any]], *
         return []
     lines = [f"## {title}", "", blurb, ""]
     for it in items:
-        s = it["sources"][0]
         tail = f" ({_clean(it['review_reason'])})" if reason and it.get("review_reason") else ""
-        lines.append(f"- [{_clean(s['title'])}]({s['url']}) ({_clean(s['source'])}){tail}")
+        # One line per source: a model audit row carries one, but an analyst
+        # not_relevant on a multi-article card carries all its members, and every
+        # one must still appear (the exactly-once guarantee).
+        for s in it["sources"]:
+            lines.append(f"- [{_clean(s['title'])}]({s['url']}) ({_clean(s['source'])}){tail}")
     lines.append("")
     return lines
 

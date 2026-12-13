@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from valid import db  # noqa: E402
 from valid.carver import score_item  # noqa: E402
+from valid.cluster import assign_non_cve_items  # noqa: E402
 from valid.config import load_config  # noqa: E402
 from valid.dashboard import create_app  # noqa: E402
 from valid.pipeline import build_inputs  # noqa: E402
@@ -177,6 +178,42 @@ def test_noncve_validation(tmp_path):
                   data={"reason": "  ", "days": "0"}).status_code == 422
     assert c.post(f"/noncve/article:{aid}/category", headers=HX,
                   data={"value": "", "days": "0"}).status_code == 422
+    # junk card ids and a merge into a missing / self article are refused.
+    assert c.post("/noncve/garbage/ack", headers=HX, data={"days": "0"}).status_code == 422
+    assert c.post("/noncve/article:999999/ack", headers=HX,
+                  data={"days": "0"}).status_code == 404
+    assert c.post(f"/noncve/article:{aid}/merge", headers=HX,
+                  data={"value": f"article:{aid}", "days": "0"}).status_code == 422
+
+
+def _seed_two_clustered(tmp_path):
+    path = str(tmp_path / "valid.db")
+    conn = db.connect(path)
+    ids = []
+    for u, text in (("u/a", "Acme breach one."), ("u/b", "Acme breach two.")):
+        aid = db.insert_article(conn, source_id="f", url=u, title="Breach", published="raw",
+                                published_iso=db.utcnow(), summary="s", full_text="b",
+                                content_hash="h" + u, kind="feed")
+        t = Triage(type=ItemType.VENDOR_BREACH, target="Acme", category="", data_sensitivity="",
+                   category_rationale="", facts=[StoryFact(kind=FactKind.DATA_EXPOSED,
+                   value="names", supporting_sentence=text)])
+        db.save_triage(conn, aid, process_triage(t, text), content_hash="h" + u, source="model")
+        ids.append(aid)
+    assign_non_cve_items(conn)
+    conn.commit()
+    conn.close()
+    return path, ids
+
+
+def test_detach_through_endpoint_splits_a_clustered_item(tmp_path):
+    path, (a, b) = _seed_two_clustered(tmp_path)
+    c = _client(path)
+    before = c.get("/?days=0").text.count('/category"')  # one category form per card
+    assert before == 1  # a and b are one clustered card
+    r = c.post(f"/noncve/article:{b}/detach", headers=HX,
+               data={"reason": "unrelated", "days": "0"})
+    assert r.status_code == 200
+    assert r.text.count('/category"') == 2  # now two cards
 
 
 # ---- static assets + wiring ----

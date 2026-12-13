@@ -10,8 +10,14 @@ from typing import Any
 
 import httpx
 
+from dataclasses import replace
+
 from . import db
-from .carver import Inputs, score_item
+from .carver import (
+    DimensionScore, Inputs, assign_tier, score_accessibility, score_criticality,
+    score_effect, score_item, score_recognizability, score_recuperability,
+    score_vulnerability,
+)
 from .config import Config
 from .criticality import classify
 from .enrich import (
@@ -167,6 +173,9 @@ def run_scoring(
             log.info("Skipping scoring for %s: NVD status '%s'", cve, inp.nvd.status)
             continue
         assessment = score_item(inp, cfg.rubric)
+        # Honor any analyst overrides so a re-score (which rebuilds every
+        # dimension from stored evidence) does not silently discard them.
+        apply_cve_overrides(conn, cfg, cve, assessment, inp)
         assessment["scored_at"] = scored_at
         assessment["facts"] = facts_for(conn, inp, cfg)
         prev = db.previous_assessment(conn, cve, scored_at)
@@ -195,6 +204,13 @@ def override_fields_for_cve(cve_id: str) -> list[str]:
     return [f"dim:{n}" for n in DIMENSION_NAMES] + ["criticality_category"]
 
 
+_SCORERS = {
+    "Criticality": score_criticality, "Accessibility": score_accessibility,
+    "Recuperability": score_recuperability, "Vulnerability": score_vulnerability,
+    "Effect": score_effect, "Recognizability": score_recognizability,
+}
+
+
 def _override_classification(cfg: Config, category_name: str):
     """A Classification for an analyst's Criticality category choice, mirroring the
     YAML-override path in criticality.classify. Raises ValueError on an unknown
@@ -215,68 +231,83 @@ def _override_classification(cfg: Config, category_name: str):
     )
 
 
-def repatch_cve(conn: sqlite3.Connection, cfg: Config, cve_id: str, field: str) -> bool:
-    """Recompute the stored assessment for one analyst correction on `field`,
-    touching only the dimension(s) that field names and recomputing the total and
-    tier from the other five (unchanged, so their scored-once decision stands).
-    Applies the active override when one is set, or the freshly recomputed baseline
-    when it was just cleared. Scoring reads only stored evidence (no fetch, no
-    model), so this is free and runs inside the write request. Returns False when
-    the CVE has no stored assessment to patch."""
-    from dataclasses import replace
-
-    from .carver import (
-        DimensionScore, assign_tier, score_accessibility, score_criticality,
-        score_effect, score_recognizability, score_recuperability, score_vulnerability,
-    )
-
-    scorers = {
-        "Criticality": score_criticality, "Accessibility": score_accessibility,
-        "Recuperability": score_recuperability, "Vulnerability": score_vulnerability,
-        "Effect": score_effect, "Recognizability": score_recognizability,
-    }
-    assessment = db.latest_assessment(conn, cve_id)
-    if assessment is None:
-        return False
+def _retier(cfg: Config, inp: Inputs, assessment: dict[str, Any]) -> None:
     dims = assessment["dimensions"]
     idx = {d["dimension"]: i for i, d in enumerate(dims)}
-    active = {o["field"]: o for o in db.get_overrides(conn, "cve", cve_id)}
-    inp = build_inputs(conn, cfg, cve_id)
-
-    if field == "criticality_category":
-        o = active.get("criticality_category")
-        used = replace(inp, classification=_override_classification(cfg, o["value"])) if o else inp
-        crit = score_criticality(used, cfg.rubric)
-        recog = score_recognizability(used, cfg.rubric)
-        if o:
-            # Distinguish a dashboard override from the YAML overrides: map, which
-            # classify() also reports as method 'override'.
-            crit.rule = f"Analyst override (dashboard): category '{o['value']}'"
-            crit.evidence.append(f"analyst reason: {o['reason']}")
-            recog.evidence.append(f"analyst category: {o['value']}")
-        dims[idx["Criticality"]] = crit.to_dict()
-        dims[idx["Recognizability"]] = recog.to_dict()
-    elif field.startswith("dim:"):
-        name = field[4:]
-        o = active.get(field)
-        if o:
-            score = int(max(1, min(10, int(o["value"]))))
-            ds = DimensionScore(name, score, f"Analyst override: {o['reason']}",
-                                [f"analyst: {o['reason']}"], "high")
-        else:
-            ds = scorers[name](inp, cfg.rubric)
-        dims[idx[name]] = ds.to_dict()
-    else:
-        return False
-
     total = sum(d["score"] for d in dims)
     tier = assign_tier(cfg.rubric, inp.kev_listed,
                        dims[idx["Criticality"]]["score"], dims[idx["Effect"]]["score"], total)
-    prev_total, prev_tier = assessment["total"], assessment["tier"]
     assessment.update(total=total, tier=tier["name"], tier_meaning=tier["meaning"],
-                      tier_evidence=tier["evidence"], scored_at=db.utcnow(precise=True))
+                      tier_evidence=tier["evidence"])
+
+
+def apply_cve_overrides(
+    conn: sqlite3.Connection, cfg: Config, cve_id: str,
+    assessment: dict[str, Any], inp: Inputs,
+) -> bool:
+    """Overlay every active analyst override for this CVE onto `assessment` in
+    place and recompute the total and tier. Shared by the first/full score path
+    (run_scoring, so a re-score keeps overrides) and the incremental dashboard
+    path (repatch_cve). A dimension override replaces that dimension's score; a
+    Criticality category override recomputes Criticality and Recognizability
+    through the scorers (so the public-exploit bonus still applies) and its rule
+    text marks it as a dashboard override, to tell it from the YAML overrides:
+    map. Returns True if any override applied."""
+    active = {o["field"]: o for o in db.get_overrides(conn, "cve", cve_id)}
+    if not active:
+        return False
+    dims = assessment["dimensions"]
+    idx = {d["dimension"]: i for i, d in enumerate(dims)}
+    o = active.get("criticality_category")
+    if o:
+        used = replace(inp, classification=_override_classification(cfg, o["value"]))
+        crit = score_criticality(used, cfg.rubric)
+        recog = score_recognizability(used, cfg.rubric)
+        crit.rule = f"Analyst override (dashboard): category '{o['value']}'"
+        crit.evidence.append(f"analyst reason: {o['reason']}")
+        recog.evidence.append(f"analyst category: {o['value']}")
+        dims[idx["Criticality"]] = crit.to_dict()
+        dims[idx["Recognizability"]] = recog.to_dict()
+    for name in DIMENSION_NAMES:
+        od = active.get(f"dim:{name}")
+        if od:
+            score = int(max(1, min(10, int(od["value"]))))
+            dims[idx[name]] = DimensionScore(
+                name, score, f"Analyst override: {od['reason']}",
+                [f"analyst: {od['reason']}"], "high").to_dict()
+    _retier(cfg, inp, assessment)
+    return True
+
+
+def repatch_cve(conn: sqlite3.Connection, cfg: Config, cve_id: str, field: str) -> bool:
+    """Recompute the stored assessment after one analyst correction on `field` is
+    set or cleared, inside the write request. First restores that field's freshly
+    recomputed baseline (so a revert is exact when the stored evidence is
+    unchanged, and a re-set starts clean), then overlays every active override via
+    apply_cve_overrides. Only the field's dimension(s) move; the others keep their
+    stored scored-once values. Scoring reads only stored evidence (no fetch, no
+    model), so this is free, and an override on a CVE outside the daily window
+    still applies. Returns False when the CVE has no stored assessment."""
+    assessment = db.latest_assessment(conn, cve_id)
+    if assessment is None:
+        return False
+    prev_total, prev_tier = assessment["total"], assessment["tier"]
+    inp = build_inputs(conn, cfg, cve_id)
+    dims = assessment["dimensions"]
+    idx = {d["dimension"]: i for i, d in enumerate(dims)}
+    if field == "criticality_category":
+        dims[idx["Criticality"]] = score_criticality(inp, cfg.rubric).to_dict()
+        dims[idx["Recognizability"]] = score_recognizability(inp, cfg.rubric).to_dict()
+    elif field.startswith("dim:"):
+        name = field[4:]
+        dims[idx[name]] = _SCORERS[name](inp, cfg.rubric).to_dict()
+    else:
+        return False
+    apply_cve_overrides(conn, cfg, cve_id, assessment, inp)
+    _retier(cfg, inp, assessment)  # in case no override is active (a full revert)
+    assessment["scored_at"] = db.utcnow(precise=True)
     db.save_assessment(conn, assessment)
-    if prev_total != total or prev_tier != tier["name"]:
+    if prev_total != assessment["total"] or prev_tier != assessment["tier"]:
         db.bump_item_activity(conn, cve_id, assessment["scored_at"])
     conn.commit()
     return True

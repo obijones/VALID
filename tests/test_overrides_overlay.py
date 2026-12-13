@@ -5,8 +5,9 @@ so it never fights re-triage or re-clustering.
 from __future__ import annotations
 
 from valid import db
+from valid.cluster import assign_non_cve_items
 from valid.config import load_config, load_item_rubrics
-from valid.report import build_non_cve_items, _card_id
+from valid.report import build_non_cve_items, _article_id
 from valid.triage import FactKind, ItemType, StoryFact, Triage, process_triage
 
 from .conftest import ROOT
@@ -85,8 +86,8 @@ def test_merge_combines_two_cards_into_one(conn):
     db.save_override(conn, target_kind="non_cve", target_id=f"article:{b}",
                      field="merge_into", value=f"article:{a}", reason="same incident")
     cards = _cards(_items(conn, cfg, db.all_overrides(conn, "non_cve")))
-    assert set(cards) == {f"article:{a}"}
-    assert len(cards[f"article:{a}"]["sources"]) == 2
+    assert len(cards) == 1  # one merged card, keyed on its newest member
+    assert len(next(iter(cards.values()))["sources"]) == 2
 
 
 def test_ack_attaches_to_card(conn):
@@ -107,14 +108,44 @@ def test_detach_splits_one_article_out_of_its_item(conn):
     db.attach_to_non_cve_item(conn, a, item_id, db.utcnow())
     db.attach_to_non_cve_item(conn, b, item_id, db.utcnow())
     conn.commit()
-    # Without a detach, both articles are one item card.
-    assert set(_cards(_items(conn, cfg))) == {f"item:{item_id}"}
+    # Without a detach, both articles are one card (keyed on the newest member).
+    assert len(_cards(_items(conn, cfg))) == 1
 
     db.save_override(conn, target_kind="non_cve", target_id=f"article:{b}",
                      field="detach", reason="unrelated to the others")
     cards = _cards(_items(conn, cfg, db.all_overrides(conn, "non_cve")))
-    assert set(cards) == {f"item:{item_id}", f"article:{b}"}
-    assert len(cards[f"item:{item_id}"]["sources"]) == 1
+    assert set(cards) == {f"article:{a}", f"article:{b}"}
+    assert len(cards[f"article:{a}"]["sources"]) == 1
+    assert len(cards[f"article:{b}"]["sources"]) == 1
+
+
+def test_overlay_on_a_clustered_item_survives_recluster(conn):
+    # The production case: a card is a non_cve_item (item:M), and re-triage +
+    # re-cluster reset item_id (and can renumber the item). An override keyed on a
+    # member article id must still hide the card afterward.
+    cfg = _cfg()
+    a = _breach(conn, "u/a", target="Acme", text="Acme breach one.")
+    b = _breach(conn, "u/b", target="Acme", text="Acme breach two.")
+    assign_non_cve_items(conn)  # a and b cluster into one item:M
+    conn.commit()
+    assert len(_cards(_items(conn, cfg))) == 1
+    db.save_override(conn, target_kind="non_cve", target_id=f"article:{a}",
+                     field="not_relevant", reason="already tracked")
+    assert _cards(_items(conn, cfg, db.all_overrides(conn, "non_cve"))) == {}
+
+    # Re-triage b in place (new hash) and re-cluster: item_id churns.
+    conn.execute("UPDATE articles SET content_hash = ? WHERE id = ?", ("hb2", b))
+    t = Triage(type=ItemType.VENDOR_BREACH, target="Acme", category="", data_sensitivity="",
+               category_rationale="", facts=[StoryFact(kind=FactKind.DATA_EXPOSED,
+               value="names", supporting_sentence="Acme breach two again.")])
+    db.save_triage(conn, b, process_triage(t, "Acme breach two again."),
+                   content_hash="hb2", source="model")
+    db.delete_orphan_non_cve_items(conn)
+    assign_non_cve_items(conn)
+    conn.commit()
+    # The card is still hidden: the override is keyed on article a, which never
+    # changed id.
+    assert _cards(_items(conn, cfg, db.all_overrides(conn, "non_cve"))) == {}
 
 
 def test_overlay_survives_a_retriage_that_rewrites_the_triage_row(conn):
@@ -136,9 +167,31 @@ def test_overlay_survives_a_retriage_that_rewrites_the_triage_row(conn):
     db.save_triage(conn, b, process_triage(t, "again"), content_hash="h2", source="model")
     conn.commit()
     cards = _cards(_items(conn, cfg, db.all_overrides(conn, "non_cve")))
-    assert set(cards) == {f"article:{a}"}
+    assert len(cards) == 1 and len(next(iter(cards.values()))["sources"]) == 2
 
 
-def test_card_id_roundtrip():
-    assert _card_id(("item", 7)) == "item:7"
-    assert _card_id(("article", 42)) == "article:42"
+def test_not_relevant_multisource_surfaces_every_member_in_audit(conn):
+    # A model audit row has one source; an analyst not_relevant on a multi-article
+    # card carries all its members, and the audit renderer must list each one so
+    # no article is silently dropped.
+    from valid.report import _render_non_cve_audit
+    cfg = _cfg()
+    a = _breach(conn, "u/a", target="Acme")
+    b = _breach(conn, "u/b", target="Acme")
+    item_id = db.create_non_cve_item(conn, "vendor_breach", "acme", db.utcnow())
+    db.attach_to_non_cve_item(conn, a, item_id, db.utcnow())
+    db.attach_to_non_cve_item(conn, b, item_id, db.utcnow())
+    db.save_override(conn, target_kind="non_cve", target_id=f"article:{a}",
+                     field="not_relevant", reason="already tracked")
+    conn.commit()
+    audit = [i for i in _items(conn, cfg, db.all_overrides(conn, "non_cve"))
+             if i["bucket"] == "not_relevant"]
+    assert len(audit) == 1 and len(audit[0]["sources"]) == 2
+    md = "\n".join(_render_non_cve_audit("Not relevant", "blurb", audit, reason=True))
+    assert md.count("- [") == 2  # both member articles appear
+
+
+def test_article_id_parse():
+    assert _article_id("article:42") == 42
+    assert _article_id("item:7") is None
+    assert _article_id("garbage") is None

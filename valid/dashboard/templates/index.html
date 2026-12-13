@@ -79,6 +79,13 @@
             {% for s in it.sources %}
               <li>{{ s.source }} ({{ s.reliability or 'unrated' }}), {{ s.published }}:
                 {% set h = s.url | safe_href %}{% if h %}<a href="{{ h }}">{{ s.title }}</a>{% else %}{{ s.title }} ({{ s.url }}){% endif %}
+                {% if actions_enabled and it.sources | length > 1 %}
+                  <form hx-post="/noncve/article:{{ s.article_id }}/detach" style="display:inline" {{ hx | safe }}>
+                    <input type="hidden" name="days" value="{{ days }}">
+                    <input type="text" name="reason" placeholder="reason" required style="width:7rem">
+                    <button type="submit">detach</button>
+                  </form>
+                {% endif %}
               </li>
             {% endfor %}
           </ul>
@@ -95,11 +102,6 @@
               <input type="text" name="value" placeholder="category" required>
               <input type="text" name="reason" placeholder="reason (optional)">
               <button type="submit">Set category</button>
-            </form>
-            <form hx-post="/noncve/{{ it.card_id }}/detach" {{ hx | safe }}>
-              <input type="hidden" name="days" value="{{ days }}">
-              <input type="text" name="reason" placeholder="reason (required)" required>
-              <button type="submit">Detach to own card</button>
             </form>
             <form hx-post="/noncve/{{ it.card_id }}/merge" {{ hx | safe }}>
               <input type="hidden" name="days" value="{{ days }}">

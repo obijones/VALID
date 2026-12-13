@@ -6,7 +6,7 @@ from __future__ import annotations
 from valid import db
 from valid.carver import score_item
 from valid.config import load_config
-from valid.pipeline import build_inputs, override_fields_for_cve, repatch_cve
+from valid.pipeline import build_inputs, override_fields_for_cve, repatch_cve, run_scoring
 
 from .conftest import ROOT
 
@@ -96,3 +96,32 @@ def test_override_fields_are_the_six_dimensions_plus_category():
 def test_repatch_returns_false_for_unscored_cve(conn):
     cfg = _cfg()
     assert repatch_cve(conn, cfg, "CVE-2026-00000", "dim:Effect") is False
+
+
+def test_override_survives_a_full_rescore(conn):
+    # run_scoring --rescore rebuilds every dimension from stored evidence; the
+    # override must survive, or the README's "run --rescore for YAML changes"
+    # advice would silently wipe dashboard corrections.
+    cfg = _cfg()
+    _seed_scored(conn, cfg)
+    db.save_override(conn, target_kind="cve", target_id=CVE, field="dim:Effect",
+                     value="10", reason="mass data loss")
+    repatch_cve(conn, cfg, CVE, "dim:Effect")
+    run_scoring(conn, cfg, [CVE], rescore=True)
+    assert _dim(db.latest_assessment(conn, CVE), "Effect")["score"] == 10
+
+
+def test_db_category_wins_over_yaml_after_rescore(conn):
+    cfg = _cfg()
+    cats = cfg.criticality["categories"]
+    yaml_cat, db_cat = cats[0]["name"], cats[1]["name"]
+    cfg.criticality.setdefault("overrides", {})[CVE] = yaml_cat  # YAML override
+    _seed_scored(conn, cfg)
+    db.save_override(conn, target_kind="cve", target_id=CVE, field="criticality_category",
+                     value=db_cat, reason="analyst says otherwise")
+    repatch_cve(conn, cfg, CVE, "criticality_category")
+    run_scoring(conn, cfg, [CVE], rescore=True)
+    crit = _dim(db.latest_assessment(conn, CVE), "Criticality")
+    # The dashboard override, not the YAML one, is the source after a rescore.
+    assert "Analyst override (dashboard)" in crit["rule"]
+    assert db_cat in crit["rule"]

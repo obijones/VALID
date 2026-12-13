@@ -244,27 +244,45 @@ def create_app(
 
     # ---- non-CVE actions (read overlay; no re-score needed) ----
 
+    def _article_of(card_id: str) -> int:
+        kind, _, rest = card_id.partition(":")
+        if kind != "article" or not rest.isdigit():
+            raise HTTPException(status_code=422, detail="bad card id")
+        aid = int(rest)
+        conn = _ro_connect(db_path)
+        try:
+            if not conn.execute("SELECT 1 FROM articles WHERE id = ?", (aid,)).fetchone():
+                raise HTTPException(status_code=404, detail="no such article")
+        finally:
+            conn.close()
+        return aid
+
     @app.post("/noncve/{card_id}/{action}", response_class=HTMLResponse)
     def noncve_action(
         request: Request, card_id: str, action: str,
         reason: str = Form(""), value: str = Form(""), days: int = Form(default_days),
     ) -> Any:
         _guard_write(request)
-        field_for = {"not_relevant": "not_relevant", "category": "category",
-                     "merge": "merge_into", "detach": "detach", "ack": "ack"}
         if action == "revert":
             field = value  # the field being cleared
+            if field not in {"not_relevant", "category", "merge_into", "detach", "ack"}:
+                raise HTTPException(status_code=422, detail="unknown field")
             _write(lambda conn: db.clear_override(
                 conn, target_kind="non_cve", target_id=card_id, field=field))
             return _render_index(request, days)
+        field_for = {"not_relevant": "not_relevant", "category": "category",
+                     "merge": "merge_into", "detach": "detach", "ack": "ack"}
         if action not in field_for:
             raise HTTPException(status_code=422, detail="unknown action")
+        src = _article_of(card_id)  # also 404s an unknown article
         if action in ("not_relevant", "detach") and not reason.strip():
             raise HTTPException(status_code=422, detail="a reason is required")
         if action == "category" and not value.strip():
             raise HTTPException(status_code=422, detail="a category is required")
-        if action == "merge" and not value.strip():
-            raise HTTPException(status_code=422, detail="a destination card is required")
+        if action == "merge":
+            dest = _article_of(value.strip())  # 422/404 if missing
+            if dest == src:
+                raise HTTPException(status_code=422, detail="cannot merge a card into itself")
         _write(lambda conn: db.save_override(
             conn, target_kind="non_cve", target_id=card_id, field=field_for[action],
             value=value.strip() or None, reason=reason.strip() or None))
