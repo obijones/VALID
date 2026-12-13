@@ -777,9 +777,7 @@ def attach_eei(conn: sqlite3.Connection, assessments: list[dict[str, Any]], max_
     A no-op when the database has no eei table yet: the read-only dashboard cannot
     run migrations, so a database written before the eei migration simply has no
     narratives rather than crashing the view."""
-    if not conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='eei'"
-    ).fetchone():
+    if not db.has_table(conn, "eei"):
         return
     for a in assessments:
         row = db.get_eei(conn, a["cve_id"])
