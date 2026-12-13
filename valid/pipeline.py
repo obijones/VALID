@@ -183,5 +183,101 @@ def run_scoring(
     return out
 
 
+DIMENSION_NAMES = (
+    "Criticality", "Accessibility", "Recuperability",
+    "Vulnerability", "Effect", "Recognizability",
+)
+
+
+def override_fields_for_cve(cve_id: str) -> list[str]:
+    """The analyst-override field names a CVE can carry (one per CARVER dimension,
+    plus the Criticality category)."""
+    return [f"dim:{n}" for n in DIMENSION_NAMES] + ["criticality_category"]
+
+
+def _override_classification(cfg: Config, category_name: str):
+    """A Classification for an analyst's Criticality category choice, mirroring the
+    YAML-override path in criticality.classify. Raises ValueError on an unknown
+    category so the caller can reject the correction before storing it."""
+    from .criticality import Classification, point_score
+
+    cats = cfg.criticality.get("categories", [])
+    cat = next((c for c in cats if c["name"] == category_name), None)
+    if cat is None:
+        raise ValueError(f"unknown Criticality category '{category_name}'")
+    point = cfg.criticality.get("score_point", "mid")
+    return Classification(
+        category=cat["name"],
+        criticality=point_score(cat["criticality_low"], cat["criticality_high"], point),
+        recognizability=int(cat["recognizability"]),
+        method="override",
+        product_text="",
+    )
+
+
+def repatch_cve(conn: sqlite3.Connection, cfg: Config, cve_id: str, field: str) -> bool:
+    """Recompute the stored assessment for one analyst correction on `field`,
+    touching only the dimension(s) that field names and recomputing the total and
+    tier from the other five (unchanged, so their scored-once decision stands).
+    Applies the active override when one is set, or the freshly recomputed baseline
+    when it was just cleared. Scoring reads only stored evidence (no fetch, no
+    model), so this is free and runs inside the write request. Returns False when
+    the CVE has no stored assessment to patch."""
+    from dataclasses import replace
+
+    from .carver import (
+        DimensionScore, assign_tier, score_accessibility, score_criticality,
+        score_effect, score_recognizability, score_recuperability, score_vulnerability,
+    )
+
+    scorers = {
+        "Criticality": score_criticality, "Accessibility": score_accessibility,
+        "Recuperability": score_recuperability, "Vulnerability": score_vulnerability,
+        "Effect": score_effect, "Recognizability": score_recognizability,
+    }
+    assessment = db.latest_assessment(conn, cve_id)
+    if assessment is None:
+        return False
+    dims = assessment["dimensions"]
+    idx = {d["dimension"]: i for i, d in enumerate(dims)}
+    active = {o["field"]: o for o in db.get_overrides(conn, "cve", cve_id)}
+    inp = build_inputs(conn, cfg, cve_id)
+
+    if field == "criticality_category":
+        o = active.get("criticality_category")
+        used = replace(inp, classification=_override_classification(cfg, o["value"])) if o else inp
+        crit = score_criticality(used, cfg.rubric)
+        recog = score_recognizability(used, cfg.rubric)
+        if o:
+            crit.evidence.append(f"analyst reason: {o['reason']}")
+            recog.evidence.append(f"analyst category: {o['value']}")
+        dims[idx["Criticality"]] = crit.to_dict()
+        dims[idx["Recognizability"]] = recog.to_dict()
+    elif field.startswith("dim:"):
+        name = field[4:]
+        o = active.get(field)
+        if o:
+            score = int(max(1, min(10, int(o["value"]))))
+            ds = DimensionScore(name, score, f"Analyst override: {o['reason']}",
+                                [f"analyst: {o['reason']}"], "high")
+        else:
+            ds = scorers[name](inp, cfg.rubric)
+        dims[idx[name]] = ds.to_dict()
+    else:
+        return False
+
+    total = sum(d["score"] for d in dims)
+    tier = assign_tier(cfg.rubric, inp.kev_listed,
+                       dims[idx["Criticality"]]["score"], dims[idx["Effect"]]["score"], total)
+    prev_total, prev_tier = assessment["total"], assessment["tier"]
+    assessment.update(total=total, tier=tier["name"], tier_meaning=tier["meaning"],
+                      tier_evidence=tier["evidence"], scored_at=db.utcnow(precise=True))
+    db.save_assessment(conn, assessment)
+    if prev_total != total or prev_tier != tier["name"]:
+        db.bump_item_activity(conn, cve_id, assessment["scored_at"])
+    conn.commit()
+    return True
+
+
 def dumps(obj: Any) -> str:
     return json.dumps(obj, indent=2, default=str)

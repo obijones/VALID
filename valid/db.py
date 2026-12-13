@@ -909,6 +909,16 @@ def previous_assessment(conn: sqlite3.Connection, cve_id: str, before: str) -> d
     return json.loads(row["data_json"]) if row else None
 
 
+def latest_assessment(conn: sqlite3.Connection, cve_id: str) -> dict[str, Any] | None:
+    """The most recent stored assessment dict for one CVE, window or not. Used by
+    the analyst-override patch, which recomputes the overridden dimension in place."""
+    row = conn.execute(
+        "SELECT data_json FROM assessments WHERE cve_id = ? ORDER BY scored_at DESC LIMIT 1",
+        (cve_id,),
+    ).fetchone()
+    return json.loads(row["data_json"]) if row else None
+
+
 # ---- LLM usage, batches, and the pending-work queue (Phase 1) ----
 
 def log_llm_usage(
