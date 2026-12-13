@@ -29,7 +29,7 @@ from .collectors import failed_sources, run_collectors
 from .config import ConfigError, load_config
 from .follow import follow_stage
 from .http import make_client
-from .pipeline import dumps, item_ids, run_enrichment, run_scoring
+from .pipeline import dumps, item_ids, rescore_for_kev_changes, run_enrichment, run_scoring
 from .alert import run_alert_stage
 from .report import assemble_day, write_reports
 from .triage_extract import triage_stage
@@ -157,6 +157,20 @@ def main(argv: list[str] | None = None) -> int:
         for a in scored:
             tiers[a["tier"]] = tiers.get(a["tier"], 0) + 1
         print(f"Scored {len(scored)} items:", dumps(tiers))
+        # Score-once exception: re-tier any already-scored CVE whose CISA KEV
+        # state changed since its last score (a new listing or a ransomware-flag
+        # flip), so it escalates and becomes alertable this run instead of
+        # waiting for a manual --rescore. Runs on stored KEV; in `run`, collect
+        # has already refreshed the catalog.
+        try:
+            kev_rescored = rescore_for_kev_changes(conn, cfg)
+            if kev_rescored:
+                moves = sorted({a["tier"] for a in kev_rescored})
+                print(f"KEV re-tier: re-scored {len(kev_rescored)} CVE(s) "
+                      f"with a changed KEV state; tiers now {moves}")
+        except Exception as exc:  # noqa: BLE001 - a bad row must never cost the report
+            logging.getLogger("valid.cli").warning("KEV re-tier failed: %s", exc)
+            print(f"KEV re-tier failed: {exc}", file=sys.stderr)
 
     if args.command in ("follow", "run"):
         # Best-effort, like claims: a following failure must never cost the report.
