@@ -49,6 +49,16 @@ def test_research_and_researcher_sources_present():
         assert src["options"]["cve_only"] is True
 
 
+def test_msrc_source_present():
+    src = _sources_by_id().get("msrc")
+    assert src is not None, "msrc missing from config/sources.yaml"
+    assert src["type"] == "msrc"
+    assert src["url"] == "https://api.msrc.microsoft.com/cvrf/v3.0"
+    assert src["enabled"] is True
+    assert src["reliability"] == "A"
+    assert src["options"]["gate"] == "exploited"
+
+
 def test_ic3_csa_industry_alerts_feed_is_not_added():
     # Held: its items link to PDFs with empty summaries, so it would ingest as
     # title-only articles until PDF text extraction exists.

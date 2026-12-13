@@ -8,7 +8,7 @@ from typing import Any
 
 import yaml
 
-VALID_SOURCE_TYPES = {"rss", "kev"}
+VALID_SOURCE_TYPES = {"rss", "kev", "msrc"}
 
 
 class ConfigError(ValueError):

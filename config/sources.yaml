@@ -140,6 +140,24 @@ sources:
       fetch_full_text: true
       max_items: 40
 
+  # ---- Microsoft Security Response Center (MSRC), added 2026-12-13 ----
+  # Structured-signal and enrichment source over the Common Vulnerability Reporting
+  # Framework (CVRF) API (no authentication). Stores Microsoft's own exploited /
+  # publicly-disclosed flags, severity, impact, CVSS, and an out-of-band flag per
+  # CVE; the report surfaces these on any CVE already in the corpus. The gate
+  # brings Microsoft-confirmed-exploited CVEs that no other source has surfaced
+  # into the corpus as scoreable items (about 4 a month). MSRC does not state
+  # cross-CVE fix lineage, so none is read from it.
+  - id: msrc
+    name: Microsoft Security Response Center
+    type: msrc
+    url: https://api.msrc.microsoft.com/cvrf/v3.0
+    enabled: true
+    reliability: A
+    options:
+      months_back: 2
+      gate: exploited
+
   # Individual researcher accounts on Mastodon. A Mastodon account exposes an RSS
   # feed at <instance>/@<user>.rss. These are mostly non-CVE personal posts, so
   # cve_only keeps only the posts that name a CVE out of the store entirely (no

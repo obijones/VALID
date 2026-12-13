@@ -448,6 +448,47 @@ def _m015_alerts_sent(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m016_msrc(conn: sqlite3.Connection) -> None:
+    """Phase 3: Microsoft Security Response Center (MSRC) structured signals, read
+    from the Common Vulnerability Reporting Framework (CVRF) API. Per CVE, keyed on
+    cve_id and upserted like the KEV catalog: Microsoft's own exploited and
+    publicly-disclosed flags, severity and impact, CVSS, and whether the CVE was
+    published outside the monthly Patch Tuesday release (out_of_band). The flag is
+    sticky and the first document is kept, so a CVE that appears in both an early
+    release and the monthly keeps its out-of-band mark whatever order they process
+    in. This is a signal and enrichment source, not a relationship source: MSRC
+    CVRF does not state cross-CVE fix lineage, so none is read from it (that comes
+    from the claims fix_relationship path). msrc_docs caches each document's
+    last-seen CurrentReleaseDate so a 20 MB document is re-fetched only when it has
+    been revised, which is also when an exploited flag can flip to Yes."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS msrc (
+            cve_id              TEXT PRIMARY KEY,
+            exploited           INTEGER NOT NULL DEFAULT 0,
+            exploitation_status TEXT,
+            publicly_disclosed  INTEGER NOT NULL DEFAULT 0,
+            severity            TEXT,
+            impact              TEXT,
+            cvss_base           REAL,
+            cvss_vector         TEXT,
+            out_of_band         INTEGER NOT NULL DEFAULT 0,
+            first_doc_id        TEXT,
+            first_doc_title     TEXT,
+            update_guide_url    TEXT,
+            updated_at          TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS msrc_docs (
+            doc_id               TEXT PRIMARY KEY,
+            initial_release      TEXT,
+            last_current_release TEXT,
+            is_monthly           INTEGER NOT NULL DEFAULT 0,
+            fetched_at           TEXT NOT NULL
+        );
+        """
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
@@ -464,6 +505,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m013_eei,
     _m014_analyst_overrides,
     _m015_alerts_sent,
+    _m016_msrc,
 ]
 
 
@@ -781,6 +823,106 @@ def upsert_kev(conn: sqlite3.Connection, entry: dict[str, Any]) -> bool:
 
 def get_kev(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM kev WHERE cve_id = ?", (cve_id,)).fetchone()
+
+
+# ---- MSRC ----
+
+def upsert_msrc(conn: sqlite3.Connection, facts: dict[str, Any]) -> bool:
+    """Store (or refresh) one CVE's MSRC signals. Returns True when the stored row
+    is new or a monitored signal changed.
+
+    The confirmation signals are escalate-only, the same stance as KEV auto-
+    escalation: exploited, publicly_disclosed and out_of_band are OR'd with the
+    stored row, and once exploitation_status is 'Exploitation Detected' it is kept.
+    This matters because a later document that first reports Exploited:Yes must not
+    be reset by an older document re-fetched afterwards (a revised older month is
+    re-fetched exactly when a flag has flipped). first_doc_id/title are kept from
+    the first document the CVE was seen in; severity, CVSS and the URL take the
+    newest document's values (callers process documents oldest to newest)."""
+    cve = facts["cve_id"].upper()
+    row = conn.execute(
+        "SELECT exploited, exploitation_status, publicly_disclosed, severity, "
+        "out_of_band FROM msrc WHERE cve_id = ?",
+        (cve,),
+    ).fetchone()
+    new_exploited = 1 if facts.get("exploited") else 0
+    new_disclosed = 1 if facts.get("publicly_disclosed") else 0
+    new_oob = 1 if facts.get("out_of_band") else 0
+    changed = row is None or (
+        new_exploited > row["exploited"]
+        or new_disclosed > row["publicly_disclosed"]
+        or new_oob > row["out_of_band"]
+        or (facts.get("exploitation_status") == "Exploitation Detected"
+            and row["exploitation_status"] != "Exploitation Detected")
+        or row["severity"] != facts.get("severity")
+    )
+    conn.execute(
+        """INSERT INTO msrc (cve_id, exploited, exploitation_status, publicly_disclosed,
+               severity, impact, cvss_base, cvss_vector, out_of_band, first_doc_id,
+               first_doc_title, update_guide_url, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(cve_id) DO UPDATE SET
+               exploited = MAX(msrc.exploited, excluded.exploited),
+               exploitation_status = CASE
+                   WHEN msrc.exploitation_status = 'Exploitation Detected'
+                   THEN msrc.exploitation_status ELSE excluded.exploitation_status END,
+               publicly_disclosed = MAX(msrc.publicly_disclosed, excluded.publicly_disclosed),
+               severity = excluded.severity,
+               impact = excluded.impact,
+               cvss_base = excluded.cvss_base,
+               cvss_vector = excluded.cvss_vector,
+               out_of_band = MAX(msrc.out_of_band, excluded.out_of_band),
+               update_guide_url = excluded.update_guide_url,
+               updated_at = excluded.updated_at""",
+        # first_doc_id/first_doc_title deliberately omitted from the UPDATE so the
+        # first document seen is kept.
+        (
+            cve,
+            new_exploited,
+            facts.get("exploitation_status"),
+            new_disclosed,
+            facts.get("severity"),
+            facts.get("impact"),
+            facts.get("cvss_base"),
+            facts.get("cvss_vector"),
+            new_oob,
+            facts.get("doc_id"),
+            facts.get("doc_title"),
+            facts.get("update_guide_url"),
+            utcnow(),
+        ),
+    )
+    return changed
+
+
+def get_msrc(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM msrc WHERE cve_id = ?", (cve_id,)).fetchone()
+
+
+def msrc_doc_current_release(conn: sqlite3.Connection, doc_id: str) -> str | None:
+    """The CurrentReleaseDate last recorded for a document, or None if never seen.
+    The collector re-fetches a document only when this value has moved."""
+    row = conn.execute(
+        "SELECT last_current_release FROM msrc_docs WHERE doc_id = ?", (doc_id,)
+    ).fetchone()
+    return row["last_current_release"] if row else None
+
+
+def record_msrc_doc(
+    conn: sqlite3.Connection, doc_id: str, initial: str | None,
+    current: str | None, is_monthly: bool,
+) -> None:
+    conn.execute(
+        """INSERT INTO msrc_docs (doc_id, initial_release, last_current_release,
+               is_monthly, fetched_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(doc_id) DO UPDATE SET
+               initial_release = excluded.initial_release,
+               last_current_release = excluded.last_current_release,
+               is_monthly = excluded.is_monthly,
+               fetched_at = excluded.fetched_at""",
+        (doc_id, initial, current, 1 if is_monthly else 0, utcnow()),
+    )
 
 
 # ---- items ----
