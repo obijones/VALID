@@ -195,3 +195,20 @@ def test_article_id_parse():
     assert _article_id("article:42") == 42
     assert _article_id("item:7") is None
     assert _article_id("garbage") is None
+
+
+def test_category_vocabulary_per_item_type():
+    from valid.config import load_item_rubrics
+    from valid.item_score import category_names, is_valid_category
+    cfg = _cfg()
+    r = load_item_rubrics(ROOT / "config", cfg.criticality)
+    # vendor_breach roles include the Criticality categories (matched tolerantly).
+    crit0 = cfg.criticality["categories"][0]["name"]
+    assert is_valid_category("vendor_breach", crit0, r, cfg.criticality)
+    assert is_valid_category("vendor_breach", crit0.upper(), r, cfg.criticality)  # case
+    assert not is_valid_category("vendor_breach", "nonsense role", r, cfg.criticality)
+    # malware_campaign has its own targets, distinct from vendor roles.
+    assert category_names("malware_campaign", r, cfg.criticality)
+    # types with no category table return an empty vocabulary.
+    assert category_names("vulnerability", r, cfg.criticality) == []
+    assert category_names("not_relevant", r, cfg.criticality) == []
