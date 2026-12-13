@@ -112,3 +112,55 @@ sources:
   # no CVE extraction. Enabling it needs PDF text extraction first (a new
   # dependency, out of scope). The joint FBI/CISA "USG Partners" factsheets also
   # live in this CSA feed, not the PSA feed above.
+
+  # ---- Research blogs and researcher accounts, added 2026-12-13 ----
+  # reliability letters below are PROVISIONAL (proposed, pending owner sign-off).
+
+  # watchTowr Labs: offensive-security research blog. Very high CVE density
+  # (deep pre-auth RCE chains, patch bypasses). Two feeds: the research blog and
+  # the company site (which also carries their incident/FAQ posts, e.g. the
+  # NemesIIS .NET/IIS pair). Content-hash dedup drops any genuine cross-post.
+  - id: watchtowr-labs
+    name: watchTowr Labs
+    type: rss
+    url: https://labs.watchtowr.com/rss/
+    enabled: true
+    reliability: B
+    options:
+      fetch_full_text: true
+      max_items: 40
+
+  - id: watchtowr
+    name: watchTowr
+    type: rss
+    url: https://watchtowr.com/feed/
+    enabled: true
+    reliability: B
+    options:
+      fetch_full_text: true
+      max_items: 40
+
+  # Individual researcher accounts on Mastodon. A Mastodon account exposes an RSS
+  # feed at <instance>/@<user>.rss. These are mostly non-CVE personal posts, so
+  # cve_only keeps only the posts that name a CVE out of the store entirely (no
+  # triage cost, no non-CVE-report noise). Items carry no <title>; collect_rss
+  # falls back to the start of the post text.
+  - id: beaumont
+    name: Kevin Beaumont
+    type: rss
+    url: https://cyberplace.social/@GossiTheDog.rss
+    enabled: true
+    reliability: C
+    options:
+      cve_only: true
+      max_items: 40
+
+  - id: dormann
+    name: Will Dormann
+    type: rss
+    url: https://infosec.exchange/@wdormann.rss
+    enabled: true
+    reliability: C
+    options:
+      cve_only: true
+      max_items: 40
