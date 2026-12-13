@@ -246,6 +246,23 @@ def test_htmx_is_vendored_and_served(tmp_path):
 
 # ---- schema lag (Option A: pipeline owns migrations) ----
 
+def test_actions_stay_enabled_when_db_is_one_migration_behind(tmp_path):
+    # A later migration (alerts_sent, _m015) must not disable dashboard actions:
+    # the gate checks for analyst_overrides, not the latest schema version.
+    path, _ = _seed(tmp_path)
+    conn = db.connect(path)
+    conn.execute("DROP TABLE alerts_sent")
+    conn.execute("DELETE FROM schema_version")
+    conn.execute("INSERT INTO schema_version (version) VALUES (14)")  # has overrides, pre-_m015
+    conn.commit()
+    conn.close()
+    c = _client(path)
+    assert "Actions are disabled" not in c.get(f"/cve/{CVE}").text
+    r = c.post(f"/cve/{CVE}/dimension", headers=HX,
+               data={"dimension": "Effect", "score": "9", "reason": "still works"})
+    assert r.status_code == 200
+
+
 def test_actions_disabled_without_overrides_table(tmp_path):
     path, _ = _seed(tmp_path)
     conn = db.connect(path)
