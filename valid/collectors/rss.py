@@ -58,6 +58,11 @@ def collect_rss(
     opts = source.get("options") or {}
     max_items = int(opts.get("max_items", 40))
     fetch_full = bool(opts.get("fetch_full_text", False))
+    # cve_only: store only entries that name a CVE. For high-volume personal
+    # feeds (e.g. a researcher's Mastodon account) where most posts are not about
+    # a vulnerability, this keeps the chatter out of the store entirely, so it
+    # never reaches the paid triage stage or the non-CVE report.
+    cve_only = bool(opts.get("cve_only", False))
     delay = float(defaults.get("polite_delay_seconds", 2))
 
     resp = get_with_retry(client, source["url"])
@@ -66,7 +71,8 @@ def collect_rss(
     if feed.bozo and not feed.entries:
         raise ValueError(f"Could not parse feed {source['url']}: {feed.bozo_exception}")
 
-    stats = {"seen": 0, "new": 0, "updated": 0, "duplicates": 0, "with_cves": 0}
+    stats = {"seen": 0, "new": 0, "updated": 0, "duplicates": 0,
+             "with_cves": 0, "filtered_no_cve": 0}
 
     def link_cves(article_id: int, title: str, summary: str, full_text: str | None) -> None:
         # A new or changed article that cleared dedup is real activity, whether or
@@ -109,9 +115,13 @@ def collect_rss(
         stats["seen"] += 1
         url = canonicalize_url(link)
 
-        title = html_to_text(entry.get("title"))
         summary_raw = entry.get("summary") or entry.get("description")
         summary = html_to_text(summary_raw)
+        title = html_to_text(entry.get("title"))
+        if not title:
+            # Title-less feeds (Mastodon items carry no <title>): use the start of
+            # the post text so item pages and the claim brief are not blank.
+            title = summary[:80].strip() or url
         published = entry.get("published") or entry.get("updated")
         published_iso = to_iso_utc(
             entry.get("published_parsed") or entry.get("updated_parsed"), raw=published
@@ -159,6 +169,9 @@ def collect_rss(
 
         # New URL. A different URL carrying identical content is syndication: dedupe it.
         full_text, page_links = fetch_body(link)
+        if cve_only and not extract_cves(title, summary, full_text):
+            stats["filtered_no_cve"] += 1
+            continue
         body = full_text or summary
         digest = content_hash(f"{title}\n{body}")
         if db.content_hash_exists(conn, digest):

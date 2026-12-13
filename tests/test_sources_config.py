@@ -28,6 +28,27 @@ def test_ic3_psa_source_is_present_and_enabled():
     assert src["options"]["fetch_full_text"] is True
 
 
+def test_research_and_researcher_sources_present():
+    by_id = _sources_by_id()
+    # watchTowr: two feeds, both full-text, reliability B (provisional, owner's call).
+    for sid, url in (("watchtowr-labs", "https://labs.watchtowr.com/rss/"),
+                     ("watchtowr", "https://watchtowr.com/feed/")):
+        src = by_id.get(sid)
+        assert src is not None, f"{sid} missing from config/sources.yaml"
+        assert src["type"] == "rss" and src["url"] == url and src["enabled"] is True
+        assert src["reliability"] == "B"
+        assert src["options"]["fetch_full_text"] is True
+
+    # Mastodon researcher accounts: cve_only, reliability C (provisional).
+    for sid, url in (("beaumont", "https://cyberplace.social/@GossiTheDog.rss"),
+                     ("dormann", "https://infosec.exchange/@wdormann.rss")):
+        src = by_id.get(sid)
+        assert src is not None, f"{sid} missing from config/sources.yaml"
+        assert src["type"] == "rss" and src["url"] == url and src["enabled"] is True
+        assert src["reliability"] == "C"
+        assert src["options"]["cve_only"] is True
+
+
 def test_ic3_csa_industry_alerts_feed_is_not_added():
     # Held: its items link to PDFs with empty summaries, so it would ingest as
     # title-only articles until PDF text extraction exists.
