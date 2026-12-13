@@ -186,6 +186,24 @@ def test_noncve_validation(tmp_path):
                   data={"value": f"article:{aid}", "days": "0"}).status_code == 422
 
 
+def test_noncve_category_validated_against_item_type(tmp_path):
+    path, aid = _seed(tmp_path)  # a vendor_breach card
+    c = _client(path)
+    # An unknown category is refused with the valid list in the message.
+    bad = c.post(f"/noncve/article:{aid}/category", headers=HX,
+                 data={"value": "not-a-breach-role", "days": "0"})
+    assert bad.status_code == 422 and "vendor_breach" in bad.text
+    # A real Criticality category is a valid vendor_breach role.
+    good_cat = load_config(CONFIG).criticality["categories"][0]["name"]
+    ok = c.post(f"/noncve/article:{aid}/category", headers=HX,
+                data={"value": good_cat, "days": "0"})
+    assert ok.status_code == 200
+    conn = db.connect(path)
+    assert any(o["field"] == "category" and o["value"] == good_cat
+               for o in db.get_overrides(conn, "non_cve", f"article:{aid}"))
+    conn.close()
+
+
 def _seed_two_clustered(tmp_path):
     path = str(tmp_path / "valid.db")
     conn = db.connect(path)

@@ -171,7 +171,8 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> eei -> re
   keep their scores; a revert recomputes that dimension from the evidence stored
   now (the same inputs, so in a single review session it restores the prior
   value). On a
-  non-CVE card: mark it not relevant, correct its category, detach an article to
+  non-CVE card: mark it not relevant, correct its category (chosen from that item
+  type's own categories, which the server also enforces), detach an article to
   its own card, merge one card into another, acknowledge, and revert. Non-CVE
   corrections are a read overlay reapplied every time the day is assembled, so
   they never fight re-triage or re-clustering. Every correction is stored in the

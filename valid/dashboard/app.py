@@ -25,7 +25,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .. import db
-from ..config import load_config
+from ..config import ConfigError, load_config, load_item_rubrics
+from ..item_score import category_names, is_valid_category
 from ..pipeline import DIMENSION_NAMES, repatch_cve
 from ..report import (
     _non_cve_ordered,
@@ -71,6 +72,10 @@ def create_app(
     app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
     cfg = load_config(config_dir)  # read-only; loaded once at startup
     categories = [c["name"] for c in cfg.criticality.get("categories", [])]
+    try:
+        item_rubrics = load_item_rubrics(config_dir, cfg.criticality)
+    except ConfigError:
+        item_rubrics = None  # non-CVE category validation falls back to non-empty
 
     def _guard_write(request: Request) -> None:
         if request.headers.get("hx-request") != "true":
@@ -107,6 +112,9 @@ def create_app(
             card["card_id"] = it.get("card_id")
             card["ack"] = it.get("ack")
             card["category_by_analyst"] = bool(it.get("category_by_analyst"))
+            card["category_options"] = (
+                category_names(it["type"], item_rubrics, cfg.criticality)
+                if item_rubrics else [])
             cards.append(card)
         return {
             "days": days,
@@ -257,6 +265,19 @@ def create_app(
             conn.close()
         return aid
 
+    def _card_type(aid: int) -> str | None:
+        conn = _ro_connect(db_path)
+        try:
+            row = conn.execute(
+                """SELECT t.type FROM article_triage t JOIN articles a
+                   ON a.id = t.article_id AND t.content_hash IS a.content_hash
+                   WHERE t.article_id = ?""",
+                (aid,),
+            ).fetchone()
+        finally:
+            conn.close()
+        return row["type"] if row else None
+
     @app.post("/noncve/{card_id}/{action}", response_class=HTMLResponse)
     def noncve_action(
         request: Request, card_id: str, action: str,
@@ -277,8 +298,18 @@ def create_app(
         src = _article_of(card_id)  # also 404s an unknown article
         if action in ("not_relevant", "detach") and not reason.strip():
             raise HTTPException(status_code=422, detail="a reason is required")
-        if action == "category" and not value.strip():
-            raise HTTPException(status_code=422, detail="a category is required")
+        if action == "category":
+            if not value.strip():
+                raise HTTPException(status_code=422, detail="a category is required")
+            typ = _card_type(src)
+            valid = category_names(typ, item_rubrics, cfg.criticality) if (item_rubrics and typ) else []
+            if valid and not is_valid_category(typ, value.strip(), item_rubrics, cfg.criticality):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"'{value.strip()}' is not a {typ} category; one of: {', '.join(valid)}")
+            if item_rubrics and typ and not valid:
+                raise HTTPException(
+                    status_code=422, detail=f"{typ} items have no category to set")
         if action == "merge":
             dest = _article_of(value.strip())  # 422/404 if missing
             if dest == src:
