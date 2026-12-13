@@ -80,7 +80,8 @@ def test_category_override_changes_criticality_and_recognizability(conn):
 
     after = db.latest_assessment(conn, CVE)
     crit = _dim(after, "Criticality")
-    assert "Analyst override" in crit["rule"]
+    # Rule text distinguishes a dashboard override from the YAML overrides: map.
+    assert "Analyst override (dashboard)" in crit["rule"]
     assert any("analyst reason" in e for e in crit["evidence"])
     # Recognizability also moves, since the category drives it too.
     assert any("analyst category" in e for e in _dim(after, "Recognizability")["evidence"])

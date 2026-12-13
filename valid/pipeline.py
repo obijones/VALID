@@ -249,6 +249,9 @@ def repatch_cve(conn: sqlite3.Connection, cfg: Config, cve_id: str, field: str) 
         crit = score_criticality(used, cfg.rubric)
         recog = score_recognizability(used, cfg.rubric)
         if o:
+            # Distinguish a dashboard override from the YAML overrides: map, which
+            # classify() also reports as method 'override'.
+            crit.rule = f"Analyst override (dashboard): category '{o['value']}'"
             crit.evidence.append(f"analyst reason: {o['reason']}")
             recog.evidence.append(f"analyst category: {o['value']}")
         dims[idx["Criticality"]] = crit.to_dict()
