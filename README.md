@@ -185,6 +185,17 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> eei -> re
   server is loopback-only with no authentication, so to keep another page the
   analyst has open from posting to it, every write requires HTMX's `HX-Request`
   header and a loopback `Host`.
+- **alert**: an opt-in email digest of CVEs that newly reach an alert tier (Act
+  now). Off by default. It selects the day's CVEs at a trigger tier, skips any it
+  has already alerted on (state kept in `alerts_sent`, one row per CVE, so a plain
+  re-run never re-sends), and sends one plain-text digest: CVE id, tier, CARVER
+  total, vendor and product, KEV due date and an NVD link, no article text. The
+  subject is a fixed count, so a title from a feed can never inject a mail header.
+  Config (`config/alerts.yaml`) holds only non-identifying settings; the
+  addresses and the password come from the environment (`VALID_SMTP_HOST`,
+  `VALID_SMTP_USERNAME`, `VALID_SMTP_FROM`, `VALID_SMTP_TO`, `SMTP_PASSWORD_VALID`),
+  so nothing private is committed. TLS certificates are always verified. See the
+  Run section for first-time setup (baseline, then enable).
 
 Each kept claim is tagged with an **Admiralty Code** rating, derived in code and
 computed live at report time: a source-reliability letter (A to F, from the
@@ -233,9 +244,28 @@ valid triage                    # classify non-CVE articles (Claude; off by defa
 valid eei                       # write the EEI narrative for scored CVEs (Claude; off by default)
 valid report --out reports
 valid dashboard --days 7        # read-only web view at http://127.0.0.1:8000 (needs the web extra)
+valid alert --dry-run --days 7  # preview the email digest; send nothing
 ```
 
 Data lives in `data/valid.db` (SQLite). Delete it to start over.
+
+### Email alerts (opt-in)
+
+Off by default. To turn on the Act now email digest:
+
+```bash
+export VALID_SMTP_HOST="smtp.example.com"
+export VALID_SMTP_FROM="valid@example.com"
+export VALID_SMTP_TO="soc@example.com, lead@example.com"   # comma-separated
+export SMTP_PASSWORD_VALID="your-app-password"             # never committed
+valid alert --baseline --days 0   # record the current Act now backlog as already alerted (sends nothing)
+# then set `enabled: true` in config/alerts.yaml
+```
+
+After that, `valid run` (or `valid alert`) emails a digest only for CVEs that
+newly reach Act now. The baseline step is what keeps the first enabled run from
+emailing the whole existing backlog. A failed send is not recorded, so it
+retries next run and the command exits nonzero so a cron job notices.
 
 ## How the scores work
 
