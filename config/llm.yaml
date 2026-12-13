@@ -117,14 +117,15 @@ triage:
 # acts on). max_cves_per_run caps a single run's spend; max_chars truncates the
 # assembled brief.
 eei:
-  enabled: false
+  enabled: true
   scope_tiers: ["Act now", "Prioritize"]
   max_cves_per_run: 150
   max_chars: 12000
   lane: fast
-  # Rough per-CVE cost for the pre-run estimate line only; re-check llm_usage
-  # after the first measured smoke (effort high, 8000 max_tokens on Sonnet).
-  est_cost_per_cve_usd: 0.03
+  # Per-CVE cost for the pre-run estimate line only. Measured over a 5-CVE smoke
+  # on production data (2026-12-13): about $0.011/CVE average; set a touch higher
+  # to cover the occasional check-retry. Re-check llm_usage after a larger run.
+  est_cost_per_cve_usd: 0.015
   # Acronyms that must be expanded on first use in the EEI prose (owner decision
   # 2026-12-11: expand all, including KEV/CVSS/EPSS; CVE stays a bare label). The
   # check accepts either order ("remote code execution (RCE)" or "RCE (remote

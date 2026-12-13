@@ -346,16 +346,24 @@ def test_eei_stage_skips_with_no_credentials(conn, tmp_path):
     assert stats.skipped == "no_credentials"
 
 
-def test_eei_stage_skips_when_disabled(conn):
-    stats = eei_stage(conn, None, config_dir="config", sleep=False)  # ships disabled
+def test_eei_stage_skips_when_disabled(conn, tmp_path):
+    # EEI ships enabled now, so the disabled-skip path is exercised with an
+    # override config that turns it off.
+    cfgdir = tmp_path / "config"
+    (cfgdir / "prompts").mkdir(parents=True)
+    llm = (ROOT / "config" / "llm.yaml").read_text().replace(
+        "eei:\n  enabled: true", "eei:\n  enabled: false")
+    (cfgdir / "llm.yaml").write_text(llm)
+    (cfgdir / "prompts" / "eei.md").write_text((ROOT / "config" / "prompts" / "eei.md").read_text())
+    stats = eei_stage(conn, None, config_dir=str(cfgdir), sleep=False)
     assert stats.skipped == "disabled"
 
 
 # ---- config ----
 
-def test_eei_config_parses_and_disabled_by_default():
+def test_eei_config_parses_and_is_enabled():
     cfg = load_llm_config("config")
-    assert cfg.eei.enabled is False
+    assert cfg.eei.enabled is True  # turned on in production 2026-12-13
     assert cfg.eei.scope_tiers == ("Act now", "Prioritize")
     assert dict(cfg.eei.acronyms)["KEV"] == "Known Exploited Vulnerabilities"
     assert "unprecedented" in cfg.eei.banned_phrases
