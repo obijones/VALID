@@ -30,6 +30,7 @@ from .config import ConfigError, load_config
 from .follow import follow_stage
 from .http import make_client
 from .pipeline import dumps, item_ids, run_enrichment, run_scoring
+from .alert import run_alert_stage
 from .report import assemble_day, write_reports
 from .triage_extract import triage_stage
 
@@ -61,6 +62,14 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("report", help="write Markdown and JSON")
     r.add_argument("--days", type=int, default=1, help=days_help)
     r.add_argument("--out", default="reports")
+
+    al = sub.add_parser("alert", help="email a digest of CVEs newly at an alert tier (opt-in)")
+    al.add_argument("--days", type=int, default=1, help=days_help)
+    al.add_argument("--dry-run", action="store_true",
+                    help="print the digest; send nothing and record nothing")
+    al.add_argument("--baseline", action="store_true",
+                    help="record the current alertable set as already alerted, without sending "
+                         "(run once on first enable to avoid a backlog flood)")
 
     cl = sub.add_parser("claims", help="extract grounded claims from articles (Claude)")
     cl.add_argument("--days", type=int, default=1, help=days_help)
@@ -225,6 +234,26 @@ def main(argv: list[str] | None = None) -> int:
         else:
             out = write_reports(assessments, cfg.rubric, args.out, non_cve)
             print(f"Report: {out / 'index.md'}")
+
+    if args.command in ("alert", "run"):
+        # A standalone `alert` assembles its own day; `run` reuses the report's.
+        # The stage self-skips when alerting is disabled, so `run` stays quiet-ish
+        # until the owner turns it on. A send failure is reported and sets a
+        # nonzero exit (so a cron job notices) but never unwinds the finished run.
+        if args.command == "alert":
+            assessments, _ = assemble_day(conn, cfg, args.config_dir, days)
+        try:
+            astats = run_alert_stage(
+                conn, cfg, assessments,
+                dry_run=getattr(args, "dry_run", False),
+                baseline=getattr(args, "baseline", False),
+                announce=lambda m: print(m, file=sys.stderr),
+            )
+            print("Alert:", dumps(vars(astats)))
+        except Exception as exc:  # noqa: BLE001 - a send failure must not crash the run
+            logging.getLogger("valid.cli").error("Alert send failed: %s", exc)
+            print(f"Alert send failed: {exc}", file=sys.stderr)
+            exit_code = exit_code or 1
 
     conn.close()
     return exit_code
