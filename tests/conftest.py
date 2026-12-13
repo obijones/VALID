@@ -22,7 +22,10 @@ def _no_api_credentials(request, monkeypatch):
     opts back in."""
     if request.node.get_closest_marker("live"):
         return
-    for name in ("ANTHROPIC_API_KEY_VALID", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+    for name in ("ANTHROPIC_API_KEY_VALID", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+                 # SMTP: a stray exported password must never cause a real send.
+                 "VALID_SMTP_HOST", "VALID_SMTP_USERNAME", "VALID_SMTP_FROM",
+                 "VALID_SMTP_TO", "SMTP_PASSWORD_VALID"):
         monkeypatch.delenv(name, raising=False)
 
 EDGE_CVE = "CVE-2026-11111"     # KEV-listed FortiOS, analyzed by NVD

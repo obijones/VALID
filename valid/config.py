@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,7 @@ class Config:
     criticality: dict[str, Any]
     rubric: dict[str, Any]
     config_dir: Path
+    alerts: dict[str, Any] = field(default_factory=dict)
 
     @property
     def defaults(self) -> dict[str, Any]:
@@ -211,4 +212,10 @@ def load_config(config_dir: str | Path = "config") -> Config:
     validate_sources(sources)
     validate_criticality(criticality)
     validate_rubric(rubric)
-    return Config(sources=sources, criticality=criticality, rubric=rubric, config_dir=config_dir)
+    # alerts.yaml is optional: absent means alerting is off. It holds only
+    # non-identifying settings; addresses and the password come from the
+    # environment (see valid/alert.py), never from committed config.
+    alerts_path = config_dir / "alerts.yaml"
+    alerts = _load_yaml(alerts_path) if alerts_path.exists() else {}
+    return Config(sources=sources, criticality=criticality, rubric=rubric,
+                  config_dir=config_dir, alerts=alerts)
