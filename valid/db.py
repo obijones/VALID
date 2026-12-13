@@ -432,6 +432,22 @@ def _m014_analyst_overrides(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m015_alerts_sent(conn: sqlite3.Connection) -> None:
+    """Phase 5 PR3: which CVEs have already been alerted on, so a re-run never
+    re-sends. State-based (one row per CVE, holding the tier last alerted on),
+    deliberately NOT keyed on scored_at: an analyst override rewrites scored_at
+    while keeping the old `previous`, so a scored_at key would re-alert on every
+    edit. A CVE is alertable when its current tier is a trigger tier and no row
+    records an alert for it at that tier."""
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS alerts_sent (
+            cve_id     TEXT PRIMARY KEY,
+            tier       TEXT NOT NULL,
+            alerted_at TEXT NOT NULL
+        )"""
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
@@ -447,6 +463,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m012_triage_category_rationale,
     _m013_eei,
     _m014_analyst_overrides,
+    _m015_alerts_sent,
 ]
 
 
@@ -1296,6 +1313,25 @@ def all_overrides(conn: sqlite3.Connection, target_kind: str) -> list[sqlite3.Ro
     return conn.execute(
         "SELECT * FROM analyst_overrides WHERE target_kind=?", (target_kind,)
     ).fetchall()
+
+
+# ---- alerts (Phase 5 PR3) ----
+
+def alerts_sent_map(conn: sqlite3.Connection) -> dict[str, str]:
+    """cve_id -> the tier it was last alerted on. Used to decide what is new."""
+    return {r["cve_id"]: r["tier"]
+            for r in conn.execute("SELECT cve_id, tier FROM alerts_sent").fetchall()}
+
+
+def record_alert(conn: sqlite3.Connection, cve_id: str, tier: str, commit: bool = True) -> None:
+    """Mark a CVE as alerted at `tier` (replacing any prior row)."""
+    conn.execute(
+        """INSERT INTO alerts_sent (cve_id, tier, alerted_at) VALUES (?,?,?)
+           ON CONFLICT(cve_id) DO UPDATE SET tier=excluded.tier, alerted_at=excluded.alerted_at""",
+        (cve_id, tier, utcnow(precise=True)),
+    )
+    if commit:
+        conn.commit()
 
 
 # ---- triage (Phase 3: non-CVE items) ----

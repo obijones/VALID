@@ -30,6 +30,7 @@ from .config import ConfigError, load_config
 from .follow import follow_stage
 from .http import make_client
 from .pipeline import dumps, item_ids, run_enrichment, run_scoring
+from .alert import run_alert_stage
 from .report import assemble_day, write_reports
 from .triage_extract import triage_stage
 
@@ -62,6 +63,13 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--days", type=int, default=1, help=days_help)
     r.add_argument("--out", default="reports")
 
+    al = sub.add_parser("alert", help="email a digest of CVEs newly at an alert tier (opt-in)")
+    al.add_argument("--dry-run", action="store_true",
+                    help="print the digest; send nothing and record nothing")
+    al.add_argument("--baseline", action="store_true",
+                    help="record the current alertable set as already alerted, without sending "
+                         "(run once on first enable to avoid a backlog flood)")
+
     cl = sub.add_parser("claims", help="extract grounded claims from articles (Claude)")
     cl.add_argument("--days", type=int, default=1, help=days_help)
     cl.add_argument("--refilter", action="store_true",
@@ -84,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="bind address (default 127.0.0.1; the dashboard has no auth)")
     d.add_argument("--port", type=int, default=8000, help="port (default 8000)")
 
-    a = sub.add_parser("run", help="collect, enrich, score, follow, claims, triage, cluster, eei, report")
+    a = sub.add_parser("run", help="collect, enrich, score, follow, claims, triage, cluster, eei, report, alert")
     a.add_argument("--days", type=int, default=1, help=days_help)
     a.add_argument("--out", default="reports")
     return p
@@ -225,6 +233,29 @@ def main(argv: list[str] | None = None) -> int:
         else:
             out = write_reports(assessments, cfg.rubric, args.out, non_cve)
             print(f"Report: {out / 'index.md'}")
+
+    if args.command in ("alert", "run"):
+        # Alerting is window-independent: it works from every current assessment,
+        # not the report's day window. Dedup is state-based (alerts_sent), so the
+        # window would only create gaps: a baseline must cover the whole backlog,
+        # a retry after a failed send must not be lost when the CVE's activity
+        # ages out of the daily window, and an analyst promotion made days ago
+        # must still alert. The stage self-skips when alerting is disabled. A send
+        # failure is reported and sets a nonzero exit (so a cron job notices) but
+        # never unwinds the finished run.
+        alert_assessments = db.latest_assessments(conn, None)
+        try:
+            astats = run_alert_stage(
+                conn, cfg, alert_assessments,
+                dry_run=getattr(args, "dry_run", False),
+                baseline=getattr(args, "baseline", False),
+                announce=lambda m: print(m, file=sys.stderr),
+            )
+            print("Alert:", dumps(vars(astats)))
+        except Exception as exc:  # noqa: BLE001 - a send failure must not crash the run
+            logging.getLogger("valid.cli").error("Alert send failed: %s", exc)
+            print(f"Alert send failed: {exc}", file=sys.stderr)
+            exit_code = exit_code or 1
 
     conn.close()
     return exit_code

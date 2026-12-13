@@ -58,7 +58,7 @@ def _rw_connect(db_path: str | Path) -> sqlite3.Connection:
 def _actions_enabled(db_path: str | Path) -> bool:
     conn = _ro_connect(db_path)
     try:
-        return db.has_table(conn, "analyst_overrides") and db.schema_current(conn)
+        return db.has_table(conn, "analyst_overrides")
     finally:
         conn.close()
 
@@ -98,7 +98,7 @@ def create_app(
 
     def _index_context(days: int) -> dict[str, Any]:
         conn = _ro_connect(db_path)
-        enabled = db.has_table(conn, "analyst_overrides") and db.schema_current(conn)
+        enabled = db.has_table(conn, "analyst_overrides")
         try:
             assessments, non_cve = assemble_day(conn, cfg, config_dir, days)
             noncve_overrides = (
@@ -127,7 +127,7 @@ def create_app(
 
     def _detail_context(cve_id: str) -> dict[str, Any] | None:
         conn = _ro_connect(db_path)
-        enabled = db.has_table(conn, "analyst_overrides") and db.schema_current(conn)
+        enabled = db.has_table(conn, "analyst_overrides")
         try:
             a = load_one_cve(conn, cfg, config_dir, cve_id)
             overrides = (
