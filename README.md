@@ -243,8 +243,8 @@ valid score --days 0            # score any not-yet-assessed items (0 = no date 
 valid triage                    # classify non-CVE articles (Claude; off by default)
 valid eei                       # write the EEI narrative for scored CVEs (Claude; off by default)
 valid report --out reports
-valid dashboard --days 7        # read-only web view at http://127.0.0.1:8000 (needs the web extra)
-valid alert --dry-run --days 7  # preview the email digest; send nothing
+valid dashboard --days 7        # local web view at http://127.0.0.1:8000 (needs the web extra)
+valid alert --dry-run           # preview the email digest; send nothing (ignores --days)
 ```
 
 Data lives in `data/valid.db` (SQLite). Delete it to start over.
@@ -258,14 +258,21 @@ export VALID_SMTP_HOST="smtp.example.com"
 export VALID_SMTP_FROM="valid@example.com"
 export VALID_SMTP_TO="soc@example.com, lead@example.com"   # comma-separated
 export SMTP_PASSWORD_VALID="your-app-password"             # never committed
-valid alert --baseline --days 0   # record the current Act now backlog as already alerted (sends nothing)
+valid alert --baseline            # record the whole current Act now backlog as already alerted (sends nothing)
 # then set `enabled: true` in config/alerts.yaml
 ```
 
 After that, `valid run` (or `valid alert`) emails a digest only for CVEs that
-newly reach Act now. The baseline step is what keeps the first enabled run from
-emailing the whole existing backlog. A failed send is not recorded, so it
-retries next run and the command exits nonzero so a cron job notices.
+newly reach Act now. Alerting is window-independent (it ignores `--days`): it
+works from every current assessment, so the baseline covers the whole backlog
+and a retry is never lost when a CVE's activity ages out of the daily window. A
+failed send is not recorded, so it retries next run, and the command exits
+nonzero so a cron job notices.
+
+One gap to know: `valid score` scores each CVE once, so a CVE first scored
+Prioritize that CISA later adds to KEV stays Prioritize and does not alert on its
+own. A KEV listing is the most common real escalation, so to catch it re-score
+(`valid score --rescore`) or promote it from the dashboard.
 
 ## How the scores work
 

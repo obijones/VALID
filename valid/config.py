@@ -74,6 +74,25 @@ def validate_sources(data: dict[str, Any]) -> None:
 _TIER_CONDITION_KEYS = {"kev_listed", "min_criticality", "min_effect", "min_total"}
 
 
+def validate_alerts(data: dict[str, Any], tier_names: set[str]) -> None:
+    """Validate the optional alerts.yaml. A misspelled trigger tier ('Act Now')
+    or security mode ('tls') would otherwise silently mean no alert ever fires,
+    with no error. Only non-identifying settings live here; addresses and the
+    password are environment-only, so there is nothing to validate for them."""
+    if not data:
+        return
+    for t in data.get("trigger_tiers") or []:
+        if t not in tier_names:
+            raise ConfigError(
+                f"alerts.yaml trigger_tiers '{t}' is not a tier in carver_rubric.yaml "
+                f"(have: {', '.join(sorted(tier_names))})")
+    security = data.get("security", "starttls")
+    if security not in ("starttls", "ssl"):
+        raise ConfigError("alerts.yaml security must be 'starttls' or 'ssl'")
+    if not isinstance(data.get("port", 587), int):
+        raise ConfigError("alerts.yaml port must be an integer")
+
+
 def validate_rubric(data: dict[str, Any]) -> None:
     """Validate the CARVER tier rules. An unknown or misspelled condition key
     (`min_efect` for `min_effect`, say) is rejected here: otherwise
@@ -217,5 +236,6 @@ def load_config(config_dir: str | Path = "config") -> Config:
     # environment (see valid/alert.py), never from committed config.
     alerts_path = config_dir / "alerts.yaml"
     alerts = _load_yaml(alerts_path) if alerts_path.exists() else {}
+    validate_alerts(alerts, {t["name"] for t in rubric.get("tiers", [])})
     return Config(sources=sources, criticality=criticality, rubric=rubric,
                   config_dir=config_dir, alerts=alerts)

@@ -64,7 +64,6 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--out", default="reports")
 
     al = sub.add_parser("alert", help="email a digest of CVEs newly at an alert tier (opt-in)")
-    al.add_argument("--days", type=int, default=1, help=days_help)
     al.add_argument("--dry-run", action="store_true",
                     help="print the digest; send nothing and record nothing")
     al.add_argument("--baseline", action="store_true",
@@ -93,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="bind address (default 127.0.0.1; the dashboard has no auth)")
     d.add_argument("--port", type=int, default=8000, help="port (default 8000)")
 
-    a = sub.add_parser("run", help="collect, enrich, score, follow, claims, triage, cluster, eei, report")
+    a = sub.add_parser("run", help="collect, enrich, score, follow, claims, triage, cluster, eei, report, alert")
     a.add_argument("--days", type=int, default=1, help=days_help)
     a.add_argument("--out", default="reports")
     return p
@@ -236,15 +235,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Report: {out / 'index.md'}")
 
     if args.command in ("alert", "run"):
-        # A standalone `alert` assembles its own day; `run` reuses the report's.
-        # The stage self-skips when alerting is disabled, so `run` stays quiet-ish
-        # until the owner turns it on. A send failure is reported and sets a
-        # nonzero exit (so a cron job notices) but never unwinds the finished run.
-        if args.command == "alert":
-            assessments, _ = assemble_day(conn, cfg, args.config_dir, days)
+        # Alerting is window-independent: it works from every current assessment,
+        # not the report's day window. Dedup is state-based (alerts_sent), so the
+        # window would only create gaps: a baseline must cover the whole backlog,
+        # a retry after a failed send must not be lost when the CVE's activity
+        # ages out of the daily window, and an analyst promotion made days ago
+        # must still alert. The stage self-skips when alerting is disabled. A send
+        # failure is reported and sets a nonzero exit (so a cron job notices) but
+        # never unwinds the finished run.
+        alert_assessments = db.latest_assessments(conn, None)
         try:
             astats = run_alert_stage(
-                conn, cfg, assessments,
+                conn, cfg, alert_assessments,
                 dry_run=getattr(args, "dry_run", False),
                 baseline=getattr(args, "baseline", False),
                 announce=lambda m: print(m, file=sys.stderr),

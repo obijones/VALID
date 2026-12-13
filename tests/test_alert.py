@@ -4,9 +4,12 @@ faked), and the conftest safety net strips the SMTP env vars besides.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from valid import alert, db
+from valid.cli import main
 from valid.config import load_config
 
 from .conftest import ROOT
@@ -173,3 +176,61 @@ def test_evil_title_cannot_inject_a_header(conn, fake_smtp, monkeypatch):
     alert.run_alert_stage(conn, cfg, [_a("CVE-1", title="x\r\nBcc: a@example.invalid")])
     msg = fake_smtp.instances[0].sent[0]
     assert msg["Bcc"] is None and "Bcc" not in str(msg["Subject"])
+
+
+# ---- window independence through the CLI ----
+
+def _seed_db(tmp_path, cves):
+    """cves: list of (cve_id, activity_days_ago). Each is an Act now assessment."""
+    path = str(tmp_path / "valid.db")
+    conn = db.connect(path)
+    for cve, age in cves:
+        iso = (datetime.now(timezone.utc) - timedelta(days=age)).replace(microsecond=0).isoformat()
+        conn.execute("INSERT INTO items (cve_id, first_seen, origins, last_activity) "
+                     "VALUES (?,?,?,?)", (cve, iso, '["f"]', iso))
+        db.save_assessment(conn, {
+            "cve_id": cve, "tier": "Act now", "tier_meaning": "", "tier_evidence": "",
+            "total": 58, "max_total": 60, "scored_at": db.utcnow(precise=True), "flags": [],
+            "dimensions": [{"dimension": "Criticality", "score": 8, "rule": "",
+                            "evidence": [], "confidence": "High"}],
+            "facts": {"title": f"{cve} title"}})
+    conn.commit()
+    conn.close()
+    return path
+
+
+def test_cli_alert_selection_ignores_the_day_window(tmp_path, capsys):
+    # A dormant Act now CVE (10 days old) must still be considered, or a retry or
+    # a days-old analyst promotion would be lost to the daily window.
+    path = _seed_db(tmp_path, [("CVE-2026-OLD", 10), ("CVE-2026-NEW", 0)])
+    rc = main(["--db", path, "--config-dir", "config", "alert", "--dry-run"])
+    err = capsys.readouterr().err
+    assert rc == 0
+    assert "CVE-2026-OLD" in err and "CVE-2026-NEW" in err
+
+
+def test_validate_alerts_catches_misconfig():
+    from valid.config import ConfigError, validate_alerts
+    tiers = {"Act now", "Prioritize", "Routine", "Awareness"}
+    validate_alerts({}, tiers)  # empty is fine (absent file)
+    validate_alerts({"trigger_tiers": ["Act now"], "security": "ssl", "port": 465}, tiers)
+    with pytest.raises(ConfigError):
+        validate_alerts({"trigger_tiers": ["Act Now"]}, tiers)  # wrong case
+    with pytest.raises(ConfigError):
+        validate_alerts({"security": "tls"}, tiers)  # not starttls/ssl
+    with pytest.raises(ConfigError):
+        validate_alerts({"port": "587"}, tiers)  # must be int
+
+
+def test_committed_alerts_yaml_is_valid():
+    cfg = load_config(CONFIG)  # load_config runs validate_alerts
+    assert cfg.alerts.get("enabled") is False  # ships off
+
+
+def test_cli_baseline_covers_the_whole_backlog(tmp_path):
+    path = _seed_db(tmp_path, [("CVE-2026-OLD", 10), ("CVE-2026-NEW", 0)])
+    main(["--db", path, "--config-dir", "config", "alert", "--baseline"])
+    conn = db.connect(path)
+    recorded = db.alerts_sent_map(conn)
+    conn.close()
+    assert recorded == {"CVE-2026-OLD": "Act now", "CVE-2026-NEW": "Act now"}
