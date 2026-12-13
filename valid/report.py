@@ -442,11 +442,15 @@ def _display_category(raw: Any) -> str | None:
     return _canon(raw) or None
 
 
-def _assignment(typ: str, rep: sqlite3.Row, kept: list[dict[str, Any]]) -> dict[str, Any]:
+def _assignment(
+    typ: str, rep: sqlite3.Row, kept: list[dict[str, Any]],
+    category_override: str | None = None,
+) -> dict[str, Any]:
     """The model's stored category picks, shaped for score_item. A data level is
     offered only when a data_exposed fact was kept, so the score never rests on
-    the model's guess."""
-    cat = rep["category"]  # None on a row triaged before category assignment
+    the model's guess. An analyst category override, when given, replaces the
+    model's category for scoring."""
+    cat = category_override or rep["category"]  # None on a row triaged before category
     if typ == "vendor_breach":
         return {
             "role_category": cat,
@@ -460,9 +464,45 @@ def _assignment(typ: str, rep: sqlite3.Row, kept: list[dict[str, Any]]) -> dict[
     return {}
 
 
+def _card_id(gid: tuple) -> str:
+    return f"{gid[0]}:{gid[1]}"
+
+
+def _gid(card_id: str) -> tuple:
+    kind, _, rest = card_id.partition(":")
+    return (kind, int(rest) if rest.isdigit() else rest)
+
+
+def _noncve_overlay(override_rows: list[sqlite3.Row]) -> tuple:
+    """Turn stored non-CVE overrides into lookup maps: articles pulled out to
+    their own card (detach), card-to-card merges, and per-card corrections
+    (not_relevant, category, ack)."""
+    detach: set[str] = set()
+    merge: dict[str, str] = {}
+    per_card: dict[str, dict[str, sqlite3.Row]] = {}
+    for o in override_rows:
+        tid, f = o["target_id"], o["field"]
+        if f == "detach":
+            detach.add(tid)
+        elif f == "merge_into":
+            merge[tid] = o["value"]
+        else:
+            per_card.setdefault(tid, {})[f] = o
+    return detach, merge, per_card
+
+
+def _resolve_merge(cid: str, merge: dict[str, str]) -> str:
+    seen = {cid}
+    while cid in merge and merge[cid] not in seen:
+        cid = merge[cid]
+        seen.add(cid)
+    return cid
+
+
 def build_non_cve_items(
     rows: list[sqlite3.Row], names: dict[str, str], reliability: dict[str, Any],
     rubrics: dict[str, Any] | None = None, criticality: dict[str, Any] | None = None,
+    overrides: list[sqlite3.Row] | None = None,
 ) -> list[dict[str, Any]]:
     """Shape db.triaged_non_cve_items rows for the renderer, bucketing so every
     non-CVE article is surfaced exactly once. Relevant articles are grouped by
@@ -477,13 +517,20 @@ def build_non_cve_items(
     bucketed as threat_landscape (surfaced, not scored). When they are None (the
     rubric did not load), items are rendered without scores and the page says so,
     so the report still writes."""
+    detach, merge, per_card = _noncve_overlay(overrides or [])
     groups: dict[tuple, list[sqlite3.Row]] = {}
     group_order: list[tuple] = []
     items: list[dict[str, Any]] = []
     for r in rows:
         bucket = _noncve_bucket(r["status"], r["type"])
         if bucket == "item":
-            gid = ("item", r["item_id"]) if r["item_id"] is not None else ("article", r["id"])
+            # Analyst split: an article detached from its item becomes its own card.
+            if f"article:{r['id']}" in detach:
+                gid: tuple = ("article", r["id"])
+            else:
+                gid = ("item", r["item_id"]) if r["item_id"] is not None else ("article", r["id"])
+            # Analyst merge: route a card's rows to the card it was merged into.
+            gid = _gid(_resolve_merge(_card_id(gid), merge))
             if gid not in groups:
                 groups[gid] = []
                 group_order.append(gid)
@@ -494,15 +541,27 @@ def build_non_cve_items(
                 "sources": [_noncve_source(r, names, reliability)],
             })
     for gid in group_order:
+        ov = per_card.get(_card_id(gid), {})
         members = groups[gid]
         rep = members[0]  # newest member: the card speaks from the latest report
         typ = rep["type"]
+        # Analyst marked the whole card not relevant: it leaves the items and goes
+        # to the audit list with the analyst's reason, still surfaced exactly once.
+        if "not_relevant" in ov:
+            items.append({
+                "bucket": "not_relevant", "type": typ,
+                "review_reason": ov["not_relevant"]["reason"] or "analyst marked not relevant",
+                "by_analyst": True,
+                "sources": [_noncve_source(m, names, reliability) for m in members],
+            })
+            continue
         kept = json.loads(rep["facts_json"]) if rep["facts_json"] else []
         dropped = json.loads(rep["dropped_json"]) if rep["dropped_json"] else []
         present = {f["kind"] for f in kept}
         expected = _EXPECTED_KINDS.get(typ, [])
         item: dict[str, Any] = {
             "bucket": "item",
+            "card_id": _card_id(gid),
             "type": typ,
             "target": rep["target"],
             "target_grounded": bool(rep["target_grounded"]),
@@ -521,8 +580,14 @@ def build_non_cve_items(
             "category": _display_category(rep["category"]),
             "data_sensitivity": _display_category(rep["data_sensitivity"]),
         }
+        cat_override = ov["category"]["value"] if "category" in ov else None
+        if cat_override is not None:
+            item["category"] = _display_category(cat_override)
+            item["category_by_analyst"] = True
+        if "ack" in ov:
+            item["ack"] = {"note": ov["ack"]["value"] or "", "actor": ov["ack"]["actor"]}
         if rubrics is not None and criticality is not None:
-            s = score_item(typ, _assignment(typ, rep, kept), rubrics, criticality)
+            s = score_item(typ, _assignment(typ, rep, kept, cat_override), rubrics, criticality)
             item.update(score=s.score, score_basis=s.basis, score_evidence=s.evidence,
                         score_flagged=s.flagged, assumption_label=s.assumption_label)
             if s.basis == THREAT_LANDSCAPE:
@@ -974,9 +1039,10 @@ def assemble_day(
         item_rubrics = load_item_rubrics(config_dir, cfg.criticality)
     except ConfigError as exc:
         logging.getLogger("valid.report").warning("Item rubric did not load: %s", exc)
+    overrides = db.all_overrides(conn, "non_cve") if db.has_table(conn, "analyst_overrides") else []
     non_cve = build_non_cve_items(
         db.triaged_non_cve_items(conn, since), names, reliability,
-        rubrics=item_rubrics, criticality=cfg.criticality)
+        rubrics=item_rubrics, criticality=cfg.criticality, overrides=overrides)
     _attach_live(conn, cfg, config_dir, assessments)
     return assessments, non_cve
 
