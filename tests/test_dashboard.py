@@ -284,3 +284,8 @@ def test_viewer_never_writes_the_database(seeded):
     assert c.get(f"/cve/{EDGE}").status_code == 200
     # The read-only connection applies no migrations and no writes.
     assert content() == before
+    # Any -wal a read-only connection created is an empty file (the wal-index): a
+    # non-empty one would mean a write went through the dashboard.
+    import os.path
+    wal = seeded + "-wal"
+    assert not os.path.exists(wal) or os.path.getsize(wal) == 0

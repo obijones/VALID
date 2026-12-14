@@ -78,6 +78,18 @@ fresh": that re-bills claims and EEI for the whole corpus and loses the
 overrides and baseline. Just confirm it is readable by `aggie` and run once by
 hand (step 5) to apply any pending schema migration and switch the file to WAL.
 
+### 4b. Back up the database first
+
+The first run below is the biggest change the database has had: it applies the
+schema migration, converts the file to WAL, ingests the new sources (watchTowr,
+the Mastodon accounts, about 10k MSRC rows), and spends the ~$1 backlog of paid
+calls. Take a backup first (see Backups for why a plain `cp` is wrong):
+
+```bash
+mkdir -p /home/aggie/backups
+.venv/bin/python -c "import sqlite3; s=sqlite3.connect('data/valid.db'); d=sqlite3.connect('/home/aggie/backups/valid-pre-cutover.db'); s.backup(d); d.close(); s.close()"
+```
+
 ### 5. Start the timer and the dashboard
 
 ```bash
@@ -85,6 +97,9 @@ hand (step 5) to apply any pending schema migration and switch the file to WAL.
 sudo systemctl start valid-run.service
 systemctl status valid-run.service
 journalctl -u valid-run.service -n 40 --no-pager
+# In that output, the claims and EEI stages should NOT print
+# "no API credential set": if they do, the anthropic_key credential did not
+# decrypt (re-check step 2 and the LoadCredentialEncrypted line).
 
 # Then enable the daily timer and the dashboard:
 sudo systemctl enable --now valid-run.timer
@@ -145,13 +160,23 @@ overrides.
 
 ## Backups
 
-Back up `data/valid.db` with a SQLite online backup, never a plain `cp` (the file
-may be mid-write and has `-wal`/`-shm` sidecars):
+Back up `data/valid.db` with a SQLite online backup, never a plain `cp`: in WAL
+mode committed rows can sit in the `-wal` sidecar, so copying only the main file
+gives a stale database. The `sqlite3` CLI is not installed by default on Ubuntu,
+so use the venv's Python, which performs a proper online backup:
 
 ```bash
-sqlite3 /home/aggie/projects/VALID/data/valid.db \
-  ".backup '/home/aggie/backups/valid-$(date +%F).db'"
+mkdir -p /home/aggie/backups
+.venv/bin/python - <<'PY'
+import sqlite3, datetime
+src = sqlite3.connect('/home/aggie/projects/VALID/data/valid.db')
+dst = sqlite3.connect(f"/home/aggie/backups/valid-{datetime.date.today()}.db")
+src.backup(dst); dst.close(); src.close()
+PY
 ```
+
+(If you prefer the CLI, `sudo apt install sqlite3` then
+`sqlite3 data/valid.db ".backup '/home/aggie/backups/valid-$(date +%F).db'"`.)
 
 ## Upgrading the code
 

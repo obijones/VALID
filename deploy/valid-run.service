@@ -36,5 +36,5 @@ RestrictSUIDSGID=yes
 RestrictRealtime=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
-[Install]
-WantedBy=multi-user.target
+# No [Install]: this oneshot is started by valid-run.timer, not enabled on its
+# own. Enabling it directly would also run the full pipeline at every boot.
