@@ -253,7 +253,11 @@ valid dashboard --days 7        # local web view at http://127.0.0.1:8000 (needs
 valid alert --dry-run           # preview the email digest; send nothing (ignores --days)
 ```
 
-Data lives in `data/valid.db` (SQLite). Delete it to start over.
+Data lives in `data/valid.db` (SQLite, WAL mode). Delete it to start over, along
+with its `data/valid.db-wal` and `data/valid.db-shm` sidecars. To copy the
+database, use a SQLite online backup (`Connection.backup`, or the `sqlite3` CLI's
+`.backup`), never a plain `cp`: in WAL mode committed rows can sit in the `-wal`
+file, so copying only the main file gives a stale database.
 
 ### Email alerts (opt-in)
 

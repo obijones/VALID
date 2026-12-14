@@ -1,0 +1,31 @@
+[Unit]
+Description=VALID analyst dashboard (local read-only web UI with analyst overrides)
+Documentation=file:///home/aggie/projects/VALID/RUNBOOK.md
+After=network-online.target
+
+[Service]
+User=aggie
+Group=aggie
+WorkingDirectory=/home/aggie/projects/VALID
+
+# Bound to localhost only: there is NO authentication, so reach it over an SSH
+# tunnel (RUNBOOK) and keep this host dedicated. Any local user who can reach the
+# port can POST overrides. The dashboard needs no secrets.
+ExecStart=/home/aggie/projects/VALID/.venv/bin/valid \
+  --db /home/aggie/projects/VALID/data/valid.db \
+  --config-dir /home/aggie/projects/VALID/config \
+  dashboard --host 127.0.0.1 --port 8000 --days 7
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

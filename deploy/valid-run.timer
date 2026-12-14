@@ -1,0 +1,16 @@
+[Unit]
+Description=Run the VALID daily pipeline each morning
+Documentation=file:///home/aggie/projects/VALID/RUNBOOK.md
+
+[Timer]
+# Daily at 08:00 in the server's local time zone. Confirm the next fire with
+#   systemd-analyze calendar '*-*-* 08:00:00'
+# and set the host zone with `timedatectl set-timezone <Zone>` if it is UTC.
+OnCalendar=*-*-* 08:00:00
+# Catch up one missed run after downtime (keeps --days 1: collection stamps each
+# new CVE at collection time, so the catch-up run still covers what it collects).
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
