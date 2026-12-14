@@ -89,9 +89,11 @@ def build_inputs(conn: sqlite3.Connection, cfg: Config, cve_id: str) -> Inputs:
         product_texts += nvd.cpe_vendor_products()
     description = (nvd.description if nvd else None) or (kev or {}).get("short_description")
     classification = classify(cve_id, cfg.criticality, product_texts, description)
+    msrc_row = db.get_msrc(conn, cve_id)
     return Inputs(
         cve_id=cve_id, kev=kev, nvd=nvd, epss=epss,
         classification=classification, fallback_cvss=fallback_cvss,
+        msrc=dict(msrc_row) if msrc_row else None,
     )
 
 
@@ -132,6 +134,12 @@ def facts_for(conn: sqlite3.Connection, inp: Inputs, cfg: Config) -> dict[str, A
             "required_action": kev.get("required_action"),
             "known_ransomware_use": kev.get("known_ransomware_use"),
         } if kev else None,
+        # Microsoft's confirmed-exploitation state at score time, frozen so the
+        # MSRC re-tier stage can tell when it later escalates (parallels kev above).
+        "msrc": {
+            "exploited": bool(inp.msrc["exploited"]),
+            "exploitation_status": inp.msrc["exploitation_status"],
+        } if inp.msrc else None,
         "epss": {
             "score": inp.epss.get("epss"),
             "percentile": inp.epss.get("percentile"),
@@ -248,8 +256,9 @@ def _retier(cfg: Config, inp: Inputs, assessment: dict[str, Any]) -> None:
     dims = assessment["dimensions"]
     idx = {d["dimension"]: i for i, d in enumerate(dims)}
     total = sum(d["score"] for d in dims)
-    tier = assign_tier(cfg.rubric, inp.kev_listed,
-                       dims[idx["Criticality"]]["score"], dims[idx["Effect"]]["score"], total)
+    tier = assign_tier(cfg.rubric, inp.exploited,
+                       dims[idx["Criticality"]]["score"], dims[idx["Effect"]]["score"], total,
+                       exploited_source=inp.exploited_source)
     assessment.update(total=total, tier=tier["name"], tier_meaning=tier["meaning"],
                       tier_evidence=tier["evidence"])
 
@@ -377,6 +386,43 @@ def rescore_for_kev_changes(conn: sqlite3.Connection, cfg: Config) -> list[dict[
     stale = [
         a["cve_id"] for a in db.latest_assessments(conn, None)
         if _kev_state_changed((a.get("facts") or {}).get("kev"), db.get_kev(conn, a["cve_id"]))
+    ]
+    if not stale:
+        return []
+    return run_scoring(conn, cfg, stale, rescore=True)
+
+
+def _msrc_exploitation_escalated(
+    stored_facts: dict[str, Any], current: Any, kev_listed: bool
+) -> bool:
+    """True if a CVE's confirmed-exploitation state ESCALATED to true since its
+    last full score because Microsoft now marks it exploited. Compares the
+    EFFECTIVE exploited state, not MSRC presence: the stored state is true when the
+    assessment already carried a KEV listing or an MSRC exploited flag, so a legacy
+    KEV-listed row (which has facts["kev"] but no facts["msrc"]) is NOT selected and
+    never churns. `current` is the live MSRC row (or None). Escalate-only: fires
+    only when exploitation is confirmed now and was not recorded before."""
+    current_exploited = kev_listed or (current is not None and bool(current["exploited"]))
+    stored_exploited = bool(stored_facts.get("kev")) or bool(
+        (stored_facts.get("msrc") or {}).get("exploited"))
+    return current_exploited and not stored_exploited
+
+
+def rescore_for_msrc_changes(conn: sqlite3.Connection, cfg: Config) -> list[dict[str, Any]]:
+    """Re-score any already-scored CVE that Microsoft now marks exploited but did
+    not when it was last scored (and that KEV had not already confirmed). Mirrors
+    the KEV re-tier stage: Microsoft's exploited flag is the same confirmed-
+    exploitation signal as a KEV listing, so it escalates Vulnerability to the
+    maximum and the CVE to Act now when Criticality or Effect clear the bar, and
+    `run_scoring`'s bump-on-change re-windows it. Escalate-only and keyed on the
+    frozen facts, so legacy rows do not churn and an assessment is never silently
+    de-escalated. Runs after the KEV stage; a CVE the KEV stage already rescored
+    this run has a fresh facts["msrc"] and so is not selected again."""
+    stale = [
+        a["cve_id"] for a in db.latest_assessments(conn, None)
+        if _msrc_exploitation_escalated(
+            a.get("facts") or {}, db.get_msrc(conn, a["cve_id"]),
+            db.get_kev(conn, a["cve_id"]) is not None)
     ]
     if not stale:
         return []

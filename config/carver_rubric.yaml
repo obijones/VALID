@@ -70,6 +70,11 @@ recognizability:
 # rejected rather than silently ignored): kev_listed (bool), min_criticality,
 # min_effect, min_total. A `when` block requires every key; a `when_any` list
 # matches if any one of its blocks fully matches.
+#
+# kev_listed matches confirmed exploitation from EITHER authoritative source:
+# CISA KEV, or Microsoft's own CVRF "Exploited:Yes" flag (so a Microsoft-
+# confirmed-exploited CVE escalates the same way, even before CISA lists it). The
+# key keeps its historical name; the tier reason names whichever source applied.
 tiers:
   - name: Act now
     meaning: Confirmed exploitation of a high-criticality product or high-impact vulnerability
