@@ -16,16 +16,19 @@ are unambiguous:
 
 - A claim the model labelled stated uncertainty is capped at 3 (possibly true);
   it is explicitly unconfirmed, so no signal may raise it.
-- CVE-specific confirmation (CISA KEV for exploitation, an NVD Patch reference,
-  independent corroboration) is applied only when the claim's article names
-  exactly one CVE. On a multi-CVE roundup a claim is attached to every CVE the
-  article names, so the claim may not be about this one, and confirmation
-  against this CVE would misattribute. Those claims stay at 3.
-- Confirmed exploitation (1) needs CISA KEV and an unattributed claim; an
-  attributed exploitation claim on a KEV CVE is 2, because KEV confirms the
-  exploitation but not the named attribution. A patch confirmed by an NVD Patch
-  reference, or any claim on a CVE corroborated by two or more distinct cited
-  sources (not outlets, and not when circular reporting is suspected), is 2.
+- CVE-specific confirmation (CISA KEV or Microsoft's confirmed-exploitation flag
+  for exploitation, an NVD Patch reference, independent corroboration) is applied
+  only when the claim's article names exactly one CVE. On a multi-CVE roundup a
+  claim is attached to every CVE the article names, so the claim may not be about
+  this one, and confirmation against this CVE would misattribute. Those claims
+  stay at 3.
+- Confirmed exploitation (1) needs confirmed exploitation of this CVE (CISA KEV,
+  or Microsoft's own CVRF Exploited:Yes, the two authoritative sources VALID
+  treats alike) and an unattributed claim; an attributed exploitation claim on
+  such a CVE is 2, because the source confirms the exploitation but not the named
+  attribution. A patch confirmed by an NVD Patch reference, or any claim on a CVE
+  corroborated by two or more distinct cited sources (not outlets, and not when
+  circular reporting is suspected), is 2.
 - Everything else is 3. The 4 (doubtful) and 5 (improbable) rungs need a signal
   that information is contradicted or false; VALID has none that is reliable
   (negation in a claim is far more often hedged uncertainty than a genuine
@@ -66,15 +69,18 @@ def source_letter(
 def credibility(
     field: str, value: str, label: str, *,
     unambiguous: bool, in_kev: bool, has_patch: bool, corroborated: bool,
+    msrc_exploited: bool = False,
 ) -> int:
     """The Admiralty credibility number 1 to 3 for a kept claim (see module doc)."""
     if label == "stated_uncertainty":
         return 3
     if unambiguous:
-        if field == "exploitation_status" and in_kev and not _NEG.search(normalize(value)):
-            # KEV confirms the CVE is exploited (1), but not who did it: an
-            # attribution to a named party is not confirmed by KEV, only the
-            # exploitation is, so an attributed claim is probably true (2).
+        if (field == "exploitation_status" and (in_kev or msrc_exploited)
+                and not _NEG.search(normalize(value))):
+            # An authoritative source (CISA KEV or Microsoft) confirms the CVE is
+            # exploited (1), but not who did it: an attribution to a named party
+            # is not confirmed by it, only the exploitation is, so an attributed
+            # claim is probably true (2).
             return 1 if label == "fact_unattributed" else 2
         if field == "patch_status" and has_patch:
             return 2

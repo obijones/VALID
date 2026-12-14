@@ -114,6 +114,9 @@ def with_claims(
         # CVE-level confirmation signals, read live.
         in_kev = db.get_kev(conn, cve) is not None
         a["msrc"] = db.get_msrc(conn, cve)
+        # Microsoft confirming exploitation is treated like a KEV listing for an
+        # exploitation claim's credibility (owner decision, parity with tiering).
+        msrc_exploited = a["msrc"] is not None and bool(a["msrc"]["exploited"])
         info = load_nvd(conn, cve)
         has_patch = bool(info and info.refs_with_tag("Patch"))
         hosts = corr.get("cited_sources") or []
@@ -124,6 +127,7 @@ def with_claims(
                 c["field"], c["value"], c["label"],
                 unambiguous=single_cve_article(c["article_id"]),
                 in_kev=in_kev, has_patch=has_patch, corroborated=corroborated,
+                msrc_exploited=msrc_exploited,
             )
             c["reliability"], c["credibility"] = letter, number
             c["rating"] = admiralty.rating_code(letter, number)
