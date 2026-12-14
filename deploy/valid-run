@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Wrapper for the valid-run.service oneshot. systemd decrypts the service's
+# encrypted credentials into $CREDENTIALS_DIRECTORY (a tmpfs, mode 0400) only
+# while the unit runs; this script maps each credential that is present to the
+# environment variable the application reads, then execs the pipeline. No secret
+# is written to disk here and none is echoed. See RUNBOOK.md.
+set -euo pipefail
+
+INSTALL=/home/aggie/projects/VALID
+
+# $1 = credential name (as given to LoadCredentialEncrypted), $2 = env var name.
+load_cred() {
+  if [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -r "${CREDENTIALS_DIRECTORY}/$1" ]; then
+    export "$2=$(cat "${CREDENTIALS_DIRECTORY}/$1")"
+  fi
+}
+
+load_cred anthropic_key ANTHROPIC_API_KEY_VALID   # claims, triage, EEI briefings
+load_cred nvd_key       NVD_API_KEY               # optional: faster NVD enrichment
+load_cred smtp_password SMTP_PASSWORD_VALID       # only if email alerts are enabled
+
+exec "${INSTALL}/.venv/bin/valid" \
+  --db "${INSTALL}/data/valid.db" \
+  --config-dir "${INSTALL}/config" \
+  run

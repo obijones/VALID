@@ -88,10 +88,20 @@ def utcnow(precise: bool = False) -> str:
 
 def connect(path: str | Path) -> sqlite3.Connection:
     path = Path(path)
-    if str(path) != ":memory:":
+    is_file = str(path) != ":memory:"
+    if is_file:
         path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
+    # timeout is SQLite's busy timeout: wait, do not fail, when another connection
+    # holds the lock. This matters once the daily run and the analyst dashboard
+    # share the file: see the deploy notes.
+    conn = sqlite3.connect(str(path), timeout=30)
     conn.row_factory = sqlite3.Row
+    if is_file:
+        # WAL lets the dashboard read while the pipeline writes (and the reverse),
+        # instead of a reader making the run's commit fail with "database is
+        # locked". It is a persistent property of the file, set once here.
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=30000")
     conn.executescript(SCHEMA)
     migrate(conn)
     return conn

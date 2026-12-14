@@ -8,7 +8,6 @@ installs `.[dev,web]`, so the skip count there is 0.
 """
 from __future__ import annotations
 
-import os
 
 import pytest
 
@@ -266,13 +265,22 @@ def test_dashboard_matches_report_assembly(tmp_path):
 
 def test_viewer_never_writes_the_database(seeded):
     import hashlib
+    import sqlite3
 
-    digest = lambda: hashlib.sha256(open(seeded, "rb").read()).hexdigest()  # noqa: E731
-    before = digest()
+    # Logical content, not raw bytes: the database is in WAL mode (so the pipeline
+    # and the dashboard can share it), which means a read legitimately touches the
+    # -shm wal-index and the main file's bytes can move at a checkpoint. What must
+    # not change is the data, so hash a dump of it.
+    def content() -> str:
+        c = sqlite3.connect(seeded)
+        try:
+            return hashlib.sha256("\n".join(c.iterdump()).encode()).hexdigest()
+        finally:
+            c.close()
+
+    before = content()
     c = _client(seeded)
     assert c.get("/").status_code == 200
     assert c.get(f"/cve/{EDGE}").status_code == 200
-    # A read-only connection applies no migrations and no writes: the bytes and
-    # the sidecars are untouched.
-    assert digest() == before
-    assert not os.path.exists(seeded + "-wal")
+    # The read-only connection applies no migrations and no writes.
+    assert content() == before

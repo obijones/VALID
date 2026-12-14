@@ -1,0 +1,10 @@
+# Non-secret email settings for the daily pipeline, read when alerts are enabled.
+# Copy to /etc/valid/valid.conf (root:root, 0644 is fine, these are not secrets)
+# and edit. The SMTP password is NOT here: it is an encrypted systemd credential
+# (see RUNBOOK.md). Leave this file absent until you turn alerts on.
+
+VALID_SMTP_HOST=smtp.example.com
+VALID_SMTP_FROM=valid@example.com
+VALID_SMTP_TO=soc@example.com, lead@example.com
+# Optional; defaults to VALID_SMTP_FROM if unset:
+#VALID_SMTP_USERNAME=valid@example.com

@@ -42,16 +42,18 @@ _STATIC = Path(__file__).parent / "static"
 
 
 def _ro_connect(db_path: str | Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=ro", uri=True, timeout=30)
     conn.row_factory = sqlite3.Row  # match db.connect, minus the migrations
+    conn.execute("PRAGMA busy_timeout=30000")  # wait out a concurrent pipeline write
     return conn
 
 
 def _rw_connect(db_path: str | Path) -> sqlite3.Connection:
     # mode=rw opens an existing database for writing but, unlike db.connect, runs
     # no SCHEMA and no migrate(): the pipeline owns the schema.
-    conn = sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=rw", uri=True)
+    conn = sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=rw", uri=True, timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=30000")  # an override write waits out the pipeline's
     return conn
 
 

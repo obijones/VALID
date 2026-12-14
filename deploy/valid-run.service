@@ -1,0 +1,40 @@
+[Unit]
+Description=VALID daily pipeline (collect, enrich, score, claims, triage, EEI, report, alert)
+Documentation=file:///home/aggie/projects/VALID/RUNBOOK.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=aggie
+Group=aggie
+WorkingDirectory=/home/aggie/projects/VALID
+
+# Secrets, encrypted at rest and decrypted into $CREDENTIALS_DIRECTORY (tmpfs)
+# only while this unit runs. Create each with `systemd-creds encrypt` (RUNBOOK).
+# anthropic_key is required for the model stages; uncomment the others once their
+# encrypted files exist, or the unit will fail to start on a missing source.
+LoadCredentialEncrypted=anthropic_key:/etc/valid/creds/anthropic_key.cred
+#LoadCredentialEncrypted=nvd_key:/etc/valid/creds/nvd_key.cred
+#LoadCredentialEncrypted=smtp_password:/etc/valid/creds/smtp_password.cred
+
+# Non-secret email settings (VALID_SMTP_HOST/FROM/TO/USERNAME) if alerts are on.
+# Optional: the leading '-' means a missing file is not an error.
+EnvironmentFile=-/etc/valid/valid.conf
+
+ExecStart=/home/aggie/projects/VALID/deploy/valid-run
+
+# Hardening. ProtectSystem=full (not strict) keeps /home writable so the DB,
+# reports and any library HOME cache still work; the install lives under /home,
+# so ProtectHome stays off. A dedicated user under /opt could go stricter.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

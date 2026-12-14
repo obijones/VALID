@@ -1,0 +1,167 @@
+# VALID operations runbook
+
+How the daily pipeline runs on this server and how the analyst reaches the
+dashboard. Install path is `/home/aggie/projects/VALID`, running as user `aggie`.
+
+Two systemd units do the work:
+
+- `valid-run.service` + `valid-run.timer`: run the whole pipeline once a day
+  (`valid run`: collect, enrich, score, follow, claims, triage, cluster, EEI,
+  report, and the email alert if enabled).
+- `valid-dashboard.service`: serve the read-only analyst dashboard, bound to
+  localhost.
+
+The unit files, the credential wrapper, and a non-secret config example are in
+`deploy/`.
+
+## What it costs
+
+A normal daily run with the model stages on costs roughly $0.05 to $0.20 (a few
+new CVEs: claims plus a handful of EEI briefings). The budget guard in
+`config/llm.yaml` caps spend at $100 per cycle (resets about the 23rd) and
+degrades gracefully near the cap (pauses bulk model work, status `budget`)
+rather than failing the run. The first scheduled run after the research-blog
+sources (watchTowr, the Mastodon accounts) went live carries a one-time ~$1 of
+backlog.
+
+## One-time setup
+
+### 1. Virtual environment (with the web extra for the dashboard)
+
+```bash
+cd /home/aggie/projects/VALID
+python3 -m venv .venv
+.venv/bin/pip install -e ".[web]"
+```
+
+### 2. Encrypt the secrets as systemd credentials
+
+Secrets are never stored in plaintext on disk. `systemd-creds encrypt` binds
+each to this host; systemd decrypts them into a tmpfs only while the service
+runs. Create them from stdin so the value never lands in shell history (paste
+the value, then Ctrl-D; a trailing newline is stripped on load):
+
+```bash
+sudo mkdir -p /etc/valid/creds && sudo chmod 700 /etc/valid/creds
+
+sudo systemd-creds encrypt --name=anthropic_key - /etc/valid/creds/anthropic_key.cred
+# (paste the Anthropic key, then press Ctrl-D)
+
+# Optional, only if you use them:
+sudo systemd-creds encrypt --name=nvd_key - /etc/valid/creds/nvd_key.cred
+sudo systemd-creds encrypt --name=smtp_password - /etc/valid/creds/smtp_password.cred
+```
+
+If you create `nvd_key` or `smtp_password`, uncomment their
+`LoadCredentialEncrypted=` lines in `deploy/valid-run.service` before installing
+it. `anthropic_key` is required; without it the model stages skip and the daily
+brief loses claims, triage, and the EEI briefings.
+
+Note: these credentials are bound to this machine. They cannot be copied to
+another host; re-encrypt there if you ever move the install.
+
+### 3. Install the unit files
+
+```bash
+cd /home/aggie/projects/VALID
+chmod +x deploy/valid-run
+sudo cp deploy/valid-run.service deploy/valid-run.timer deploy/valid-dashboard.service \
+  /etc/systemd/system/
+sudo systemctl daemon-reload
+```
+
+### 4. Seed the database state, once
+
+The pipeline reuses the existing `data/valid.db` (scores, analyst overrides, the
+alert baseline, and history are all already in it). Do not delete it to "start
+fresh": that re-bills claims and EEI for the whole corpus and loses the
+overrides and baseline. Just confirm it is readable by `aggie` and run once by
+hand (step 5) to apply any pending schema migration and switch the file to WAL.
+
+### 5. Start the timer and the dashboard
+
+```bash
+# One manual run first (applies migrations, confirms credentials decrypt):
+sudo systemctl start valid-run.service
+systemctl status valid-run.service
+journalctl -u valid-run.service -n 40 --no-pager
+
+# Then enable the daily timer and the dashboard:
+sudo systemctl enable --now valid-run.timer
+sudo systemctl enable --now valid-dashboard.service
+
+systemctl list-timers valid-run.timer
+systemctl status valid-dashboard.service
+```
+
+Confirm the next fire time and, if the host is on UTC, set its zone first:
+
+```bash
+systemd-analyze calendar '*-*-* 08:00:00'
+sudo timedatectl set-timezone America/New_York   # example
+```
+
+## Reaching the dashboard
+
+The dashboard has no authentication and listens on localhost only. Reach it from
+your workstation over an SSH tunnel, then open the local URL:
+
+```bash
+ssh -L 8000:127.0.0.1:8000 aggie@<this-server>
+# then browse to http://127.0.0.1:8000
+```
+
+Keep this host dedicated: any local user who can reach port 8000 can POST
+overrides.
+
+## Day to day
+
+- **Logs:** `journalctl -u valid-run.service` (add `-f` to follow, `-n 50` for
+  the last lines). The dashboard: `journalctl -u valid-dashboard.service`.
+- **See the last and next run:** `systemctl list-timers valid-run.timer`.
+- **A failed run** (for example one source timed out) marks the unit failed and
+  exits nonzero, but nobody is paged. Check with `systemctl --failed` and the
+  journal. A follow-up could add an `OnFailure=` notifier.
+- **Run by hand** (after longer downtime, widen the window):
+  `sudo systemctl start valid-run.service` runs the default 24 hours; for a
+  larger catch-up, run it directly:
+  `.venv/bin/valid --db data/valid.db --config-dir config run --days 3`.
+- **Reports** are written under `reports/` (git-ignored); the dashboard reads the
+  database directly, so it reflects each run without a report copy.
+
+## Enabling email alerts (off by default)
+
+1. Encrypt `smtp_password` (step 2) and uncomment its `LoadCredentialEncrypted=`
+   line in `valid-run.service`; `sudo systemctl daemon-reload`.
+2. Put the non-secret settings in `/etc/valid/valid.conf`
+   (copy `deploy/valid.conf.example`).
+3. Baseline first so the whole current Act now backlog is marked as already
+   alerted (sends nothing), then turn alerts on:
+   ```bash
+   .venv/bin/valid --db data/valid.db --config-dir config alert --baseline
+   # set `enabled: true` in config/alerts.yaml
+   ```
+   After that, each run emails a digest only for CVEs newly at Act now.
+
+## Backups
+
+Back up `data/valid.db` with a SQLite online backup, never a plain `cp` (the file
+may be mid-write and has `-wal`/`-shm` sidecars):
+
+```bash
+sqlite3 /home/aggie/projects/VALID/data/valid.db \
+  ".backup '/home/aggie/backups/valid-$(date +%F).db'"
+```
+
+## Upgrading the code
+
+Order matters: the dashboard disables its write actions while its code is newer
+than the database schema, until a run migrates it.
+
+```bash
+cd /home/aggie/projects/VALID
+git pull
+.venv/bin/pip install -e ".[web]"
+sudo systemctl start valid-run.service      # applies migrations
+sudo systemctl restart valid-dashboard.service
+```
