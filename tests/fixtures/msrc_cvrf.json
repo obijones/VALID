@@ -1,0 +1,1035 @@
+{
+ "updates": {
+  "value": [
+   {
+    "ID": "Dec-2026",
+    "DocumentTitle": "December 2026 Early Security Updates",
+    "InitialReleaseDate": "2026-12-03T08:00:00Z",
+    "CurrentReleaseDate": "2026-12-08T08:00:00Z",
+    "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/Dec-2026"
+   },
+   {
+    "ID": "2026-Dec",
+    "DocumentTitle": "December 2026 Security Updates",
+    "InitialReleaseDate": "2026-12-08T08:00:00Z",
+    "CurrentReleaseDate": "2026-12-13T01:09:55Z",
+    "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Dec"
+   },
+   {
+    "ID": "2020-Jan",
+    "DocumentTitle": "old out of window",
+    "InitialReleaseDate": "2020-01-14T08:00:00Z",
+    "CurrentReleaseDate": "2020-01-14T08:00:00Z",
+    "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2020-Jan"
+   }
+  ]
+ },
+ "Dec-2026": {
+  "DocumentTitle": {
+   "Value": "December 2026 Early Security Updates"
+  },
+  "DocumentTracking": {
+   "InitialReleaseDate": "2026-12-03T08:00:00Z",
+   "CurrentReleaseDate": "2026-12-08T08:00:00Z"
+  },
+  "Vulnerability": [
+   {
+    "CVE": "CVE-2026-145693",
+    "Title": {
+     "Value": "Microsoft Exchange Server Spoofing Vulnerability"
+    },
+    "Notes": [
+     {
+      "Type": 2,
+      "Title": "Description",
+      "Value": "<p>Improper neutralization of input during web page generation ('cross-site scripting') in Microsoft Exchange Server allows an unauthorized attacker to perform spoofing over a network.</p>\n"
+     },
+     {
+      "Type": 4,
+      "Title": "FAQ",
+      "Value": "<p><strong>How could an attacker exploit this vulnerability?</strong></p>\n<p>An unauthenticated attacker could send a specially crafted email to an affected Exchange Server mailbox. When a user views the message in Outlook on the web, the attacker could execute script in that user's session and read or send mail as that user.</p>\n"
+     },
+     {
+      "Type": 4,
+      "Title": "FAQ",
+      "Value": "<p><strong>How can I mitigate CVE-2026-145693?</strong></p>\n<p>Microsoft recommends using the Exchange Emergency Mitigation (EM) Service on Exchange Server Subscription Edition servers updated to June 2026 or later, and verifying that the mitigation has been applied using the <a href=\"https://aka.ms/ExchangeHealthChecker\">Exchange Health Checker</a>. Customers unable to use the EM Service can appl"
+     }
+    ],
+    "Threats": [
+     {
+      "Description": {
+       "Value": "Spoofing"
+      },
+      "ProductID": [
+       "16792"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "16792"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Publicly Disclosed:No;Exploited:Yes;Latest Software Release:Exploitation Detected"
+      },
+      "Type": 1,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     }
+    ],
+    "CVSSScoreSets": [
+     {
+      "BaseScore": 9.3,
+      "TemporalScore": 8.6,
+      "EnvironmentalScore": 0,
+      "Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N/E:F/RL:O/RC:C",
+      "ProductID": [
+       "16792"
+      ],
+      "IsTemporalScoreFieldSpecified": false
+     }
+    ]
+   },
+   {
+    "CVE": "CVE-2026-118743",
+    "Title": {
+     "Value": "Microsoft Copilot Elevation of Privilege Vulnerability"
+    },
+    "Notes": [
+     {
+      "Type": 2,
+      "Title": "Description",
+      "Value": "<p>Server-side request forgery in Microsoft Copilot allows an authorized attacker to elevate privileges over a network.</p>\n"
+     },
+     {
+      "Type": 4,
+      "Title": "FAQ",
+      "Value": "<p><strong>Why are there no links to an update or instructions with steps that must be taken to protect from this vulnerability?</strong></p>\n<p>This vulnerability has already been fully mitigated by Microsoft. There is no action for users of this service to take. The purpose of this CVE is to provide further transparency.</p>\n<p>Please see <a href=\"https://aka.ms/MSRC-Cloud-CVEs\">Toward greater t"
+     }
+    ],
+    "Threats": [
+     {
+      "Description": {
+       "Value": "Elevation of Privilege"
+      },
+      "ProductID": [
+       "21063"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "21063"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Publicly Disclosed:No;Exploited:No;Latest Software Release:Exploitation More Likely"
+      },
+      "Type": 1,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     }
+    ],
+    "CVSSScoreSets": [
+     {
+      "BaseScore": 9.6,
+      "TemporalScore": 8.3,
+      "EnvironmentalScore": 0,
+      "Vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:N/E:U/RL:O/RC:C",
+      "ProductID": [
+       "21063"
+      ],
+      "IsTemporalScoreFieldSpecified": false
+     }
+    ]
+   }
+  ]
+ },
+ "2026-Dec": {
+  "DocumentTitle": {
+   "Value": "December 2026 Security Updates"
+  },
+  "DocumentTracking": {
+   "InitialReleaseDate": "2026-12-08T08:00:00Z",
+   "CurrentReleaseDate": "2026-12-13T01:09:55Z"
+  },
+  "Vulnerability": [
+   {
+    "CVE": "CVE-2026-145693",
+    "Title": {
+     "Value": "Microsoft Exchange Server Spoofing Vulnerability"
+    },
+    "Notes": [
+     {
+      "Type": 2,
+      "Title": "Description",
+      "Value": "<p>Improper neutralization of input during web page generation ('cross-site scripting') in Microsoft Exchange Server allows an unauthorized attacker to perform spoofing over a network.</p>\n"
+     },
+     {
+      "Type": 4,
+      "Title": "FAQ",
+      "Value": "<p><strong>How could an attacker exploit this vulnerability?</strong></p>\n<p>An unauthenticated attacker could send a specially crafted email to an affected Exchange Server mailbox. When a user views the message in Outlook on the web, the attacker could execute script in that user's session and read or send mail as that user.</p>\n"
+     },
+     {
+      "Type": 4,
+      "Title": "FAQ",
+      "Value": "<p><strong>How can I mitigate CVE-2026-145693?</strong></p>\n<p>Microsoft recommends using the Exchange Emergency Mitigation (EM) Service on Exchange Server Subscription Edition servers updated to June 2026 or later, and verifying that the mitigation has been applied using the <a href=\"https://aka.ms/ExchangeHealthChecker\">Exchange Health Checker</a>. Customers unable to use the EM Service can appl"
+     },
+     {
+      "Type": 4,
+      "Title": "FAQ",
+      "Value": "<p><strong>If the Exchange Subscription Edition (SE) Cumulative Update 1 is installed, will the Exchange Server be protected from this vulnerability?</strong></p>\n<p>No, if  you install the Exchange SE CU1, you must then install the December 2026 security update. Please see this <a href=\"https://techcommunity.microsoft.com/blog/exchange/released-exchange-subscription-edition-se-cumulative-update-1"
+     }
+    ],
+    "Threats": [
+     {
+      "Description": {
+       "Value": "Spoofing"
+      },
+      "ProductID": [
+       "16792"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "16792"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Publicly Disclosed:No;Exploited:Yes;Latest Software Release:Exploitation Detected"
+      },
+      "Type": 1,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     }
+    ],
+    "CVSSScoreSets": [
+     {
+      "BaseScore": 9.3,
+      "TemporalScore": 8.6,
+      "EnvironmentalScore": 0,
+      "Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N/E:F/RL:O/RC:C",
+      "ProductID": [
+       "16792"
+      ],
+      "IsTemporalScoreFieldSpecified": false
+     }
+    ]
+   },
+   {
+    "CVE": "CVE-2026-105519",
+    "Title": {
+     "Value": "Microsoft Internet Information Services Remote Code Execution Vulnerability"
+    },
+    "Notes": [
+     {
+      "Type": 2,
+      "Title": "Description",
+      "Value": "<p>Improper resolution of path equivalence in Microsoft Internet Information Services allows an unauthorized attacker to execute code over a network.</p>\n"
+     },
+     {
+      "Type": 4,
+      "Title": "FAQ",
+      "Value": "<p><strong>According to the CVSS metric, the attack complexity is high (AC:H). What does that mean for this vulnerability?</strong></p>\n<p>Successful exploitation requires an affected application to use ASP.NET Forms authentication or URL based authorization.</p>\n"
+     },
+     {
+      "Type": 4,
+      "Title": "FAQ",
+      "Value": "<p><strong>What action do customers need to take to be protected?</strong></p>\n<p>Install the applicable out-of-band security update and restart your device. You are not protected until the restart is complete. If you have not yet installed the latest Patch Tuesday security update, installing the applicable cumulative out-of-band update provides both sets of fixes and requires only one restart.</p"
+     },
+     {
+      "Type": 4,
+      "Title": "FAQ",
+      "Value": "<p><strong>How could an attacker exploit this vulnerability?</strong></p>\n<p>An unauthenticated attacker could exploit this vulnerability without user interaction by sending a specially crafted network request to an affected IIS application. Depending on the application's configuration, successful exploitation could bypass application access restrictions, expose sensitive information, provide acce"
+     },
+     {
+      "Type": 4,
+      "Title": "FAQ",
+      "Value": "<p>This also relates to CVE-2026-142748 per the advisory.</p>"
+     }
+    ],
+    "Threats": [
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "10852"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "10853"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "11568"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "11569"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "11929"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "11930"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "11931"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "12099"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "12098"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "12097"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "12389"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "12390"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "20437"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "20438"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "20854"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "20853"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "21945"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "21946"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "10816"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "10855"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "11571"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "11572"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "11923"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "11924"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "12437"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "22260"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "22232"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "16767"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "22233"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "22043"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Remote Code Execution"
+      },
+      "ProductID": [
+       "12436"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "10852"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "10853"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "11568"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "11569"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "11929"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "11930"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "11931"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "12099"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "12098"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "12097"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "12389"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "12390"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "20437"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "20438"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "20854"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "20853"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "21945"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "21946"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "10816"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "10855"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "11571"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "11572"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "11923"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "11924"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "12437"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "22260"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "22232"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "16767"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "22233"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "22043"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Critical"
+      },
+      "ProductID": [
+       "12436"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Publicly Disclosed:Yes;Exploited:Yes;Latest Software Release:Exploitation Detected"
+      },
+      "Type": 1,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     }
+    ],
+    "CVSSScoreSets": [
+     {
+      "BaseScore": 8.1,
+      "TemporalScore": 7.5,
+      "EnvironmentalScore": 0,
+      "Vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H/E:F/RL:O/RC:C",
+      "ProductID": [
+       "10852"
+      ],
+      "IsTemporalScoreFieldSpecified": false
+     }
+    ]
+   },
+   {
+    "CVE": "CVE-2026-101291",
+    "Title": {
+     "Value": "Qemu-kvm: websocket server input can grow rawinput without bound, enabling remote dos under backpressure"
+    },
+    "Notes": [
+     {
+      "Type": 2,
+      "Title": "Description",
+      "Value": ""
+     }
+    ],
+    "Threats": [
+     {
+      "Description": {},
+      "ProductID": [
+       "22108-22078"
+      ],
+      "Type": 0,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     },
+     {
+      "Description": {
+       "Value": "Moderate"
+      },
+      "ProductID": [
+       "22108-22078"
+      ],
+      "Type": 3,
+      "Date": "0001-01-01T00:00:00",
+      "DateSpecified": false
+     }
+    ],
+    "CVSSScoreSets": [
+     {
+      "BaseScore": 5.9,
+      "TemporalScore": 5.9,
+      "EnvironmentalScore": 0,
+      "Vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H",
+      "ProductID": [
+       "22108-22078"
+      ],
+      "IsTemporalScoreFieldSpecified": false
+     }
+    ]
+   }
+  ]
+ },
+ "routine_cve": "CVE-2026-101291"
+}

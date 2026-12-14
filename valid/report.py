@@ -28,6 +28,7 @@ KEY_TERMS = [
     ("CVSS", "Common Vulnerability Scoring System"),
     ("EPSS", "Exploit Prediction Scoring System"),
     ("KEV", "CISA Known Exploited Vulnerabilities catalog"),
+    ("MSRC", "Microsoft Security Response Center"),
     ("CISA", "Cybersecurity and Infrastructure Security Agency"),
     ("NVD", "National Vulnerability Database"),
     ("CNA", "CVE Numbering Authority"),
@@ -112,6 +113,7 @@ def with_claims(
         ]
         # CVE-level confirmation signals, read live.
         in_kev = db.get_kev(conn, cve) is not None
+        a["msrc"] = db.get_msrc(conn, cve)
         info = load_nvd(conn, cve)
         has_patch = bool(info and info.refs_with_tag("Patch"))
         hosts = corr.get("cited_sources") or []
@@ -919,6 +921,27 @@ def _render_eei(eei: dict[str, Any] | None) -> list[str]:
     return [f"_Analyst briefing not shown: {note}._", ""]
 
 
+def _render_msrc(m: Any) -> list[str]:
+    """A vendor-attributed line for a CVE Microsoft has published on, shown only
+    when MSRC adds a signal beyond NVD: Microsoft's own exploited or publicly-
+    disclosed flag, or that the CVE was published outside the monthly Patch Tuesday
+    release. Wording is factual (no 'emergency'); the out-of-band phrase is used
+    because an early or out-of-cycle release is not by itself an emergency."""
+    if not m:
+        return []
+    clauses: list[str] = []
+    if m["exploited"]:
+        clauses.append((m["exploitation_status"] or "Exploitation detected").lower())
+    if m["publicly_disclosed"]:
+        clauses.append("publicly disclosed")
+    if m["out_of_band"]:
+        clauses.append("published outside the monthly Patch Tuesday release")
+    if not clauses:
+        return []
+    return [f"- **Microsoft Security Response Center (MSRC):** {'; '.join(clauses)}. "
+            f"Update guide: {m['update_guide_url']}"]
+
+
 def render_item(a: dict[str, Any]) -> str:
     f = a["facts"]
     lines = [f"# {a['cve_id']}: {f['title']}", ""]
@@ -975,6 +998,7 @@ def render_item(a: dict[str, Any]) -> str:
         )
     else:
         lines.append("- **KEV:** not listed")
+    lines += _render_msrc(a.get("msrc"))
     if f.get("epss"):
         e = f["epss"]
         lines.append(f"- **EPSS:** {e['score']:.4f} ({e['percentile'] * 100:.1f}th percentile) on {e['date']}")

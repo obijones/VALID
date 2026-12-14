@@ -10,6 +10,7 @@ from typing import Any, Callable
 import httpx
 
 from .kev import collect_kev
+from .msrc import collect_msrc
 from .rss import collect_rss
 
 log = logging.getLogger(__name__)
@@ -19,6 +20,7 @@ Collector = Callable[[dict[str, Any], sqlite3.Connection, httpx.Client, dict[str
 COLLECTORS: dict[str, Collector] = {
     "rss": collect_rss,
     "kev": collect_kev,
+    "msrc": collect_msrc,
 }
 
 
