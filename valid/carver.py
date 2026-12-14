@@ -49,6 +49,9 @@ class Inputs:
     classification: Classification
     # A CVSS vector from CISA Vulnrichment, used only when NVD has none (defect 6).
     fallback_cvss: Cvss | None = None
+    # The CVE's MSRC row (Microsoft's own signals), or None. Optional so existing
+    # constructors keep working.
+    msrc: Any = None
 
     @property
     def cvss(self) -> Cvss | None:
@@ -59,6 +62,26 @@ class Inputs:
     @property
     def kev_listed(self) -> bool:
         return self.kev is not None
+
+    @property
+    def msrc_exploited(self) -> bool:
+        """Microsoft states this CVE is being exploited (CVRF Exploited:Yes)."""
+        return self.msrc is not None and bool(self.msrc["exploited"])
+
+    @property
+    def exploited(self) -> bool:
+        """Confirmed exploitation from either authoritative source: CISA KEV or
+        Microsoft. Drives the Vulnerability dimension and the top tiers."""
+        return self.kev_listed or self.msrc_exploited
+
+    @property
+    def exploited_source(self) -> str | None:
+        """Which source confirms exploitation, KEV taking precedence for wording."""
+        if self.kev_listed:
+            return "KEV"
+        if self.msrc_exploited:
+            return "Microsoft"
+        return None
 
     @property
     def public_exploit_refs(self) -> list[str]:
@@ -157,6 +180,16 @@ def score_vulnerability(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
             [f"KEV date added: {k.get('date_added')}", f"KEV due date: {k.get('due_date')}"],
             "high",
         )
+    if inp.msrc_exploited:
+        # Microsoft confirms exploitation, but CISA has not listed it in KEV (yet):
+        # the same confirmed-exploitation signal, so the same maximum score.
+        status = (inp.msrc["exploitation_status"] or "exploitation detected")
+        return DimensionScore(
+            "Vulnerability", r["kev_listed"],
+            "Microsoft reports confirmed exploitation (not yet in CISA KEV)",
+            [f"MSRC: {status}", f"MSRC update guide: {inp.msrc['update_guide_url']}"],
+            "high",
+        )
     pct = (inp.epss or {}).get("percentile")
     evidence: list[str] = []
     if pct is None:
@@ -237,13 +270,19 @@ def _condition_met(
 
 
 def _condition_reason(
-    cond: dict[str, Any], criticality: int, effect: int, total: int
+    cond: dict[str, Any], criticality: int, effect: int, total: int,
+    exploited_source: str | None = None,
 ) -> str:
     """Spell out why a matched condition fired, with the actual scores, so the
     tier carries its own rule like every dimension does."""
     parts = []
     if cond.get("kev_listed"):
-        parts.append("confirmed exploitation (KEV-listed)")
+        # The rubric key is named kev_listed, but the signal is confirmed
+        # exploitation from either KEV or Microsoft; name whichever source applies.
+        if exploited_source == "Microsoft":
+            parts.append("confirmed exploitation (Microsoft-reported)")
+        else:
+            parts.append("confirmed exploitation (KEV-listed)")
     if "min_criticality" in cond:
         parts.append(f"Criticality {criticality} >= {cond['min_criticality']}")
     if "min_effect" in cond:
@@ -254,8 +293,12 @@ def _condition_reason(
 
 
 def assign_tier(
-    rubric: dict[str, Any], kev_listed: bool, criticality: int, effect: int, total: int
+    rubric: dict[str, Any], kev_listed: bool, criticality: int, effect: int, total: int,
+    exploited_source: str | None = None,
 ) -> dict[str, str]:
+    # `kev_listed` here is the confirmed-exploitation signal, which the caller may
+    # set from CISA KEV or from Microsoft; `exploited_source` names which, for the
+    # tier reason wording.
     for tier in rubric["tiers"]:
         conds = tier["when_any"] if "when_any" in tier else [tier.get("when") or {}]
         matched = next(
@@ -266,7 +309,7 @@ def assign_tier(
             return {
                 "name": tier["name"],
                 "meaning": tier.get("meaning", ""),
-                "evidence": _condition_reason(matched, criticality, effect, total),
+                "evidence": _condition_reason(matched, criticality, effect, total, exploited_source),
             }
     return {"name": "Awareness", "meaning": "", "evidence": "default (no higher tier matched)"}
 
@@ -283,7 +326,8 @@ def score_item(inp: Inputs, rubric: dict[str, Any]) -> dict[str, Any]:
     total = sum(d.score for d in dims)
     # dims: Criticality, Accessibility, Recuperability, Vulnerability, Effect,
     # Recognizability. The tier reads Criticality (0) and Effect (4).
-    tier = assign_tier(rubric, inp.kev_listed, dims[0].score, dims[4].score, total)
+    tier = assign_tier(rubric, inp.exploited, dims[0].score, dims[4].score, total,
+                       exploited_source=inp.exploited_source)
     flags = []
     if inp.classification.flagged:
         flags.append("Product category not recognized; Criticality uses the default")

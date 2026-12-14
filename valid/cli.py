@@ -29,7 +29,10 @@ from .collectors import failed_sources, run_collectors
 from .config import ConfigError, load_config
 from .follow import follow_stage
 from .http import make_client
-from .pipeline import dumps, item_ids, rescore_for_kev_changes, run_enrichment, run_scoring
+from .pipeline import (
+    dumps, item_ids, rescore_for_kev_changes, rescore_for_msrc_changes,
+    run_enrichment, run_scoring,
+)
 from .alert import run_alert_stage
 from .report import assemble_day, write_reports
 from .triage_extract import triage_stage
@@ -171,6 +174,20 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:  # noqa: BLE001 - a bad row must never cost the report
             logging.getLogger("valid.cli").warning("KEV re-tier failed: %s", exc)
             print(f"KEV re-tier failed: {exc}", file=sys.stderr)
+
+        # Same exception for Microsoft's exploited flag: re-tier any already-scored
+        # CVE that MSRC now marks exploited but did not when last scored (and KEV
+        # had not already confirmed). Runs after the KEV stage, so a CVE both
+        # stages would pick is handled once.
+        try:
+            msrc_rescored = rescore_for_msrc_changes(conn, cfg)
+            if msrc_rescored:
+                moves = sorted({a["tier"] for a in msrc_rescored})
+                print(f"MSRC re-tier: re-scored {len(msrc_rescored)} CVE(s) newly "
+                      f"marked exploited by Microsoft; tiers now {moves}")
+        except Exception as exc:  # noqa: BLE001 - a bad row must never cost the report
+            logging.getLogger("valid.cli").warning("MSRC re-tier failed: %s", exc)
+            print(f"MSRC re-tier failed: {exc}", file=sys.stderr)
 
     if args.command in ("follow", "run"):
         # Best-effort, like claims: a following failure must never cost the report.
