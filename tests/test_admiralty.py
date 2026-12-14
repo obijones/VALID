@@ -45,6 +45,12 @@ def _ctx(**kw):
     ("exploitation_status", "actively exploited", "fact_unattributed", _ctx(in_kev=True, unambiguous=False), 3),
     # no KEV: possibly true
     ("exploitation_status", "actively exploited", "fact_unattributed", _ctx(in_kev=False), 3),
+    # Microsoft confirming exploitation is treated exactly like a KEV listing:
+    ("exploitation_status", "actively exploited in the wild", "fact_unattributed", _ctx(msrc_exploited=True), 1),
+    ("exploitation_status", "exploited by a named group", "fact_attributed", _ctx(msrc_exploited=True), 2),
+    ("exploitation_status", "no active exploitation observed", "fact_unattributed", _ctx(msrc_exploited=True), 3),
+    ("exploitation_status", "actively exploited", "fact_unattributed", _ctx(msrc_exploited=True, unambiguous=False), 3),
+    ("exploitation_status", "actively exploited", "stated_uncertainty", _ctx(msrc_exploited=True), 3),
     # patch confirmed by an NVD Patch reference (or primary)
     ("patch_status", "a patch is available", "fact_unattributed", _ctx(has_patch=True), 2),
     ("patch_status", "a patch is available", "fact_unattributed", _ctx(has_patch=False), 3),
@@ -116,6 +122,26 @@ def test_kept_claim_rated_confirmed_on_single_cve_kev_article(conn):
     kept = a["claims"]["kept"]
     assert kept and kept[0]["rating"] == "C1"
     assert "`C1`" in render_item(a)
+
+
+def test_kept_claim_confirmed_on_single_cve_msrc_exploited_article(conn):
+    # Microsoft marks the CVE exploited (not KEV-listed): an unattributed
+    # exploitation claim on a single-CVE article is confirmed (1), like KEV.
+    cve = "CVE-2026-90012"
+    aid = _feed_article(conn, cve, url="https://news1/m", ch="hm")
+    _score(conn, cve)
+    db.upsert_msrc(conn, {
+        "cve_id": cve, "exploited": True, "publicly_disclosed": False,
+        "exploitation_status": "Exploitation Detected", "out_of_band": False,
+        "update_guide_url": f"https://msrc.microsoft.com/update-guide/vulnerability/{cve}"})
+    assert db.get_kev(conn, cve) is None    # confirmation comes from Microsoft, not KEV
+    _save_claim(conn, aid, cve, "exploitation_status", "actively exploited in the wild",
+                "It is actively exploited in the wild.")
+    conn.commit()
+    a = _assessment(cve)
+    with_claims(conn, [a], reliability={"news1": "C"})
+    kept = a["claims"]["kept"]
+    assert kept and kept[0]["rating"] == "C1"
 
 
 def test_claim_on_multi_cve_article_is_not_confirmed(conn):
