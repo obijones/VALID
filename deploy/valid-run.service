@@ -15,7 +15,7 @@ WorkingDirectory=/home/aggie/projects/VALID
 # anthropic_key is required for the model stages; uncomment the others once their
 # encrypted files exist, or the unit will fail to start on a missing source.
 LoadCredentialEncrypted=anthropic_key:/etc/valid/creds/anthropic_key.cred
-#LoadCredentialEncrypted=nvd_key:/etc/valid/creds/nvd_key.cred
+LoadCredentialEncrypted=nvd_key:/etc/valid/creds/nvd_key.cred
 #LoadCredentialEncrypted=smtp_password:/etc/valid/creds/smtp_password.cred
 
 # Non-secret email settings (VALID_SMTP_HOST/FROM/TO/USERNAME) if alerts are on.
