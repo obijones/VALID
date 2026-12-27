@@ -28,6 +28,7 @@ from .cluster import assign_non_cve_items
 from .collectors import failed_sources, run_collectors
 from .config import ConfigError, load_config
 from .follow import follow_stage
+from .instrument import NullTracker, PipelineTracker
 from .http import make_client
 from .pipeline import (
     dumps, item_ids, rescore_for_kev_changes, rescore_for_msrc_changes,
@@ -139,27 +140,54 @@ def main(argv: list[str] | None = None) -> int:
     days = getattr(args, "days", 1) or None
     exit_code = 0
 
+    # Record stage boundaries for the dashboard's Today tab, but only for `run`
+    # (the daily pipeline). Standalone stage commands use a no-op tracker. systemd
+    # sets INVOCATION_ID, so the timer run is tagged "timer" and a hand-run one
+    # "manual". Starting the run record is itself best-effort: if it fails, fall
+    # back to no tracking rather than lose the pipeline.
+    run_id: int | None = None
+    tracker: PipelineTracker | NullTracker = NullTracker()
+    if args.command == "run":
+        trigger = "timer" if os.environ.get("INVOCATION_ID") else "manual"
+        try:
+            run_id = db.start_run(conn, trigger=trigger)
+            tracker = PipelineTracker(conn, run_id)
+        except Exception as exc:  # noqa: BLE001 - tracking must not break the run
+            logging.getLogger("valid.cli").warning("run tracking disabled: %s", exc)
+
     with make_client(cfg.defaults) as client:
         if args.command in ("collect", "run"):
-            res = run_collectors(cfg.enabled_sources(getattr(args, "source", None)), conn, client, cfg.defaults)
+            tracker.begin("collect")
+            res = run_collectors(
+                cfg.enabled_sources(getattr(args, "source", None)), conn, client,
+                cfg.defaults, run_id=run_id)
             print("Collect:", dumps(res))
             failed = failed_sources(res)
+            tracker.counts(planned=len(res), done=len(res) - len(failed), stats=res)
             if failed:
                 print(f"Source(s) failed: {', '.join(failed)}", file=sys.stderr)
                 exit_code = 1
 
         if args.command in ("enrich", "run"):
+            tracker.begin("enrich")
             ids = item_ids(conn, days)
             if not nvd_key and len(ids) > 10:
                 print(f"No NVD_API_KEY set: {len(ids)} NVD lookups at about 6.5 s each.", file=sys.stderr)
-            print("Enrich:", dumps(run_enrichment(conn, client, ids, nvd_key)))
+            enr = run_enrichment(conn, client, ids, nvd_key)
+            print("Enrich:", dumps(enr))
+            # done is left NULL: enrich has no honest single success count (an
+            # all-errored NVD run must not read as fully done). stats_json has it.
+            tracker.counts(planned=len(ids), stats=enr)
 
     if args.command in ("score", "run"):
-        scored = run_scoring(conn, cfg, item_ids(conn, days), rescore=getattr(args, "rescore", False))
+        tracker.begin("score")
+        candidate_ids = item_ids(conn, days)
+        scored = run_scoring(conn, cfg, candidate_ids, rescore=getattr(args, "rescore", False))
         tiers: dict[str, int] = {}
         for a in scored:
             tiers[a["tier"]] = tiers.get(a["tier"], 0) + 1
         print(f"Scored {len(scored)} items:", dumps(tiers))
+        tracker.counts(planned=len(candidate_ids), done=len(scored), stats=tiers)
         # Score-once exception: re-tier any already-scored CVE whose CISA KEV
         # state changed since its last score (a new listing or a ransomware-flag
         # flip), so it escalates and becomes alertable this run instead of
@@ -191,20 +219,24 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command in ("follow", "run"):
         # Best-effort, like claims: a following failure must never cost the report.
+        tracker.begin("follow")
         try:
             fstats = follow_stage(
                 conn, days, config_dir=args.config_dir,
                 announce=lambda m: print(m, file=sys.stderr),
             )
             print("Follow:", dumps(vars(fstats)))
+            tracker.counts(planned=fstats.selected, done=fstats.fetched, stats=vars(fstats))
         except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
             logging.getLogger("valid.cli").warning("Following failed: %s", exc)
             print(f"Following error (skipped): {exc}", file=sys.stderr)
+            tracker.fail()
 
     if args.command in ("claims", "run"):
         # A claims failure must never cost the analyst the day's report, so the
         # whole stage is guarded here as a last resort on top of its own internal
         # skip-and-continue handling.
+        tracker.begin("claims")
         try:
             if getattr(args, "refilter", False):
                 print("Refilter:", dumps(refilter_claims(conn, config_dir=args.config_dir)))
@@ -214,56 +246,72 @@ def main(argv: list[str] | None = None) -> int:
                     announce=lambda m: print(m, file=sys.stderr),
                 )
                 print("Claims:", dumps(vars(stats)))
+                tracker.counts(planned=stats.selected, done=stats.extracted, stats=vars(stats))
         except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
             logging.getLogger("valid.cli").warning("Claim extraction failed: %s", exc)
             print(f"Claim extraction error (skipped): {exc}", file=sys.stderr)
+            tracker.fail()
 
     if args.command in ("triage", "run"):
         # Like claims: a triage failure must never cost the analyst the day's
         # report, so the whole stage is guarded here on top of its own internal
         # skip-and-continue handling.
+        tracker.begin("triage")
         try:
             tstats = triage_stage(
                 conn, days, config_dir=args.config_dir,
                 announce=lambda m: print(m, file=sys.stderr),
             )
             print("Triage:", dumps(vars(tstats)))
+            tracker.counts(planned=tstats.selected, done=tstats.triaged, stats=vars(tstats))
         except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
             logging.getLogger("valid.cli").warning("Triage failed: %s", exc)
             print(f"Triage error (skipped): {exc}", file=sys.stderr)
+            tracker.fail()
 
     if args.command in ("cluster", "run"):
         # Deterministic, no model, no spend: assign any triaged non-CVE article
         # that has no item yet. Guarded so a failure never costs the report.
+        tracker.begin("cluster")
         try:
-            print("Cluster:", dumps(vars(assign_non_cve_items(conn))))
+            cstats = assign_non_cve_items(conn)
+            print("Cluster:", dumps(vars(cstats)))
+            tracker.counts(stats=vars(cstats))
         except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
             logging.getLogger("valid.cli").warning("Clustering failed: %s", exc)
             print(f"Clustering error (skipped): {exc}", file=sys.stderr)
+            tracker.fail()
 
     if args.command in ("eei", "run"):
         # Like claims: an EEI failure must never cost the analyst the day's
         # report, so the whole stage is guarded on top of its own skip handling.
+        tracker.begin("eei")
         try:
             estats = eei_stage(
                 conn, days, config_dir=args.config_dir,
                 announce=lambda m: print(m, file=sys.stderr),
             )
             print("EEI:", dumps(vars(estats)))
+            tracker.counts(planned=estats.selected, done=estats.written, stats=vars(estats))
         except Exception as exc:  # noqa: BLE001 - deliberately broad; report must still write
             logging.getLogger("valid.cli").warning("EEI stage failed: %s", exc)
             print(f"EEI error (skipped): {exc}", file=sys.stderr)
+            tracker.fail()
 
     if args.command in ("report", "run"):
         # The day's CVE assessments (with live claims and EEI attached) and non-CVE
         # items, assembled exactly as the dashboard assembles them. A day with no
         # CVEs but non-CVE items still writes a report.
+        tracker.begin("report")
         assessments, non_cve = assemble_day(conn, cfg, args.config_dir, days)
         if not assessments and not non_cve:
             print("Nothing to report. Run collect, enrich and score first.")
         else:
             out = write_reports(assessments, cfg.rubric, args.out, non_cve)
             print(f"Report: {out / 'index.md'}")
+        tracker.counts(planned=len(assessments) + len(non_cve),
+                       done=len(assessments) + len(non_cve),
+                       stats={"assessments": len(assessments), "non_cve": len(non_cve)})
 
     if args.command in ("alert", "run"):
         # Alerting is window-independent: it works from every current assessment,
@@ -274,6 +322,7 @@ def main(argv: list[str] | None = None) -> int:
         # must still alert. The stage self-skips when alerting is disabled. A send
         # failure is reported and sets a nonzero exit (so a cron job notices) but
         # never unwinds the finished run.
+        tracker.begin("alert")
         alert_assessments = db.latest_assessments(conn, None)
         try:
             astats = run_alert_stage(
@@ -283,11 +332,14 @@ def main(argv: list[str] | None = None) -> int:
                 announce=lambda m: print(m, file=sys.stderr),
             )
             print("Alert:", dumps(vars(astats)))
+            tracker.counts(planned=astats.considered, done=astats.sent, stats=vars(astats))
         except Exception as exc:  # noqa: BLE001 - a send failure must not crash the run
             logging.getLogger("valid.cli").error("Alert send failed: %s", exc)
             print(f"Alert send failed: {exc}", file=sys.stderr)
             exit_code = exit_code or 1
+            tracker.fail()
 
+    tracker.finish("success" if exit_code == 0 else "error")
     conn.close()
     return exit_code
 
