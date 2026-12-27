@@ -4,6 +4,12 @@ Documentation=file:///home/aggie/projects/VALID/RUNBOOK.md
 Wants=network-online.target
 After=network-online.target
 
+# A failed run is otherwise silent (email alerts are off). On failure, start the
+# notifier with this unit's name as the instance; it logs, raises an err-priority
+# journal entry and broadcasts to logged-in terminals. Requires
+# valid-notify-failure@.service to be installed.
+OnFailure=valid-notify-failure@%n.service
+
 [Service]
 Type=oneshot
 User=aggie

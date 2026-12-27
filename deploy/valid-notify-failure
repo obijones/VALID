@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Invoked by systemd via OnFailure= when a VALID unit fails. The failed unit
+# name is passed as the single argument (%I from the template instance). Records
+# the failure to a log, raises an error-priority journal entry, and broadcasts a
+# message to any logged-in terminals. It takes no secrets and makes no network
+# calls. It must never fail (that would mask the real failure), so every step is
+# best-effort.
+set -u
+
+unit="${1:-valid-run.service}"
+ts="$(date '+%Y-%m-%d %H:%M:%S %Z')"
+log="/home/aggie/valid-failures.log"
+msg="VALID: ${unit} FAILED at ${ts}. Check: journalctl -u ${unit} --since today"
+
+# 1. Durable record the owner can grep later.
+printf '%s\n' "$msg" >> "$log" 2>/dev/null || true
+
+# 2. Error-priority journal line (shows up in `journalctl -p err` and red in
+#    status output), tagged so it is easy to filter.
+logger -t valid-notify -p user.err "$msg" 2>/dev/null || true
+
+# 3. Broadcast to logged-in terminals. Does nothing if nobody is logged in.
+printf '%s\n' "$msg" | wall 2>/dev/null || true
+
+exit 0
