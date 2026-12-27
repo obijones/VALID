@@ -36,12 +36,22 @@
     .actions input[type=number] { width: 4rem; }
     .badge { font-size: 0.85em; padding: 0.05rem 0.4rem; border-radius: 0.3rem;
              border: 1px solid #8886; background: #8882; }
+    header nav.tabs { display: flex; gap: 0.9rem; }
+    header nav.tabs a { font-weight: 500; opacity: 0.65; }
+    header nav.tabs a.active { opacity: 1; text-decoration: underline; }
+    .empty { color: #888; font-style: italic; margin: 1.5rem 0; }
   </style>
   <script src="/static/htmx.min.js"></script>
 </head>
 <body>
   <header>
-    <a href="/">VALID dashboard</a>
+    <a href="/">VALID</a>
+    <nav class="tabs">
+      <a href="/today" class="{{ 'active' if active|default('') == 'today' else '' }}">Today</a>
+      <a href="/sources" class="{{ 'active' if active|default('') == 'sources' else '' }}">Sources</a>
+      <a href="/past" class="{{ 'active' if active|default('') == 'past' else '' }}">Past days</a>
+      <a href="/stats" class="{{ 'active' if active|default('') == 'stats' else '' }}">Stats</a>
+    </nav>
     <span class="muted">read-only</span>
     {% block subhead %}{% endblock %}
   </header>
