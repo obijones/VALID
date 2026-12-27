@@ -1,0 +1,45 @@
+{# Run and stage panel. While a run is active this section polls itself; when the
+   run ends, /today/status returns HX-Refresh so the whole page reloads once. #}
+<section id="today-status"
+  {% if running %}hx-get="/today/status" hx-trigger="every 8s" hx-swap="outerHTML"{% endif %}>
+  {% if not instrumented %}
+    <p class="empty">Pipeline run tracking is not in this database yet. It appears
+    after the next run on the updated code.</p>
+  {% elif no_run_today %}
+    <div class="run-banner run-failed">
+      <strong>No run yet today</strong>
+      {%- if last_run %} · last run {{ last_run.when }} local, {{ last_run.state_label | lower }}{% endif %}
+    </div>
+  {% else %}
+    {% set icons = {'done':'✓','running':'▶','failed':'✗','interrupted':'!','waiting':'·','not_run':'·'} %}
+    <div class="run-banner run-{{ run.state }}">
+      <strong>{{ run.state_label }}</strong>
+      {%- if run.trigger %} · {{ run.trigger }} run{% endif %}
+      {%- if run.started %} · started {{ run.started.strftime('%H:%M') }} local{% endif %}
+      {%- if run.elapsed %} · {{ 'elapsed' if running else 'took' }} {{ run.elapsed }}{% endif %}
+    </div>
+    <ul class="stages">
+      {% for s in stages %}
+        <li class="stage-{{ s.state }}">
+          <span class="st">{{ icons.get(s.state, '·') }}</span>
+          <span class="lbl">{{ s.label }}</span>
+          <span class="meta">
+            {%- if s.state == 'running' %}running
+              {%- if s.done is not none %} · {{ s.done }}{% if s.total %}/{{ s.total }}{% endif %}{% if s.unit %} {{ s.unit }}{% endif %}{% endif %}
+              {%- if s.elapsed %} · {{ s.elapsed }}{% endif %}
+            {%- elif s.state == 'done' %}{% if s.done is not none %}{{ s.done }} done{% else %}done{% endif %}{% if s.elapsed %} · {{ s.elapsed }}{% endif %}
+            {%- elif s.state == 'failed' %}failed
+            {%- elif s.state == 'interrupted' %}interrupted
+            {%- elif s.state == 'waiting' %}waiting
+            {%- elif s.state == 'not_run' %}not run{% endif %}
+          </span>
+        </li>
+      {% endfor %}
+    </ul>
+    {% if earlier_runs %}
+      <p class="muted">Earlier today:
+        {% for r in earlier_runs %}{{ r.time }} {{ r.state_label | lower }}{% if not loop.last %}, {% endif %}{% endfor %}
+      </p>
+    {% endif %}
+  {% endif %}
+</section>

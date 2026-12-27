@@ -1850,3 +1850,68 @@ def finish_stage(conn: sqlite3.Connection, stage_id: int, status: str = "ok") ->
         (utcnow(precise=True), status, stage_id),
     )
     conn.commit()
+
+
+# ---- Today-tab reads (operations GUI) ----
+
+def latest_run(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """The most recently started pipeline run, or None."""
+    return conn.execute(
+        "SELECT * FROM pipeline_runs ORDER BY started_at DESC, id DESC LIMIT 1"
+    ).fetchone()
+
+
+def runs_since(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
+    """Pipeline runs started at or after `since`, newest first."""
+    return conn.execute(
+        "SELECT * FROM pipeline_runs WHERE started_at >= ? ORDER BY started_at DESC, id DESC",
+        (since,),
+    ).fetchall()
+
+
+def run_stages(conn: sqlite3.Connection, run_id: int) -> list[sqlite3.Row]:
+    """All recorded stages for a run, in start order."""
+    return conn.execute(
+        "SELECT * FROM pipeline_stages WHERE run_id = ? ORDER BY started_at, id",
+        (run_id,),
+    ).fetchall()
+
+
+def source_fetches_for_run(conn: sqlite3.Connection, run_id: int) -> list[sqlite3.Row]:
+    """Per-source collection rows for a run (for the live collect count)."""
+    return conn.execute(
+        "SELECT * FROM source_fetch WHERE run_id = ? ORDER BY started_at, id", (run_id,)
+    ).fetchall()
+
+
+def llm_calls_since(conn: sqlite3.Connection, since: str) -> int:
+    """Count of model calls logged at or after `since` (live progress for a model
+    stage, which records its final counts only once it finishes)."""
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM llm_usage WHERE ts >= ?", (since,)
+    ).fetchone()
+    return int(row["n"]) if row else 0
+
+
+def assessments_scored_since(conn: sqlite3.Connection, since: str) -> list[dict[str, Any]]:
+    """The latest assessment of every CVE (re)scored at or after `since`, newest
+    first. Each item is the parsed assessment data (the same shape the review board
+    renders: cve_id, tier, total, max_total, facts.title)."""
+    rows = conn.execute(
+        """SELECT a.data_json, a.scored_at
+             FROM assessments a
+             JOIN (SELECT cve_id, MAX(scored_at) AS m FROM assessments GROUP BY cve_id) l
+               ON l.cve_id = a.cve_id AND l.m = a.scored_at
+            WHERE a.scored_at >= ?
+            ORDER BY a.scored_at DESC, a.total DESC""",
+        (since,),
+    ).fetchall()
+    return [json.loads(r["data_json"]) for r in rows if r["data_json"]]
+
+
+def article_ids_decided_since(conn: sqlite3.Connection, since: str) -> set[int]:
+    """Article ids whose triage decision was made at or after `since`: the non-CVE
+    articles this run processed today. Any triage type (the caller maps these onto
+    the override-respecting board cards, so analyst corrections still apply)."""
+    return {int(r["article_id"]) for r in conn.execute(
+        "SELECT DISTINCT article_id FROM article_triage WHERE decided_at >= ?", (since,))}

@@ -49,6 +49,19 @@
     .banner { border: 1px solid #e8a000; background: #e8a00022; padding: 0.5rem 0.75rem;
               border-radius: 0.4rem; margin: 0.75rem 0; }
     .summary-chips { display: flex; gap: 0.75rem; flex-wrap: wrap; margin: 0.5rem 0; }
+    .run-banner { padding: 0.5rem 0.75rem; border-radius: 0.4rem; margin: 0.6rem 0;
+                  border: 1px solid #0003; }
+    .run-running { background: #1e73be22; border-color: #1e73be; }
+    .run-succeeded { background: #27a84422; border-color: #27a844; }
+    .run-failed, .run-interrupted { background: #d3303022; border-color: #d33030; }
+    .stages { list-style: none; padding: 0; margin: 0.5rem 0; }
+    .stages li { display: flex; align-items: baseline; gap: 0.5rem; padding: 0.15rem 0; }
+    .stages .st { width: 1.1rem; text-align: center; }
+    .stage-done .lbl { color: inherit; }
+    .stage-waiting .lbl, .stage-not_run .lbl { color: #999; }
+    .stage-running .lbl { font-weight: 600; }
+    .stage-failed .lbl, .stage-interrupted .lbl { color: #c22; font-weight: 600; }
+    .stages .meta { color: #777; font-size: 0.85em; }
   </style>
   <script src="/static/htmx.min.js"></script>
 </head>
@@ -60,6 +73,7 @@
       <a href="/sources" class="{{ 'active' if active|default('') == 'sources' else '' }}">Sources</a>
       <a href="/past" class="{{ 'active' if active|default('') == 'past' else '' }}">Past days</a>
       <a href="/stats" class="{{ 'active' if active|default('') == 'stats' else '' }}">Stats</a>
+      <a href="/" class="{{ 'active' if active|default('') == 'review' else '' }}">Review</a>
     </nav>
     <span class="muted">read-only</span>
     {% block subhead %}{% endblock %}
