@@ -16,6 +16,7 @@ preflight is allowed for) and a loopback Host (to block DNS rebinding).
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -35,7 +36,16 @@ from ..report import (
     non_cve_item_json,
     sort_assessments,
 )
-from .view import eei_display, safe_href
+from .health import Thresholds, classify_source, parse_ts
+from .view import eei_display, humanize_hours, humanize_ts, safe_href
+
+_CATALOG_TYPES = {"kev", "msrc"}
+# Friendly Type-column labels so the page shows no unexpanded acronym.
+_TYPE_LABELS = {
+    "rss": "News feed",
+    "kev": "Exploited-vulnerability catalog",
+    "msrc": "Vendor advisory catalog",
+}
 
 _LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
 _STATIC = Path(__file__).parent / "static"
@@ -175,13 +185,102 @@ def create_app(
         return templates.TemplateResponse(
             request=request, name=name, context={"active": active})
 
+    thresholds = Thresholds.from_config(cfg.defaults.get("health"))
+
+    def _sources_context() -> dict[str, Any]:
+        now = datetime.now(timezone.utc)
+        conn = _ro_connect(db_path)
+        try:
+            have_fetch = db.has_table(conn, "source_fetch")
+            # VALID's global collection timeline: every article fetched_at plus every
+            # SUCCESSFUL source_fetch time, across all sources. This is the only honest
+            # signal for when VALID itself was not collecting, so the classifier uses
+            # it for outage windows and as the silence-reference fallback. Error
+            # fetches are excluded so a run where every source failed does not read as
+            # "VALID just collected".
+            timeline: list[datetime] = []
+            for r in conn.execute("SELECT fetched_at FROM articles"):
+                ts = parse_ts(r["fetched_at"])
+                if ts is not None:
+                    timeline.append(ts)
+            if have_fetch:
+                for r in conn.execute(
+                        "SELECT started_at FROM source_fetch WHERE status = 'ok'"):
+                    ts = parse_ts(r["started_at"])
+                    if ts is not None:
+                        timeline.append(ts)
+            timeline.sort()
+
+            rows = []
+            for src in cfg.enabled_sources():
+                produces = src["type"] not in _CATALOG_TYPES
+                articles: list[tuple[datetime | None, datetime]] = []
+                if produces:
+                    for r in conn.execute(
+                        "SELECT published_iso, fetched_at FROM articles WHERE source_id = ?",
+                        (src["id"],),
+                    ):
+                        fetched = parse_ts(r["fetched_at"])
+                        if fetched is not None:
+                            articles.append((parse_ts(r["published_iso"]), fetched))
+                fetches = []
+                if have_fetch:
+                    for r in conn.execute(
+                        """SELECT started_at, status, items_new FROM source_fetch
+                           WHERE source_id = ? ORDER BY started_at""",
+                        (src["id"],),
+                    ):
+                        ts = parse_ts(r["started_at"])
+                        if ts is None:
+                            continue
+                        fetches.append(
+                            {"started_at": ts, "status": r["status"], "items_new": r["items_new"]})
+                h = classify_source(
+                    produces_articles=produces, articles=articles,
+                    fetches=fetches, collection_timeline=timeline, now=now, thr=thresholds)
+                rows.append({
+                    "id": src["id"], "name": src["name"],
+                    "type_label": _TYPE_LABELS.get(src["type"], src["type"]),
+                    "reliability": src.get("reliability"),
+                    "status": h.status, "reason": h.reason,
+                    "baseline": humanize_hours(h.baseline_hours),
+                    "age": humanize_hours(h.age_hours),
+                    "last_item": humanize_ts(h.last_item_at, now),
+                    "last_fetch": humanize_ts(h.last_fetch_at, now),
+                    "last_fetch_status": h.last_fetch_status,
+                })
+        finally:
+            conn.close()
+        # Order worst first so trouble surfaces at the top.
+        order = {"red": 0, "yellow": 1, "learning": 2, "green": 3}
+        rows.sort(key=lambda r: (order.get(r["status"], 9), r["name"].lower()))
+        last_collection = timeline[-1] if timeline else None
+        banner = None
+        if last_collection is None:
+            banner = ("No collection has been recorded yet. Health will populate "
+                      "after the next run.")
+        else:
+            idle = (now - last_collection).total_seconds() / 3600.0
+            if idle > thresholds.stale_collection_hours:
+                banner = (f"VALID has not collected in {humanize_hours(idle)}. "
+                          "Source health below may be out of date.")
+        return {
+            "active": "sources",
+            "sources": rows,
+            "banner": banner,
+            "last_collection": humanize_ts(last_collection, now),
+            "counts": {s: sum(1 for r in rows if r["status"] == s)
+                       for s in ("red", "yellow", "learning", "green")},
+        }
+
     @app.get("/today", response_class=HTMLResponse)
     def today(request: Request) -> Any:
         return _render_tab(request, "today.html", "today")
 
     @app.get("/sources", response_class=HTMLResponse)
     def sources(request: Request) -> Any:
-        return _render_tab(request, "sources.html", "sources")
+        return templates.TemplateResponse(
+            request=request, name="sources.html", context=_sources_context())
 
     @app.get("/past", response_class=HTMLResponse)
     def past(request: Request) -> Any:

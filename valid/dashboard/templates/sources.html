@@ -1,7 +1,46 @@
 {% extends "base.html" %}
 {% block title %}Sources - VALID{% endblock %}
+{% set labels = {"green": "Healthy", "yellow": "Quiet", "red": "Silent", "learning": "Learning"} %}
 {% block content %}
   <h1>Collection sources</h1>
-  <p class="empty">Per-source health will appear here. The health view is not
-  built yet.</p>
+
+  {% if banner %}<div class="banner">{{ banner }}</div>{% endif %}
+
+  <p class="summary-chips">
+    <span><span class="dot dot-red"></span>{{ counts.red }} silent</span>
+    <span><span class="dot dot-yellow"></span>{{ counts.yellow }} quiet</span>
+    <span><span class="dot dot-learning"></span>{{ counts.learning }} learning</span>
+    <span><span class="dot dot-green"></span>{{ counts.green }} healthy</span>
+  </p>
+  {% if last_collection %}<p class="muted">Last collection: {{ last_collection }}.</p>{% endif %}
+
+  {% if sources %}
+    <table>
+      <thead>
+        <tr>
+          <th>Health</th><th>Source</th><th>Type</th><th>Normal gap</th>
+          <th>Last item</th><th>Last collection</th><th>Note</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in sources %}
+          <tr>
+            <td><span class="dot dot-{{ s.status }}"></span>{% if s.status == "red" and s.last_fetch_status == "error" %}Failed{% else %}{{ labels.get(s.status, s.status) }}{% endif %}</td>
+            <td>{{ s.name }}{% if s.reliability %} <span class="badge">{{ s.reliability }}</span>{% endif %}</td>
+            <td>{{ s.type_label }}</td>
+            <td>{{ s.baseline or "-" }}</td>
+            <td>{{ s.last_item or "-" }}</td>
+            <td>{{ s.last_fetch or "-" }}{% if s.last_fetch_status == "error" %} <span class="flag">failed</span>{% endif %}</td>
+            <td class="note">{{ s.reason }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted">"Normal gap" is each source's own learned cadence (how long it
+    usually goes between items). Health compares the current silence to that cadence,
+    measured as of the last successful collection. "Learning" means there is not yet
+    enough history to judge.</p>
+  {% else %}
+    <p class="empty">No enabled sources.</p>
+  {% endif %}
 {% endblock %}
