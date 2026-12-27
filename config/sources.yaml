@@ -19,6 +19,16 @@ defaults:
   timeout_seconds: 30
   # Seconds to wait between full-text page fetches from the same feed
   polite_delay_seconds: 2
+  # Dashboard Sources-tab health thresholds. Each source is judged against its own
+  # learned cadence, so these are multipliers, not fixed time windows. Optional;
+  # these are the built-in defaults.
+  health:
+    quantile: 0.90            # the "normal upper" gap: 90th percentile of a source's gaps
+    yellow_multiplier: 1.5    # green while silence is within baseline x this
+    red_multiplier: 3.0       # yellow up to baseline x this, red beyond
+    min_samples: 5            # usable gaps needed before a source is baselined (else "learning")
+    outage_hours: 48          # a gap this long in the collection timeline is treated as an outage
+    stale_collection_hours: 36  # page banner if VALID has not collected in this long
 
 sources:
   - id: cisa-kev
