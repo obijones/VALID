@@ -47,12 +47,14 @@ def test_research_and_researcher_sources_present():
         assert src["type"] == "rss" and src["url"] == url and src["enabled"] is True
         assert src["reliability"] == "C"
 
-    # Beaumont posts freely off-topic, so it uses a cyber-keyword gate, not cve_only.
+    # Both researchers post freely off-topic, so each uses a cyber-keyword gate
+    # (not cve_only), and they share one keyword list (a YAML anchor).
     beaumont = by_id["beaumont"]["options"]
-    assert "cve_only" not in beaumont
-    assert isinstance(beaumont["relevance_keywords"], list) and beaumont["relevance_keywords"]
-    # Dormann still names CVEs in most posts, so it keeps cve_only.
-    assert by_id["dormann"]["options"]["cve_only"] is True
+    dormann = by_id["dormann"]["options"]
+    for opts in (beaumont, dormann):
+        assert "cve_only" not in opts
+        assert isinstance(opts["relevance_keywords"], list) and opts["relevance_keywords"]
+    assert beaumont["relevance_keywords"] == dormann["relevance_keywords"]
 
 
 def test_msrc_source_present():

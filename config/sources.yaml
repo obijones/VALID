@@ -186,7 +186,8 @@ sources:
       # names a CVE or matches a cyber keyword below; the rest never reach triage.
       # A trailing * is a prefix (backdoor* matches backdoored); other terms match
       # whole-word. Tune freely: the model triage stage still filters what slips by.
-      relevance_keywords:
+      # This list is shared (YAML anchor) with Will Dormann below; edit it once here.
+      relevance_keywords: &cyber_keywords
         - cyber          # whole-word: covers "cyber attack", "cyber incident", "cyber event"
         - cyberattack*
         - cybersecurity
@@ -246,5 +247,8 @@ sources:
     enabled: true
     reliability: C
     options:
-      cve_only: true
       max_items: 40
+      # Same problem and same fix as Kevin Beaumont: Dormann posts mostly off-topic
+      # and named a CVE in only about 15% of recent posts, so cve_only dropped the
+      # rest. Reuse the shared cyber-keyword list defined on Beaumont above.
+      relevance_keywords: *cyber_keywords
