@@ -169,6 +169,28 @@ def create_app(
     def detail(request: Request, cve_id: str) -> Any:
         return _render_detail(request, cve_id)
 
+    # ---- operations tabs (scaffold: empty states until each view is built) ----
+
+    def _render_tab(request: Request, name: str, active: str) -> Any:
+        return templates.TemplateResponse(
+            request=request, name=name, context={"active": active})
+
+    @app.get("/today", response_class=HTMLResponse)
+    def today(request: Request) -> Any:
+        return _render_tab(request, "today.html", "today")
+
+    @app.get("/sources", response_class=HTMLResponse)
+    def sources(request: Request) -> Any:
+        return _render_tab(request, "sources.html", "sources")
+
+    @app.get("/past", response_class=HTMLResponse)
+    def past(request: Request) -> Any:
+        return _render_tab(request, "past.html", "past")
+
+    @app.get("/stats", response_class=HTMLResponse)
+    def stats(request: Request) -> Any:
+        return _render_tab(request, "stats.html", "stats")
+
     # ---- CVE actions ----
 
     def _require_assessed(cve_id: str) -> str:
