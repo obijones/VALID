@@ -57,7 +57,7 @@
 
   {% if non_cve %}
     {% for it in non_cve %}
-      <div class="card">
+      <div class="card"{% if it.card_id %} id="card-{{ it.card_id }}"{% endif %}>
         <p class="row">
           <strong>{{ it.item_type }}</strong>{% if it.bucket == 'threat_landscape' %} <span class="muted">(threat landscape)</span>{% endif %}
           &middot; {{ it.target or 'target not stated' }}{% if it.target and not it.target_grounded %} <span class="note">(ungrounded)</span>{% endif %}

@@ -18,6 +18,32 @@ from . import db
 
 log = logging.getLogger(__name__)
 
+# The pipeline stages, in the order the `run` command executes them (see cli.py).
+# The Today tab renders this order so stages not yet reached show as waiting.
+STAGE_ORDER = [
+    "collect", "enrich", "score", "follow", "claims", "triage",
+    "cluster", "eei", "report", "alert",
+]
+
+# Stages that call the model and log to llm_usage: their live progress is the
+# count of calls logged since the stage began. Other stages log nothing per item,
+# so the Today tab shows them with elapsed time only, never a misleading "0".
+MODEL_STAGES = {"claims", "triage", "eei"}
+
+# Plain-language labels for the dashboard (no unexplained acronyms).
+STAGE_LABELS = {
+    "collect": "Collect",
+    "enrich": "Enrich (NVD, EPSS)",
+    "score": "Score (CARVER)",
+    "follow": "Follow-up fetches",
+    "claims": "Claims",
+    "triage": "Triage",
+    "cluster": "Cluster non-CVE",
+    "eei": "Analyst briefing",
+    "report": "Report",
+    "alert": "Alerts",
+}
+
 
 class NullTracker:
     """No-op tracker used outside the `run` command."""

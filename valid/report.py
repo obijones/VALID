@@ -599,6 +599,7 @@ def build_non_cve_items(
         item: dict[str, Any] = {
             "bucket": "item",
             "card_id": f"article:{rep['id']}",
+            "article_ids": [m["id"] for m in members],
             "type": typ,
             "target": rep["target"],
             "target_grounded": bool(rep["target_grounded"]),

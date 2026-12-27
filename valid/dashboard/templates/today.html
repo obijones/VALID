@@ -2,6 +2,40 @@
 {% block title %}Today - VALID{% endblock %}
 {% block content %}
   <h1>Today</h1>
-  <p class="empty">Processing status for today will appear here. The pipeline
-  instrumentation that feeds this view is not built yet.</p>
+
+  {% include "_today_status.html" %}
+
+  <h2>CVEs scored today ({{ cves | length }})</h2>
+  {% if cves %}
+    <table>
+      <thead><tr><th>Tier</th><th>Score</th><th>CVE</th><th>Title</th></tr></thead>
+      <tbody>
+        {% for a in cves %}
+          <tr>
+            <td><span class="tier tier-{{ a.tier | lower | replace(' ', '') }}">{{ a.tier }}</span></td>
+            <td>{{ a.total }} / {{ a.max_total }}</td>
+            <td><a href="/cve/{{ a.cve_id }}">{{ a.cve_id }}</a></td>
+            <td>{{ a.facts.title }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">No CVEs scored today yet.</p>
+  {% endif %}
+
+  <h2>Non-CVE items processed today ({{ non_cve | length }})</h2>
+  {% if non_cve %}
+    <ul>
+      {% for n in non_cve %}
+        <li>
+          <a href="/?days=0#card-{{ n.card_id }}">{{ n.title or n.type }}</a>
+          <span class="muted">{{ n.type }}{% if n.category %} · {{ n.category }}{% endif %}</span>
+        </li>
+      {% endfor %}
+    </ul>
+    <p class="muted">Non-CVE items open on the Review board with their analyst actions.</p>
+  {% else %}
+    <p class="empty">No non-CVE items processed today yet.</p>
+  {% endif %}
 {% endblock %}

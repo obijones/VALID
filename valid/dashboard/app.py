@@ -27,16 +27,20 @@ from fastapi.templating import Jinja2Templates
 
 from .. import db
 from ..config import ConfigError, load_config, load_item_rubrics
+from ..instrument import MODEL_STAGES
 from ..item_score import category_names, is_valid_category
 from ..pipeline import DIMENSION_NAMES, repatch_cve
 from ..report import (
+    THREAT_LANDSCAPE,
     _non_cve_ordered,
     assemble_day,
+    build_non_cve_items,
     load_one_cve,
     non_cve_item_json,
     sort_assessments,
 )
 from .health import Thresholds, classify_source, parse_ts
+from .today import active_stage, build_today_view, run_is_alive, run_state, RUN_LABELS
 from .view import eei_display, humanize_hours, humanize_ts, safe_href
 
 _CATALOG_TYPES = {"kev", "msrc"}
@@ -129,6 +133,7 @@ def create_app(
                 if item_rubrics else [])
             cards.append(card)
         return {
+            "active": "review",
             "days": days,
             "items": sort_assessments(assessments, cfg.rubric),
             "non_cve": cards,
@@ -151,6 +156,7 @@ def create_app(
         if a is None:
             return None
         return {
+            "active": "review",
             "a": a,
             "eei": eei_display(a.get("eei")),
             "dimensions": list(DIMENSION_NAMES),
@@ -273,9 +279,122 @@ def create_app(
                        for s in ("red", "yellow", "learning", "green")},
         }
 
+    def _now_and_midnight() -> tuple[datetime, str]:
+        """Now (UTC) and the start of the analyst's local day as a UTC ISO string."""
+        now = datetime.now(timezone.utc)
+        midnight = (now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+                    .astimezone(timezone.utc).isoformat())
+        return now, midnight
+
+    def _run_summary(run: sqlite3.Row, now: datetime) -> dict[str, Any]:
+        """A one-line summary of a past (or crashed) run for the earlier-today list
+        and the no-run-today notice."""
+        alive = run_is_alive(run["pid"]) if not run["finished_at"] else None
+        state = run_state(run, now, alive)
+        started = parse_ts(run["started_at"])
+        local = started.astimezone() if started else None
+        return {"state": state, "state_label": RUN_LABELS[state],
+                "trigger": run["trigger"],
+                "when": local.strftime("%b %d %H:%M") if local else "",
+                "time": local.strftime("%H:%M") if local else ""}
+
+    def _today_run_view() -> dict[str, Any]:
+        """The run/stage panel view (no item lists), scoped to the local day: the
+        newest run started today, or an older run still in flight; otherwise a
+        no-run-today notice carrying the last run's date and outcome."""
+        now, midnight = _now_and_midnight()
+        conn = _ro_connect(db_path)
+        try:
+            if not db.has_table(conn, "pipeline_runs"):
+                return {"instrumented": False, "has_run": False, "running": False,
+                        "run": None, "stages": [], "earlier_runs": [],
+                        "no_run_today": False, "last_run": None}
+            runs_today = db.runs_since(conn, midnight)
+            latest = db.latest_run(conn)
+            chosen = earlier = last_run = None
+            if runs_today:
+                chosen, earlier = runs_today[0], runs_today[1:]
+            elif latest is not None and not latest["finished_at"] \
+                    and run_is_alive(latest["pid"]):
+                chosen = latest  # began before midnight and is still running
+            if chosen is None:
+                view = {"has_run": False, "running": False, "run": None,
+                        "stages": [], "earlier_runs": []}
+                view["no_run_today"] = True
+                view["last_run"] = _run_summary(latest, now) if latest else None
+            else:
+                stages = db.run_stages(conn, chosen["id"])
+                alive = run_is_alive(chosen["pid"])
+                live = None
+                act = active_stage(chosen, stages)
+                if act:
+                    name, started_iso = act
+                    if name == "collect":
+                        live = {"stage": "collect",
+                                "done": len(db.source_fetches_for_run(conn, chosen["id"])),
+                                "total": len(cfg.enabled_sources()), "unit": "sources"}
+                    elif name in MODEL_STAGES:
+                        live = {"stage": name, "total": None, "unit": "model calls",
+                                "done": db.llm_calls_since(conn, started_iso)}
+                view = build_today_view(chosen, stages, now, alive=alive, live=live)
+                view["earlier_runs"] = [_run_summary(r, now) for r in (earlier or [])]
+                view["no_run_today"] = False
+                view["last_run"] = None
+        finally:
+            conn.close()
+        view["instrumented"] = True
+        return view
+
+    def _today_context() -> dict[str, Any]:
+        view = _today_run_view()
+        _, midnight = _now_and_midnight()
+        conn = _ro_connect(db_path)
+        try:
+            # CVEs (re)scored today, newest first (processing time, not the report's
+            # publish-activity window): the same shape the board renders.
+            cves = db.assessments_scored_since(conn, midnight)
+            # Non-CVE items processed today: the override-respecting board cards over
+            # all time, kept when a member article was triaged today. This drops
+            # analyst-dismissed chatter and reflects recategorize/merge corrections.
+            decided = db.article_ids_decided_since(conn, midnight)
+            srcs = cfg.sources.get("sources", [])
+            names = {s["id"]: s.get("name", s["id"]) for s in srcs}
+            reliability = {s["id"]: s.get("reliability") for s in srcs}
+            overrides = (db.all_overrides(conn, "non_cve")
+                         if db.has_table(conn, "analyst_overrides") else [])
+            cards = build_non_cve_items(
+                db.triaged_non_cve_items(conn, None), names, reliability,
+                rubrics=item_rubrics, criticality=cfg.criticality, overrides=overrides)
+        finally:
+            conn.close()
+        non_cve = []
+        for it in _non_cve_ordered([c for c in cards
+                                    if c["bucket"] in ("item", THREAT_LANDSCAPE)]):
+            if decided & set(it.get("article_ids") or []):
+                srcs_ = it.get("sources") or []
+                title = (it.get("target") or (srcs_[0]["title"] if srcs_ else "")
+                         or it["type"])
+                non_cve.append({"title": title, "type": it["type"],
+                                "category": it.get("category"), "card_id": it["card_id"]})
+        ctx = dict(view)
+        ctx.update({"active": "today", "cves": cves, "non_cve": non_cve})
+        return ctx
+
     @app.get("/today", response_class=HTMLResponse)
     def today(request: Request) -> Any:
-        return _render_tab(request, "today.html", "today")
+        return templates.TemplateResponse(
+            request=request, name="today.html", context=_today_context())
+
+    @app.get("/today/status", response_class=HTMLResponse)
+    def today_status(request: Request) -> Any:
+        view = _today_run_view()
+        resp = templates.TemplateResponse(
+            request=request, name="_today_status.html", context=view)
+        if not view["running"]:
+            # A poll that finds the run no longer active triggers one full reload so
+            # the item lists refresh; a steady page then renders without polling.
+            resp.headers["HX-Refresh"] = "true"
+        return resp
 
     @app.get("/sources", response_class=HTMLResponse)
     def sources(request: Request) -> Any:

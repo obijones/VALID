@@ -135,8 +135,7 @@ def test_tracker_bookkeeping_is_best_effort(conn):
 
 # ---- end-to-end: the `run` command drives the tracker in main() ----
 
-_STAGE_ORDER = ["collect", "enrich", "score", "follow", "claims", "triage",
-                "cluster", "eei", "report", "alert"]
+from valid.instrument import STAGE_ORDER as _STAGE_ORDER  # the one source of truth
 
 
 def _stub_pipeline(monkeypatch, *, claims_raises=False):

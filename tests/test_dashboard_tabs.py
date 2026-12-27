@@ -47,7 +47,7 @@ def test_nav_links_present_on_every_tab(empty_db):
     client = _client(empty_db)
     for route in TABS:
         r = client.get(route)
-        for href in ("/today", "/sources", "/past", "/stats"):
+        for href in ("/today", "/sources", "/past", "/stats", "/"):
             assert f'href="{href}"' in r.text
 
 
@@ -57,8 +57,14 @@ def test_nav_marks_active_tab(empty_db):
     assert 'href="/today" class=""' in r.text
 
 
+def test_nav_marks_review_active_on_board(empty_db):
+    r = _client(empty_db).get("/")
+    assert 'href="/" class="active"' in r.text
+    assert 'href="/today" class=""' in r.text
+
+
 def test_nav_present_on_index(empty_db):
     r = _client(empty_db).get("/")
     assert r.status_code == 200
-    for href in ("/today", "/sources", "/past", "/stats"):
+    for href in ("/today", "/sources", "/past", "/stats", "/"):
         assert f'href="{href}"' in r.text
