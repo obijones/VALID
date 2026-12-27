@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -499,6 +500,69 @@ def _m016_msrc(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m017_pipeline_observability(conn: sqlite3.Connection) -> None:
+    """Operations GUI: record what the pipeline does, so the dashboard can show
+    source health, today's processing and run metrics without inferring them.
+
+    source_fetch: one row per source per collect attempt. articles records only
+    successes, so without this a dead feed and a merely quiet feed look identical;
+    status and the collector's own counts let the Sources tab tell them apart and
+    show a feed that erred as red regardless of its cadence. run_id ties a row to a
+    pipeline run when collection happened inside one, and is NULL for a standalone
+    `collect`.
+
+    pipeline_runs / pipeline_stages: one run row per `run`, and one stage row per
+    stage, written at stage boundaries. finished_at NULL means in progress, which is
+    how the Today tab shows the running stage. The run records its os pid and its
+    trigger (timer or a manual catch-up run), so the Today tab can tell a live run
+    from one that died by checking the pid, rather than assuming a daemon. Each stage
+    keeps planned_count, done_count and the stage's full stats as JSON; done_count is
+    left NULL where no honest single count exists (for example enrich, where an
+    all-errored NVD run must not read as fully done)."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS source_fetch (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id      INTEGER,
+            source_id   TEXT NOT NULL,
+            started_at  TEXT NOT NULL,
+            finished_at TEXT,
+            status      TEXT NOT NULL,
+            http_code   INTEGER,
+            items_seen  INTEGER,
+            items_new   INTEGER,
+            error       TEXT,
+            stats_json  TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_source_fetch_source
+            ON source_fetch(source_id, started_at);
+
+        CREATE TABLE IF NOT EXISTS pipeline_runs (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            started_at  TEXT NOT NULL,
+            finished_at TEXT,
+            trigger     TEXT,
+            status      TEXT,
+            pid         INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS pipeline_stages (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id        INTEGER NOT NULL REFERENCES pipeline_runs(id),
+            stage         TEXT NOT NULL,
+            started_at    TEXT NOT NULL,
+            finished_at   TEXT,
+            planned_count INTEGER,
+            done_count    INTEGER,
+            status        TEXT,
+            stats_json    TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_pipeline_stages_run
+            ON pipeline_stages(run_id, id);
+        """
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
@@ -516,6 +580,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m014_analyst_overrides,
     _m015_alerts_sent,
     _m016_msrc,
+    _m017_pipeline_observability,
 ]
 
 
@@ -1710,3 +1775,78 @@ def articles_needing_triage(
             LIMIT ?""",
         params,
     ).fetchall()
+
+
+# ---- pipeline observability (operations GUI) ----
+
+def record_source_fetch(
+    conn: sqlite3.Connection, *, source_id: str, started_at: str, status: str,
+    finished_at: str | None = None, http_code: int | None = None,
+    items_seen: int | None = None, items_new: int | None = None,
+    error: str | None = None, stats_json: str | None = None,
+    run_id: int | None = None, commit: bool = True,
+) -> int:
+    """Record one source collection attempt. status is 'ok' or 'error'."""
+    cur = conn.execute(
+        """INSERT INTO source_fetch
+           (run_id, source_id, started_at, finished_at, status, http_code,
+            items_seen, items_new, error, stats_json)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (run_id, source_id, started_at, finished_at, status, http_code,
+         items_seen, items_new, error, stats_json),
+    )
+    if commit:
+        conn.commit()
+    return int(cur.lastrowid)
+
+
+def start_run(conn: sqlite3.Connection, trigger: str) -> int:
+    cur = conn.execute(
+        "INSERT INTO pipeline_runs (started_at, trigger, pid) VALUES (?, ?, ?)",
+        (utcnow(precise=True), trigger, os.getpid()),
+    )
+    conn.commit()
+    return int(cur.lastrowid)
+
+
+def finish_run(conn: sqlite3.Connection, run_id: int, status: str) -> None:
+    conn.execute(
+        "UPDATE pipeline_runs SET finished_at = ?, status = ? WHERE id = ?",
+        (utcnow(precise=True), status, run_id),
+    )
+    conn.commit()
+
+
+def start_stage(conn: sqlite3.Connection, run_id: int, stage: str) -> int:
+    cur = conn.execute(
+        "INSERT INTO pipeline_stages (run_id, stage, started_at) VALUES (?, ?, ?)",
+        (run_id, stage, utcnow(precise=True)),
+    )
+    conn.commit()
+    return int(cur.lastrowid)
+
+
+def update_stage_counts(
+    conn: sqlite3.Connection, stage_id: int,
+    planned: int | None = None, done: int | None = None,
+    stats_json: str | None = None,
+) -> None:
+    """Set the planned/done counts and stats JSON on an open stage. COALESCE keeps a
+    value already recorded when this is called again with None."""
+    conn.execute(
+        """UPDATE pipeline_stages
+           SET planned_count = COALESCE(?, planned_count),
+               done_count    = COALESCE(?, done_count),
+               stats_json    = COALESCE(?, stats_json)
+           WHERE id = ?""",
+        (planned, done, stats_json, stage_id),
+    )
+    conn.commit()
+
+
+def finish_stage(conn: sqlite3.Connection, stage_id: int, status: str = "ok") -> None:
+    conn.execute(
+        "UPDATE pipeline_stages SET finished_at = ?, status = ? WHERE id = ?",
+        (utcnow(precise=True), status, stage_id),
+    )
+    conn.commit()
