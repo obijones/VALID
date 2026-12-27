@@ -180,8 +180,64 @@ sources:
     enabled: true
     reliability: C
     options:
-      cve_only: true
       max_items: 40
+      # Gossi posts freely about non-cyber topics, so cve_only dropped everything
+      # (he reports incidents without naming a CVE). Instead admit a post only if it
+      # names a CVE or matches a cyber keyword below; the rest never reach triage.
+      # A trailing * is a prefix (backdoor* matches backdoored); other terms match
+      # whole-word. Tune freely: the model triage stage still filters what slips by.
+      relevance_keywords:
+        - cyber          # whole-word: covers "cyber attack", "cyber incident", "cyber event"
+        - cyberattack*
+        - cybersecurity
+        - cybercrime
+        - cyberespionage
+        - backdoor*
+        - malware
+        - malicious
+        - ransom*         # ransom, ransomware
+        - vuln*           # vuln, vulns, vulnerable, vulnerability, vulnerabilities
+        - exploit*
+        - exfiltrat*
+        - breach*
+        - phish*
+        - hack*
+        - fraud*
+        - scam*
+        - leak*
+        - credential*
+        - compromis*
+        - infostealer*
+        - stealer*
+        - spyware
+        - intrusion*
+        - espionage
+        - threat actor*
+        - threat-actor*
+        - nation state*
+        - nation-state*
+        - data breach*
+        - data leak*
+        - zero-day*
+        - zero day*
+        - 0day*
+        - 0-day*
+        - remote code execution
+        - privilege escalation
+        - command and control
+        - extort*
+        - patch*
+        - mitm
+        - rce
+        - ddos*
+        - botnet*
+        # APT group names (APT1, APT28, APT29, APT41, ...): no word boundary between
+        # "apt" and a digit, so the bare word and each numeric prefix are listed.
+        - apt
+        - apt1*
+        - apt2*
+        - apt3*
+        - apt4*
 
   - id: dormann
     name: Will Dormann

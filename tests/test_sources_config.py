@@ -39,14 +39,20 @@ def test_research_and_researcher_sources_present():
         assert src["reliability"] == "B"
         assert src["options"]["fetch_full_text"] is True
 
-    # Mastodon researcher accounts: cve_only, reliability C (provisional).
+    # Mastodon researcher accounts, reliability C (provisional).
     for sid, url in (("beaumont", "https://cyberplace.social/@GossiTheDog.rss"),
                      ("dormann", "https://infosec.exchange/@wdormann.rss")):
         src = by_id.get(sid)
         assert src is not None, f"{sid} missing from config/sources.yaml"
         assert src["type"] == "rss" and src["url"] == url and src["enabled"] is True
         assert src["reliability"] == "C"
-        assert src["options"]["cve_only"] is True
+
+    # Beaumont posts freely off-topic, so it uses a cyber-keyword gate, not cve_only.
+    beaumont = by_id["beaumont"]["options"]
+    assert "cve_only" not in beaumont
+    assert isinstance(beaumont["relevance_keywords"], list) and beaumont["relevance_keywords"]
+    # Dormann still names CVEs in most posts, so it keeps cve_only.
+    assert by_id["dormann"]["options"]["cve_only"] is True
 
 
 def test_msrc_source_present():
