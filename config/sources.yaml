@@ -232,6 +232,7 @@ sources:
         - rce
         - ddos*
         - botnet*
+        - powershell*     # malicious PowerShell / living-off-the-land tooling
         # APT group names (APT1, APT28, APT29, APT41, ...): no word boundary between
         # "apt" and a digit, so the bare word and each numeric prefix are listed.
         - apt
