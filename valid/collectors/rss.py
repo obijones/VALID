@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import time
 from typing import Any
@@ -27,6 +28,39 @@ try:  # optional: better article text than the RSS summary
     import trafilatura
 except ImportError:  # pragma: no cover
     trafilatura = None
+
+# URLs are stripped before keyword matching so a link's host or path (for example
+# "infosec.exchange" in a quoted post, or "cyberplace.social" in a title) never
+# counts as topical. html_to_text leaves spaces inside Mastodon links
+# ("https:// infosec.exchange/..."), so the pattern tolerates a space after the
+# scheme and after "www.". The real text after the link still matches normally.
+_URL_RE = re.compile(r"https?://\s*(?:www\.\s*)?\S+", re.IGNORECASE)
+
+
+def _compile_keywords(words: list[str]) -> re.Pattern[str]:
+    """Build one case-insensitive regex from a keyword list. A word ending in '*'
+    matches as a prefix ('backdoor*' matches 'backdoored'); any other word matches
+    whole-word only ('apt' does not match 'laptop'). Phrases with spaces are
+    supported. Caller is responsible for a non-empty list."""
+    parts = []
+    for w in words:
+        w = w.strip()
+        if not w:
+            continue
+        if w.endswith("*"):
+            parts.append(rf"\b{re.escape(w[:-1])}")
+        else:
+            parts.append(rf"\b{re.escape(w)}\b")
+    return re.compile("|".join(parts), re.IGNORECASE)
+
+
+def _is_relevant(
+    pattern: re.Pattern[str], title: str, summary: str, full_text: str | None
+) -> bool:
+    """True if the post's real text (not a URL-derived fallback title) matches a
+    keyword. URLs are stripped first so link hosts do not count."""
+    hay = _URL_RE.sub(" ", f"{title}\n{summary}\n{full_text or ''}")
+    return pattern.search(hay) is not None
 
 
 def _fetch_full_text(
@@ -63,6 +97,13 @@ def collect_rss(
     # a vulnerability, this keeps the chatter out of the store entirely, so it
     # never reaches the paid triage stage or the non-CVE report.
     cve_only = bool(opts.get("cve_only", False))
+    # relevance_keywords: store an entry only if it names a CVE or its text matches
+    # one of these topical keywords. For a high-volume personal feed whose author
+    # posts freely about non-cyber topics (for example a researcher's Mastodon
+    # account), this keeps the off-topic chatter out of the store, and therefore out
+    # of the paid triage stage, while still admitting cyber posts that carry no CVE.
+    keyword_list = opts.get("relevance_keywords") or []
+    keyword_re = _compile_keywords(keyword_list) if keyword_list else None
     delay = float(defaults.get("polite_delay_seconds", 2))
 
     resp = get_with_retry(client, source["url"])
@@ -72,7 +113,7 @@ def collect_rss(
         raise ValueError(f"Could not parse feed {source['url']}: {feed.bozo_exception}")
 
     stats = {"seen": 0, "new": 0, "updated": 0, "duplicates": 0,
-             "with_cves": 0, "filtered_no_cve": 0}
+             "with_cves": 0, "filtered_no_cve": 0, "filtered_not_relevant": 0}
 
     def link_cves(article_id: int, title: str, summary: str, full_text: str | None) -> None:
         # A new or changed article that cleared dedup is real activity, whether or
@@ -117,10 +158,13 @@ def collect_rss(
 
         summary_raw = entry.get("summary") or entry.get("description")
         summary = html_to_text(summary_raw)
-        title = html_to_text(entry.get("title"))
+        feed_title = html_to_text(entry.get("title"))  # real title only, for relevance
+        title = feed_title
         if not title:
             # Title-less feeds (Mastodon items carry no <title>): use the start of
-            # the post text so item pages and the claim brief are not blank.
+            # the post text so item pages and the claim brief are not blank. This
+            # fallback (which can be the URL for a blank post) is NOT used for the
+            # relevance match, so a URL host never counts as topical.
             title = summary[:80].strip() or url
         published = entry.get("published") or entry.get("updated")
         published_iso = to_iso_utc(
@@ -169,8 +213,13 @@ def collect_rss(
 
         # New URL. A different URL carrying identical content is syndication: dedupe it.
         full_text, page_links = fetch_body(link)
-        if cve_only and not extract_cves(title, summary, full_text):
+        names_cve = bool(extract_cves(title, summary, full_text))
+        if cve_only and not names_cve:
             stats["filtered_no_cve"] += 1
+            continue
+        if keyword_re is not None and not names_cve and not _is_relevant(
+                keyword_re, feed_title, summary, full_text):
+            stats["filtered_not_relevant"] += 1
             continue
         body = full_text or summary
         digest = content_hash(f"{title}\n{body}")

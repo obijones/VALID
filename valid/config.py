@@ -69,6 +69,18 @@ def validate_sources(data: dict[str, Any]) -> None:
                 f"Source '{src['id']}' has unknown type '{src['type']}'. "
                 f"Known types: {sorted(VALID_SOURCE_TYPES)}"
             )
+        opts = src.get("options") or {}
+        kw = opts.get("relevance_keywords")
+        if kw is not None:
+            if opts.get("cve_only"):
+                raise ConfigError(
+                    f"Source '{src['id']}' sets both cve_only and relevance_keywords; "
+                    "use one (relevance_keywords admits cyber posts without a CVE)")
+            if not isinstance(kw, list) or not kw or not all(
+                    isinstance(k, str) and k.strip() for k in kw):
+                raise ConfigError(
+                    f"Source '{src['id']}' relevance_keywords must be a non-empty list "
+                    "of non-empty strings")
 
 
 _TIER_CONDITION_KEYS = {"kev_listed", "min_criticality", "min_effect", "min_total"}
