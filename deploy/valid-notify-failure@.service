@@ -9,8 +9,10 @@ Description=VALID failure notifier for %I
 Type=oneshot
 User=aggie
 Group=aggie
-# %I is the instance with systemd escaping undone, i.e. the real unit name
-# (e.g. "valid-run.service"), which the script records and broadcasts.
-ExecStart=/home/aggie/projects/VALID/deploy/valid-notify-failure %I
+# %i is the literal instance string, i.e. the failed unit name
+# (e.g. "valid-run.service"). Do NOT use %I here: it undoes systemd escaping and
+# turns the '-' in "valid-run" into '/', mangling the name to "valid/run.service"
+# and producing a journalctl command that does not resolve.
+ExecStart=/home/aggie/projects/VALID/deploy/valid-notify-failure %i
 
 # No [Install]: this unit is started on demand by OnFailure=, never enabled.
