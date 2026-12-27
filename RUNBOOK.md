@@ -64,9 +64,9 @@ another host; re-encrypt there if you ever move the install.
 
 ```bash
 cd /home/aggie/projects/VALID
-chmod +x deploy/valid-run
+chmod +x deploy/valid-run deploy/valid-notify-failure
 sudo cp deploy/valid-run.service deploy/valid-run.timer deploy/valid-dashboard.service \
-  /etc/systemd/system/
+  deploy/valid-notify-failure@.service /etc/systemd/system/
 sudo systemctl daemon-reload
 ```
 
@@ -135,8 +135,11 @@ overrides.
   the last lines). The dashboard: `journalctl -u valid-dashboard.service`.
 - **See the last and next run:** `systemctl list-timers valid-run.timer`.
 - **A failed run** (for example one source timed out) marks the unit failed and
-  exits nonzero, but nobody is paged. Check with `systemctl --failed` and the
-  journal. A follow-up could add an `OnFailure=` notifier.
+  exits nonzero. `OnFailure=valid-notify-failure@.service` then records the
+  failure to `/home/aggie/valid-failures.log`, raises an error-priority journal
+  entry (`journalctl -t valid-notify -p err`), and broadcasts to any logged-in
+  terminals via `wall`. Email alerts are off, so this local notice is the only
+  signal; also check `systemctl --failed` and the journal.
 - **Run by hand** (after longer downtime, widen the window):
   `sudo systemctl start valid-run.service` runs the default 24 hours; for a
   larger catch-up, run it directly:
