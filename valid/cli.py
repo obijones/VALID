@@ -102,6 +102,20 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _run_trigger() -> str:
+    """How this run was started, for the pipeline_runs.trigger column. systemd
+    passes TRIGGER_UNIT naming the unit that activated the service: valid-run.timer
+    for a scheduled run, or valid-ondemand.path for the dashboard's on-demand
+    button. A direct `systemctl start` or a shell invocation has no triggering
+    unit and is "manual"."""
+    unit = os.environ.get("TRIGGER_UNIT", "")
+    if unit.endswith(".path"):
+        return "ondemand"
+    if unit.endswith(".timer"):
+        return "timer"
+    return "manual"
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(
@@ -141,14 +155,14 @@ def main(argv: list[str] | None = None) -> int:
     exit_code = 0
 
     # Record stage boundaries for the dashboard's Today tab, but only for `run`
-    # (the daily pipeline). Standalone stage commands use a no-op tracker. systemd
-    # sets INVOCATION_ID, so the timer run is tagged "timer" and a hand-run one
-    # "manual". Starting the run record is itself best-effort: if it fails, fall
-    # back to no tracking rather than lose the pipeline.
+    # (the daily pipeline). Standalone stage commands use a no-op tracker. The
+    # trigger (timer, ondemand, or manual) comes from systemd's TRIGGER_UNIT; see
+    # _run_trigger. Starting the run record is itself best-effort: if it fails,
+    # fall back to no tracking rather than lose the pipeline.
     run_id: int | None = None
     tracker: PipelineTracker | NullTracker = NullTracker()
     if args.command == "run":
-        trigger = "timer" if os.environ.get("INVOCATION_ID") else "manual"
+        trigger = _run_trigger()
         try:
             run_id = db.start_run(conn, trigger=trigger)
             tracker = PipelineTracker(conn, run_id)

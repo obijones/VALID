@@ -164,7 +164,7 @@ def _stub_pipeline(monkeypatch, *, claims_raises=False):
 def test_run_records_all_stages_in_order(tmp_path, monkeypatch):
     from valid.cli import main
     _stub_pipeline(monkeypatch)
-    monkeypatch.delenv("INVOCATION_ID", raising=False)  # CI runs under systemd
+    monkeypatch.delenv("TRIGGER_UNIT", raising=False)  # no triggering unit: a manual run
     dbp = tmp_path / "valid.db"
     rc = main(["--db", str(dbp), "--config-dir", CONFIG, "run",
                "--out", str(tmp_path / "reports")])
@@ -173,21 +173,28 @@ def test_run_records_all_stages_in_order(tmp_path, monkeypatch):
     runs = conn.execute("SELECT * FROM pipeline_runs").fetchall()
     assert len(runs) == 1 and runs[0]["status"] == "success"
     assert runs[0]["finished_at"] is not None and runs[0]["pid"] > 0
-    assert runs[0]["trigger"] == "manual"  # no INVOCATION_ID in the test env
+    assert runs[0]["trigger"] == "manual"  # no TRIGGER_UNIT in the test env
     stages = conn.execute("SELECT * FROM pipeline_stages ORDER BY id").fetchall()
     assert [s["stage"] for s in stages] == _STAGE_ORDER
     assert all(s["finished_at"] is not None for s in stages)
     conn.close()
 
 
-def test_run_timer_trigger_from_invocation_id(tmp_path, monkeypatch):
+@pytest.mark.parametrize("unit,expected", [
+    ("valid-run.timer", "timer"),
+    ("valid-ondemand.path", "ondemand"),
+])
+def test_run_trigger_from_trigger_unit(tmp_path, monkeypatch, unit, expected):
+    """systemd names the activating unit in TRIGGER_UNIT, so a scheduled run and
+    the dashboard's on-demand run are recorded distinctly through the real run
+    path (not just the unit-tested helper)."""
     from valid.cli import main
     _stub_pipeline(monkeypatch)
-    monkeypatch.setenv("INVOCATION_ID", "deadbeef")  # systemd sets this
+    monkeypatch.setenv("TRIGGER_UNIT", unit)
     dbp = tmp_path / "valid.db"
     main(["--db", str(dbp), "--config-dir", CONFIG, "run", "--out", str(tmp_path / "r")])
     conn = db.connect(str(dbp))
-    assert conn.execute("SELECT trigger FROM pipeline_runs").fetchone()["trigger"] == "timer"
+    assert conn.execute("SELECT trigger FROM pipeline_runs").fetchone()["trigger"] == expected
     conn.close()
 
 

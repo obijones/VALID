@@ -41,6 +41,7 @@ from ..report import (
     sort_assessments,
 )
 from .health import Thresholds, classify_source, parse_ts
+from .ondemand import read_request_mtime, request_state, write_request
 from .today import active_stage, build_today_view, run_is_alive, run_state, RUN_LABELS
 from .view import eei_display, humanize_hours, humanize_ts, safe_href
 
@@ -94,12 +95,18 @@ def create_app(
     except ConfigError:
         item_rubrics = None  # non-CVE category validation falls back to non-empty
 
-    def _guard_write(request: Request) -> None:
+    def _guard_request(request: Request) -> None:
+        """Cross-site guard shared by every state-changing POST: require the
+        HX-Request header (a cross-origin form cannot set it and no preflight is
+        allowed for it) and a loopback Host (to block DNS rebinding)."""
         if request.headers.get("hx-request") != "true":
-            raise HTTPException(status_code=403, detail="write requires the dashboard UI")
+            raise HTTPException(status_code=403, detail="action requires the dashboard UI")
         host = (request.headers.get("host") or "").rsplit(":", 1)[0]
         if host not in _LOOPBACK:
-            raise HTTPException(status_code=403, detail="writes are loopback-only")
+            raise HTTPException(status_code=403, detail="actions are loopback-only")
+
+    def _guard_write(request: Request) -> None:
+        _guard_request(request)
         if not _actions_enabled(db_path):
             raise HTTPException(
                 status_code=409,
@@ -311,7 +318,8 @@ def create_app(
             if not db.has_table(conn, "pipeline_runs"):
                 return {"instrumented": False, "has_run": False, "running": False,
                         "run": None, "stages": [], "earlier_runs": [],
-                        "no_run_today": False, "last_run": None}
+                        "no_run_today": False, "last_run": None,
+                        "requested": False, "requested_stale": False, "blocked": False}
             runs_today = db.runs_since(conn, midnight)
             latest = db.latest_run(conn)
             chosen = earlier = last_run = None
@@ -343,8 +351,13 @@ def create_app(
                 view["earlier_runs"] = [_run_summary(r, now) for r in (earlier or [])]
                 view["no_run_today"] = False
                 view["last_run"] = None
+            # An on-demand request is pending until a run started after it appears.
+            latest_started = parse_ts(latest["started_at"]) if latest else None
+            view.update(request_state(
+                read_request_mtime(db_path), latest_started, now))
         finally:
             conn.close()
+        view.setdefault("blocked", False)
         view["instrumented"] = True
         return view
 
@@ -389,16 +402,52 @@ def create_app(
         return templates.TemplateResponse(
             request=request, name="today.html", context=_today_context())
 
+    def _keep_polling(view: dict[str, Any]) -> bool:
+        """Poll while a run is in flight, or while an on-demand request is pending
+        and has not yet gone stale (so the click does not look dead before the run
+        row appears)."""
+        return bool(view["running"]
+                    or (view.get("requested") and not view.get("requested_stale")))
+
     @app.get("/today/status", response_class=HTMLResponse)
     def today_status(request: Request) -> Any:
         view = _today_run_view()
         resp = templates.TemplateResponse(
             request=request, name="_today_status.html", context=view)
-        if not view["running"]:
-            # A poll that finds the run no longer active triggers one full reload so
-            # the item lists refresh; a steady page then renders without polling.
+        if not _keep_polling(view):
+            # A poll that finds no run active and no pending request triggers one
+            # full reload so the item lists refresh; a steady page then renders
+            # without polling.
             resp.headers["HX-Refresh"] = "true"
         return resp
+
+    def _run_active() -> bool:
+        """True when a pipeline run is in flight right now (started, not finished,
+        and its recorded process is alive). An interrupted run (its process gone)
+        is not active, so a crash never disables the button."""
+        conn = _ro_connect(db_path)
+        try:
+            if not db.has_table(conn, "pipeline_runs"):
+                return False
+            latest = db.latest_run(conn)
+        finally:
+            conn.close()
+        return bool(latest and not latest["finished_at"]
+                    and run_is_alive(latest["pid"]) is True)
+
+    @app.post("/run", response_class=HTMLResponse)
+    def run_now(request: Request) -> Any:
+        _guard_request(request)
+        # systemd serializes one valid-run.service, so a request during a run is
+        # ignored (coalesced), not queued: refusing here gives honest feedback and
+        # avoids a request file write that would do nothing.
+        blocked = _run_active()
+        if not blocked:
+            write_request(db_path)
+        view = _today_run_view()
+        view["blocked"] = blocked
+        return templates.TemplateResponse(
+            request=request, name="_today_status.html", context=view)
 
     @app.get("/sources", response_class=HTMLResponse)
     def sources(request: Request) -> Any:
