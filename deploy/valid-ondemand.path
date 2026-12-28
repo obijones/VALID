@@ -1,0 +1,20 @@
+[Unit]
+Description=Start a VALID run when the dashboard requests one on demand
+Documentation=file:///home/aggie/projects/VALID/RUNBOOK.md
+
+[Path]
+# The dashboard (read-only, unprivileged) writes this file to request an
+# immediate run; this privileged path unit does the actual start, so the
+# dashboard never needs sudo or polkit. PathChanged fires on any change to the
+# file: a write, but also touch/chmod and DELETION. So a file left in place does
+# not loop (no change, no trigger), but removing or touching it starts a run;
+# leave it alone. The started unit is the SAME oneshot the timer uses
+# (valid-run.service), so systemd serializes them: a request made while a run is
+# active is ignored (not queued), not a second pipeline. The watched path must
+# match the dashboard's --db directory (deploy/valid-dashboard.service uses the
+# production data dir below).
+PathChanged=/home/aggie/projects/VALID/data/ondemand.request
+Unit=valid-run.service
+
+[Install]
+WantedBy=paths.target

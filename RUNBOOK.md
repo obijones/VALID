@@ -74,7 +74,7 @@ another host; re-encrypt there if you ever move the install.
 cd /home/aggie/projects/VALID
 chmod +x deploy/valid-run deploy/valid-notify-failure
 sudo cp deploy/valid-run.service deploy/valid-run.timer deploy/valid-dashboard.service \
-  deploy/valid-notify-failure@.service /etc/systemd/system/
+  deploy/valid-notify-failure@.service deploy/valid-ondemand.path /etc/systemd/system/
 sudo systemctl daemon-reload
 ```
 
@@ -109,12 +109,14 @@ journalctl -u valid-run.service -n 40 --no-pager
 # "no API credential set": if they do, the anthropic_key credential did not
 # decrypt (re-check step 2 and the LoadCredentialEncrypted line).
 
-# Then enable the run timer (five times a day) and the dashboard:
+# Then enable the run timer (five times a day), the on-demand path watcher, and
+# the dashboard:
 sudo systemctl enable --now valid-run.timer
+sudo systemctl enable --now valid-ondemand.path
 sudo systemctl enable --now valid-dashboard.service
 
 systemctl list-timers valid-run.timer
-systemctl status valid-dashboard.service
+systemctl status valid-ondemand.path valid-dashboard.service
 ```
 
 Confirm the next fire time and, if the host is on UTC, set its zone first:
@@ -135,7 +137,30 @@ ssh -L 8000:127.0.0.1:8000 aggie@<this-server>
 ```
 
 Keep this host dedicated: any local user who can reach port 8000 can POST
-overrides.
+overrides, and (see below) start a run.
+
+## On-demand runs from the dashboard
+
+The Today tab has a "Run scan now" button for when something comes up between the
+scheduled runs. The dashboard is read-only and unprivileged, so it does not start
+the service itself: the button writes a small request file
+(`data/ondemand.request`) and the `valid-ondemand.path` unit watches that file and
+starts the same `valid-run.service` the timer uses. Because it is the same
+service, systemd serializes it: a request made while a run is in progress is
+ignored (systemd coalesces it), not queued, so if the active run has already
+finished collecting it will not pick up whatever prompted the click. The button
+refuses while a run is active and says to run again once it ends. The Today panel
+shows "Scan requested" until the run appears, then the live stage progress; if
+nothing picks the request up within a minute it shows "Scan did not start".
+
+Leave `data/ondemand.request` alone: the path unit fires on any change to it,
+including touch and deletion, so removing or touching that file starts a run.
+
+On-demand runs are recorded with trigger `ondemand` (scheduled runs are `timer`),
+so the Today panel and history distinguish them. The per-run caps and the $100
+cycle budget guard still apply. Note: once `valid-ondemand.path` is enabled, any
+process running as `aggie` that can write that file can start a run, so keeping
+the host dedicated matters here too.
 
 ## Day to day
 
@@ -200,4 +225,14 @@ git pull
 .venv/bin/pip install -e ".[web]"
 sudo systemctl start valid-run.service      # applies migrations
 sudo systemctl restart valid-dashboard.service
+```
+
+A `git pull` does not install unit files. When anything under `deploy/` changed
+(the timer schedule, a new unit like `valid-ondemand.path`), recopy it and reload
+before the above, and enable any new unit:
+
+```bash
+sudo cp deploy/valid-run.timer deploy/valid-ondemand.path /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now valid-ondemand.path   # only if newly added
 ```
