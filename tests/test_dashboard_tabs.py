@@ -68,3 +68,13 @@ def test_nav_present_on_index(empty_db):
     assert r.status_code == 200
     for href in ("/today", "/sources", "/past", "/stats", "/"):
         assert f'href="{href}"' in r.text
+
+
+def test_nav_order(empty_db):
+    """The menu bar reads VALID, Sources, Today, Past days, Stats, Review, left to
+    right. Using the anchor-close markers (>Label<) avoids matching the page title.
+    """
+    text = _client(empty_db).get("/").text
+    labels = ["VALID", "Sources", "Today", "Past days", "Stats", "Review"]
+    positions = [text.index(f">{label}<") for label in labels]
+    assert positions == sorted(positions), dict(zip(labels, positions))
