@@ -1,13 +1,16 @@
 # VALID operations runbook
 
-How the daily pipeline runs on this server and how the analyst reaches the
+How the pipeline runs on this server and how the analyst reaches the
 dashboard. Install path is `/home/aggie/projects/VALID`, running as user `aggie`.
 
 Two systemd units do the work:
 
-- `valid-run.service` + `valid-run.timer`: run the whole pipeline once a day
-  (`valid run`: collect, enrich, score, follow, claims, triage, cluster, EEI,
-  report, and the email alert if enabled).
+- `valid-run.service` + `valid-run.timer`: run the whole pipeline five times a
+  day (08:00, 10:00, 12:00, 14:00, 16:00 local), so new items surface within
+  about two hours during the day (`valid run`: collect, enrich, score, follow,
+  claims, triage, cluster, EEI, report, and the email alert if enabled). Each
+  run uses `--days 1`, so every report is a rolling 24h view, not a two-hour
+  slice.
 - `valid-dashboard.service`: serve the read-only analyst dashboard, bound to
   localhost.
 
@@ -16,8 +19,13 @@ The unit files, the credential wrapper, and a non-secret config example are in
 
 ## What it costs
 
-A normal daily run with the model stages on costs roughly $0.05 to $0.20 (a few
-new CVEs: claims plus a handful of EEI briefings). The budget guard in
+Spend tracks new articles and CVEs, not the number of runs: a run with little
+new content is nearly free (extraction re-pays only on changed content, EEI
+skips an unchanged brief, scoring is score-once). A 2026-12-28 estimate, from
+only two atypical production days (a cutover backlog and a holiday), put a full
+day across the five runs at roughly $0.20 to $0.60 on a normal day and $1 to $3
+on a heavy news day; a normal week of usage data would firm this up. The
+budget guard in
 `config/llm.yaml` caps spend at $100 per cycle (resets about the 23rd) and
 degrades gracefully near the cap (pauses bulk model work, status `budget`)
 rather than failing the run. The first scheduled run after the research-blog
@@ -54,7 +62,7 @@ sudo systemd-creds encrypt --name=smtp_password - /etc/valid/creds/smtp_password
 
 If you create `nvd_key` or `smtp_password`, uncomment their
 `LoadCredentialEncrypted=` lines in `deploy/valid-run.service` before installing
-it. `anthropic_key` is required; without it the model stages skip and the daily
+it. `anthropic_key` is required; without it the model stages skip and each
 brief loses claims, triage, and the EEI briefings.
 
 Note: these credentials are bound to this machine. They cannot be copied to
@@ -101,7 +109,7 @@ journalctl -u valid-run.service -n 40 --no-pager
 # "no API credential set": if they do, the anthropic_key credential did not
 # decrypt (re-check step 2 and the LoadCredentialEncrypted line).
 
-# Then enable the daily timer and the dashboard:
+# Then enable the run timer (five times a day) and the dashboard:
 sudo systemctl enable --now valid-run.timer
 sudo systemctl enable --now valid-dashboard.service
 
@@ -112,7 +120,7 @@ systemctl status valid-dashboard.service
 Confirm the next fire time and, if the host is on UTC, set its zone first:
 
 ```bash
-systemd-analyze calendar '*-*-* 08:00:00'
+systemd-analyze calendar '*-*-* 08,10,12,14,16:00:00' --iterations=6
 sudo timedatectl set-timezone America/New_York   # example
 ```
 

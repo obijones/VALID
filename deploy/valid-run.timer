@@ -1,14 +1,24 @@
 [Unit]
-Description=Run the VALID daily pipeline each morning
+Description=Run the VALID pipeline five times a day (08,10,12,14,16)
 Documentation=file:///home/aggie/projects/VALID/RUNBOOK.md
 
 [Timer]
-# Daily at 08:00 in the server's local time zone. Confirm the next fire with
-#   systemd-analyze calendar '*-*-* 08:00:00'
+# Five runs a day in the server's local time zone: 08:00, 10:00, 12:00, 14:00
+# and 16:00. This surfaces new articles and CVEs within about two hours during
+# the day instead of once each morning; the overnight gap (16:00 to 08:00) is
+# intentional. Each run still uses --days 1 (see deploy/valid-run), so every
+# report remains a rolling 24h view, not a two-hour slice. The overlapping
+# lookback is deduplicated by the pipeline's state-based selection, so only new
+# or changed evidence is reprocessed (an EEI can be rewritten when its CVE gains
+# new evidence during the day). Confirm the next fires with
+#   systemd-analyze calendar '*-*-* 08,10,12,14,16:00:00' --iterations=6
 # and set the host zone with `timedatectl set-timezone <Zone>` if it is UTC.
-OnCalendar=*-*-* 08:00:00
+OnCalendar=*-*-* 08,10,12,14,16:00:00
 # Catch up one missed run after downtime (keeps --days 1: collection stamps each
 # new CVE at collection time, so the catch-up run still covers what it collects).
+# Note: if a slot time has passed since the last run (including right after a
+# daemon-reload that adds new slots), the catch-up run starts immediately and
+# spends credit.
 Persistent=true
 RandomizedDelaySec=300
 
