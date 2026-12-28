@@ -872,6 +872,64 @@ def _change(a: dict[str, Any]) -> str:
     return f"{diff:+d}" if diff else "no change"
 
 
+def group_by_title(assessments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Fold CVE assessments that share a tier and a (non-empty) title into one
+    group, so a family of same-titled CVEs (e.g. several Vim advisories that all
+    condense to the product boilerplate) renders as a single 'multiple' row
+    instead of a wall of look-alike lines.
+
+    Each group keeps its position at the first (highest-priority) member seen, and
+    later members with the same key fold in even when other CVEs sit between them,
+    so this does not assume the input is sorted. Within a group, members are
+    ordered by total, descending. The grouping is purely presentational: every CVE
+    keeps its own score and its own drill-in, so scoring and tiering are untouched.
+
+    Returns a list of group dicts with the fields both the report and the dashboard
+    templates render, so the two surfaces cannot drift apart:
+      members      the assessments in the group (length 1 = an ordinary row)
+      merged       True when the group holds more than one CVE
+      tier, title  shared across the group
+      total_min/max, total_label  ("35", or "32 to 35" for a range)
+      flags        summed flag count across members
+      change_label distinct Change values, joined (report only)
+    """
+    order: list[dict[str, Any]] = []
+    by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    for a in assessments:
+        title = ((a.get("facts") or {}).get("title") or "").strip()
+        key = (a.get("tier", ""), title)
+        if title and key in by_key:
+            by_key[key]["members"].append(a)
+            continue
+        group: dict[str, Any] = {"members": [a]}
+        if title:
+            by_key[key] = group
+        order.append(group)
+
+    out: list[dict[str, Any]] = []
+    for group in order:
+        members = sorted(group["members"], key=lambda m: m.get("total", 0), reverse=True)
+        totals = [m.get("total", 0) for m in members]
+        lo, hi = min(totals), max(totals)
+        changes: list[str] = []
+        for m in members:
+            ch = _change(m)
+            if ch not in changes:
+                changes.append(ch)
+        out.append({
+            "members": members,
+            "merged": len(members) > 1,
+            "tier": members[0].get("tier", ""),
+            "title": (members[0].get("facts") or {}).get("title", ""),
+            "total_min": lo,
+            "total_max": hi,
+            "total_label": str(lo) if lo == hi else f"{lo} to {hi}",
+            "flags": sum(len(m.get("flags") or []) for m in members),
+            "change_label": ", ".join(changes),
+        })
+    return out
+
+
 def attach_eei(conn: sqlite3.Connection, assessments: list[dict[str, Any]], max_chars: int) -> None:
     """Attach each CVE's stored EEI narrative, read at report time. The brief is
     rebuilt from the current facts, CARVER result and claims, so a narrative is
@@ -1141,11 +1199,26 @@ def render_index(
             "| Tier | CVE | Title | Total | C / A / R / V / E / R | Change | Flags |",
             "|---|---|---|---|---|---|---|",
         ]
-        for a in assessments:
-            lines.append(
-                f"| {a['tier']} | [{a['cve_id']}](items/{a['cve_id']}.md) | {_cell(a['facts']['title'])} | "
-                f"{a['total']} | {_score_line(a)} | {_change(a)} | {len(a['flags'])} |"
-            )
+        for g in group_by_title(assessments):
+            if not g["merged"]:
+                a = g["members"][0]
+                lines.append(
+                    f"| {a['tier']} | [{a['cve_id']}](items/{a['cve_id']}.md) | {_cell(a['facts']['title'])} | "
+                    f"{a['total']} | {_score_line(a)} | {_change(a)} | {len(a['flags'])} |"
+                )
+            else:
+                # Raw HTML is disabled when index.md is rendered to the dashboard,
+                # so the merged cell uses plain markdown links (not a <details>
+                # disclosure like the two dashboard tables), each CVE kept with its
+                # own drill-in link and score.
+                links = ", ".join(
+                    f"[{m['cve_id']}](items/{m['cve_id']}.md) ({m['total']})"
+                    for m in g["members"]
+                )
+                lines.append(
+                    f"| {g['tier']} | multiple: {links} | {_cell(g['title'])} | "
+                    f"{g['total_label']} | varies | {_cell(g['change_label'])} | {g['flags']} |"
+                )
     else:
         lines.append("No CVE items in the collection window.")
     lines.append("")

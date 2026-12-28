@@ -35,6 +35,7 @@ from ..report import (
     _non_cve_ordered,
     assemble_day,
     build_non_cve_items,
+    group_by_title,
     load_one_cve,
     non_cve_item_json,
     sort_assessments,
@@ -132,10 +133,12 @@ def create_app(
                 category_names(it["type"], item_rubrics, cfg.criticality)
                 if item_rubrics else [])
             cards.append(card)
+        items = sort_assessments(assessments, cfg.rubric)
         return {
             "active": "review",
             "days": days,
-            "items": sort_assessments(assessments, cfg.rubric),
+            "items": items,
+            "cve_groups": group_by_title(items),
             "non_cve": cards,
             "card_ids": [c["card_id"] for c in cards if c["card_id"]],
             "noncve_overrides": noncve_overrides,
@@ -377,7 +380,8 @@ def create_app(
                 non_cve.append({"title": title, "type": it["type"],
                                 "category": it.get("category"), "card_id": it["card_id"]})
         ctx = dict(view)
-        ctx.update({"active": "today", "cves": cves, "non_cve": non_cve})
+        ctx.update({"active": "today", "cves": cves,
+                    "cve_groups": group_by_title(cves), "non_cve": non_cve})
         return ctx
 
     @app.get("/today", response_class=HTMLResponse)

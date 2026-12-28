@@ -129,6 +129,30 @@ def test_index_days_zero_includes_dormant(seeded):
     assert OLD in r.text
 
 
+def test_board_merges_same_title_cves_into_multiple_row(tmp_path):
+    """Same-title, same-tier CVEs collapse into one expandable 'multiple' row on
+    the Review board, keeping every CVE's link and score; a distinct CVE does not."""
+    path = str(tmp_path / "v.db")
+    conn = db.connect(path)
+    _seed_cve(conn, "CVE-2026-0001", tier="Routine", total=35,
+              facts={"title": "Vim is a text editor"})
+    _seed_cve(conn, "CVE-2026-0002", tier="Routine", total=32,
+              facts={"title": "Vim is a text editor"})
+    _seed_cve(conn, "CVE-2026-0003", tier="Act now", total=50,
+              facts={"title": "A unique flaw"})
+    conn.close()
+    r = _client(path, default_days=0).get("/")
+    assert r.status_code == 200
+    assert "<summary>multiple</summary>" in r.text
+    assert 'href="/cve/CVE-2026-0001"' in r.text
+    assert 'href="/cve/CVE-2026-0002"' in r.text
+    assert "32 to 35 / 60" in r.text                  # range label
+    assert 'href="/cve/CVE-2026-0003"' in r.text      # distinct CVE, ordinary row
+    assert "Scored CVEs (3)" in r.text                # counts CVEs, not rows
+    for cve in ("CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0003"):
+        assert r.text.count(f'href="/cve/{cve}"') == 1
+
+
 def test_default_days_from_cli_flag_applies_without_query_string(seeded):
     # `python -m valid dashboard --days 0` must widen the default window, not just
     # accept the flag: the dormant CVE shows with no ?days in the URL.

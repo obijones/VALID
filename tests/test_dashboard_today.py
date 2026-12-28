@@ -269,6 +269,36 @@ def test_today_item_lists_scoped_to_local_day(tmp_path):
     assert f'id="card-article:{aid}"' in board.text
 
 
+def test_today_merges_same_title_cves_into_multiple_row(tmp_path):
+    """Same-title, same-tier CVEs scored today collapse into one expandable
+    'multiple' row that keeps every CVE's link and score; a distinct CVE does not."""
+    path = str(tmp_path / "v.db")
+    conn = db.connect(path)
+    _, midnight = _mid()
+    ts = (midnight + timedelta(hours=1)).isoformat()
+    rows = [("CVE-2026-30001", 35, "Routine", "Vim is a text editor"),
+            ("CVE-2026-30002", 32, "Routine", "Vim is a text editor"),
+            ("CVE-2026-30003", 50, "Act now", "A unique flaw")]
+    for cve, total, tier, title in rows:
+        conn.execute(
+            "INSERT INTO assessments (cve_id, scored_at, total, tier, data_json) VALUES (?,?,?,?,?)",
+            (cve, ts, total, tier,
+             json.dumps({"cve_id": cve, "tier": tier, "total": total,
+                         "max_total": 60, "facts": {"title": title}})))
+    conn.commit(); conn.close()
+    r = _client(path).get("/today")
+    assert r.status_code == 200
+    assert "<summary>multiple</summary>" in r.text
+    assert 'href="/cve/CVE-2026-30001"' in r.text
+    assert 'href="/cve/CVE-2026-30002"' in r.text
+    assert "32 to 35 / 60" in r.text                    # range label
+    assert 'href="/cve/CVE-2026-30003"' in r.text       # distinct CVE, ordinary row
+    assert "CVEs scored today (3)" in r.text            # counts CVEs, not rows
+    # each CVE is reachable exactly once
+    for cve in ("CVE-2026-30001", "CVE-2026-30002", "CVE-2026-30003"):
+        assert r.text.count(f'href="/cve/{cve}"') == 1
+
+
 def test_noncve_not_relevant_override_drops_from_today(tmp_path):
     """An item the analyst marked not relevant must not appear on Today."""
     path = str(tmp_path / "v.db")
