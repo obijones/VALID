@@ -28,7 +28,7 @@ from .cluster import assign_non_cve_items
 from .collectors import failed_sources, run_collectors
 from .config import ConfigError, load_config
 from .follow import follow_stage
-from .instrument import NullTracker, PipelineTracker
+from .instrument import COLLECT_NEW_CVES_KEY, NullTracker, PipelineTracker
 from .http import make_client
 from .pipeline import (
     dumps, item_ids, rescore_for_kev_changes, rescore_for_msrc_changes,
@@ -171,13 +171,23 @@ def main(argv: list[str] | None = None) -> int:
 
     with make_client(cfg.defaults) as client:
         if args.command in ("collect", "run"):
+            collect_started = db.utcnow()
             tracker.begin("collect")
             res = run_collectors(
                 cfg.enabled_sources(getattr(args, "source", None)), conn, client,
                 cfg.defaults, run_id=run_id)
             print("Collect:", dumps(res))
             failed = failed_sources(res)
-            tracker.counts(planned=len(res), done=len(res) - len(failed), stats=res)
+            stats = res
+            try:
+                # Freeze the distinct-CVE tally for this run now. A later revision
+                # resets an article's fetched_at, so a read-time window join would
+                # move its CVEs into the revision run and rewrite this run's history.
+                stats = {**res, COLLECT_NEW_CVES_KEY: db.distinct_article_cves_in_window(
+                    conn, collect_started, db.utcnow())}
+            except Exception as exc:  # noqa: BLE001 - a metric must never break collection
+                logging.getLogger("valid.cli").warning("new-CVE tally skipped: %s", exc)
+            tracker.counts(planned=len(res), done=len(res) - len(failed), stats=stats)
             if failed:
                 print(f"Source(s) failed: {', '.join(failed)}", file=sys.stderr)
                 exit_code = 1

@@ -33,6 +33,18 @@ def humanize_ts(ts: datetime | None, now: datetime) -> str | None:
     return f"{humanize_hours(delta)} ago"
 
 
+TRIGGER_LABELS = {"timer": "timer", "ondemand": "on-demand", "manual": "manual"}
+
+
+def trigger_label(trigger: str | None) -> str:
+    """Display label for a run's trigger. The pipeline stores 'ondemand'; the UI
+    shows 'on-demand'. An empty trigger renders blank; an unknown value passes
+    through unchanged so a new trigger is never hidden."""
+    if not trigger:
+        return ""
+    return TRIGGER_LABELS.get(trigger, trigger)
+
+
 def safe_href(url: Any) -> str | None:
     """The URL if it is safe to use as an href (an http or https scheme), else
     None so the caller renders it as plain text. Source and claim URLs come from

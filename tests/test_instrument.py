@@ -12,7 +12,7 @@ import pytest
 
 from valid import db
 from valid.collectors import run_collectors
-from valid.instrument import NullTracker, PipelineTracker
+from valid.instrument import COLLECT_NEW_CVES_KEY, NullTracker, PipelineTracker
 
 from .conftest import ROOT
 
@@ -195,6 +195,50 @@ def test_run_trigger_from_trigger_unit(tmp_path, monkeypatch, unit, expected):
     main(["--db", str(dbp), "--config-dir", CONFIG, "run", "--out", str(tmp_path / "r")])
     conn = db.connect(str(dbp))
     assert conn.execute("SELECT trigger FROM pipeline_runs").fetchone()["trigger"] == expected
+    conn.close()
+
+
+def test_run_freezes_new_article_cve_count_excluding_revisions(tmp_path, monkeypatch):
+    """The collect stage freezes a count of distinct CVEs on articles FIRST collected
+    this run (the Stats tab reads it). An article revised this run was first seen
+    earlier, so it is excluded; and a later revision never changes the stored count.
+    Drives the real main() run path with a collect stub that inserts and revises."""
+    import valid.cli as cli
+    from valid.cli import main
+    _stub_pipeline(monkeypatch)
+    dbp = tmp_path / "valid.db"
+    # Pre-seed an older article (first collected well before this run) with its CVEs.
+    pre = db.connect(str(dbp))
+    old = db.insert_article(pre, source_id="thehackernews", url="old", title="old",
+                            content_hash="h-old", fetched_at="2020-01-01T00:00:00+00:00",
+                            kind="feed")
+    db.set_article_cves(pre, old, ["CVE-2020-1111", "CVE-2020-2222"])
+    pre.commit(); pre.close()
+
+    def _collect_stub(sources, conn, client, defaults, run_id=None):
+        new = db.insert_article(conn, source_id="thehackernews", url="new", title="new",
+                                content_hash="h-new", kind="feed")  # first seen this run
+        db.set_article_cves(conn, new, ["CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0003"])
+        changed = conn.execute("SELECT * FROM articles WHERE url='old'").fetchone()
+        db.revise_article(conn, changed, title="old v2", content_hash="h-old2")
+        return {"thehackernews": {"new": 1, "updated": 1}}
+    monkeypatch.setattr(cli, "run_collectors", _collect_stub)
+
+    rc = main(["--db", str(dbp), "--config-dir", CONFIG, "run", "--out", str(tmp_path / "r")])
+    assert rc == 0
+
+    conn = db.connect(str(dbp))
+    frozen = json.loads(conn.execute(
+        "SELECT stats_json FROM pipeline_stages WHERE stage='collect'").fetchone()["stats_json"])
+    assert frozen[COLLECT_NEW_CVES_KEY] == 3   # only the new article; revised one excluded
+
+    # A later revision of the new article must not change the already-frozen count.
+    again = conn.execute("SELECT * FROM articles WHERE url='new'").fetchone()
+    db.revise_article(conn, again, title="new v2", content_hash="h-new2")
+    conn.commit()
+    after = json.loads(conn.execute(
+        "SELECT stats_json FROM pipeline_stages WHERE stage='collect'").fetchone()["stats_json"])
+    assert after[COLLECT_NEW_CVES_KEY] == 3
     conn.close()
 
 

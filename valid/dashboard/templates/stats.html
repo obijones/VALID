@@ -2,6 +2,44 @@
 {% block title %}Stats - VALID{% endblock %}
 {% block content %}
   <h1>Stats and metrics</h1>
-  <p class="empty">Cost, volume, tier distribution, and run durations will appear
-  here. The metrics view is not built yet.</p>
+  <p class="muted">Pipeline runs over the last {{ window_days }} days, newest first.
+  Counts are of Common Vulnerabilities and Exposures (CVE) identifiers. Times are in
+  the server's local time zone.</p>
+
+  {% if not instrumented %}
+    <p class="empty">Run tracking is not in this database yet. Runs appear here after
+    the next scheduled or on-demand run records one.</p>
+  {% elif not runs %}
+    <p class="empty">No pipeline runs in the last {{ window_days }} days.</p>
+  {% else %}
+    <table>
+      <thead>
+        <tr>
+          <th>Started</th><th>Duration</th><th>Trigger</th><th>Status</th>
+          <th>CVEs scored</th><th>New-article CVEs</th><th>CVEs in report</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in runs %}
+          <tr>
+            <td>{{ r.when }}</td>
+            <td>{{ r.duration or "-" }}</td>
+            <td>{{ r.trigger }}</td>
+            <td>{{ r.state_label }}</td>
+            <td>{{ r.cves_scored if r.cves_scored is not none else "not recorded" }}</td>
+            <td>{{ r.new_article_cves if r.new_article_cves is not none else "not recorded" }}</td>
+            <td>{{ r.cves_in_report if r.cves_in_report is not none else "not recorded" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted">"CVEs scored" counts the CVEs newly scored during the run (each
+    CVE is scored once). "New-article CVEs" counts distinct CVE identifiers on
+    articles first collected during the run: one roundup article can list many, and
+    some may already be known to VALID. "CVEs in report" is the number of CVEs in
+    that run's report. A count reads "not recorded" when the run did not record it (a
+    stage that did not run, a run still in progress, or a run from before the metric
+    existed), and "0" only when the run recorded none. Cost, tier distribution, and
+    charts are not in this view yet.</p>
+  {% endif %}
 {% endblock %}

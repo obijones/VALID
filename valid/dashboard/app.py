@@ -16,7 +16,7 @@ preflight is allowed for) and a loopback Host (to block DNS rebinding).
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -42,8 +42,9 @@ from ..report import (
 )
 from .health import Thresholds, classify_source, parse_ts
 from .ondemand import read_request_mtime, request_state, write_request
+from .stats import build_runs_view
 from .today import active_stage, build_today_view, run_is_alive, run_state, RUN_LABELS
-from .view import eei_display, humanize_hours, humanize_ts, safe_href
+from .view import eei_display, humanize_hours, humanize_ts, safe_href, trigger_label
 
 _CATALOG_TYPES = {"kev", "msrc"}
 # Friendly Type-column labels so the page shows no unexpanded acronym.
@@ -55,6 +56,7 @@ _TYPE_LABELS = {
 
 _LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
 _STATIC = Path(__file__).parent / "static"
+_STATS_WINDOW_DAYS = 7  # the Stats run-history table shows runs from this many days back
 
 
 def _ro_connect(db_path: str | Path) -> sqlite3.Connection:
@@ -87,6 +89,7 @@ def create_app(
     app = FastAPI(title="VALID analyst dashboard")
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
     templates.env.filters["safe_href"] = safe_href
+    templates.env.filters["trigger_label"] = trigger_label
     app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
     cfg = load_config(config_dir)  # read-only; loaded once at startup
     categories = [c["name"] for c in cfg.criticality.get("categories", [])]
@@ -458,9 +461,34 @@ def create_app(
     def past(request: Request) -> Any:
         return _render_tab(request, "past.html", "past")
 
+    def _stats_context() -> dict[str, Any]:
+        """Run-history over the last window: each run's times, duration, trigger,
+        outcome, and three CVE counts. All reads feature-detect their tables so an
+        un-instrumented database renders an empty state rather than erroring."""
+        now = datetime.now(timezone.utc)
+        # The cutoff is a UTC ISO string: runs_since compares stored ISO strings,
+        # which are all UTC, so a UTC bound sorts correctly.
+        since = (now - timedelta(days=_STATS_WINDOW_DAYS)).isoformat()
+        conn = _ro_connect(db_path)
+        try:
+            if not db.has_table(conn, "pipeline_runs"):
+                return {"active": "stats", "instrumented": False, "runs": [],
+                        "window_days": _STATS_WINDOW_DAYS}
+            records = []
+            for run in db.runs_since(conn, since):
+                stages = db.run_stages(conn, run["id"])
+                alive = run_is_alive(run["pid"]) if not run["finished_at"] else None
+                records.append({"run": run, "stages": stages, "alive": alive})
+        finally:
+            conn.close()
+        return {"active": "stats", "instrumented": True,
+                "runs": build_runs_view(records, now),
+                "window_days": _STATS_WINDOW_DAYS}
+
     @app.get("/stats", response_class=HTMLResponse)
     def stats(request: Request) -> Any:
-        return _render_tab(request, "stats.html", "stats")
+        return templates.TemplateResponse(
+            request=request, name="stats.html", context=_stats_context())
 
     # ---- CVE actions ----
 

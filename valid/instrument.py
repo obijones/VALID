@@ -25,6 +25,14 @@ STAGE_ORDER = [
     "cluster", "eei", "report", "alert",
 ]
 
+# Key under which the collect stage stores its frozen count of distinct CVEs on
+# articles FIRST collected during the run (articles revised this run are excluded;
+# they were first seen earlier). Frozen at collect time because a later revision
+# resets an article's fetched_at, so a read-time window join would move that
+# article's CVEs out of this run and rewrite its history. The leading underscores
+# keep it clear of the per-source keys in the same stats dict.
+COLLECT_NEW_CVES_KEY = "__new_cves__"
+
 # Stages that call the model and log to llm_usage: their live progress is the
 # count of calls logged since the stage began. Other stages log nothing per item,
 # so the Today tab shows them with elapsed time only, never a misleading "0".
