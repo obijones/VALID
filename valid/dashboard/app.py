@@ -15,6 +15,7 @@ preflight is allowed for) and a loopback Host (to block DNS rebinding).
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -41,6 +42,7 @@ from ..report import (
     sort_assessments,
 )
 from .health import Thresholds, classify_source, parse_ts
+from .cvematrix import DIMENSION_ABBR, build_matrix
 from .ondemand import read_request_mtime, request_state, write_request
 from .stats import build_runs_view
 from .today import active_stage, build_today_view, run_is_alive, run_state, RUN_LABELS
@@ -57,6 +59,10 @@ _TYPE_LABELS = {
 _LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
 _STATIC = Path(__file__).parent / "static"
 _STATS_WINDOW_DAYS = 7  # the Stats run-history table shows runs from this many days back
+# The ad-hoc CVE Matrix reads a separate cohort database that sits next to the main
+# one (path derived from --db, like the on-demand request file), so it needs no unit
+# change and never touches production data.
+_ADHOC_DB_NAME = "batch-b.db"
 
 
 def _ro_connect(db_path: str | Path) -> sqlite3.Connection:
@@ -489,6 +495,92 @@ def create_app(
     def stats(request: Request) -> Any:
         return templates.TemplateResponse(
             request=request, name="stats.html", context=_stats_context())
+
+    def _adhoc_path() -> Path:
+        return Path(db_path).resolve().parent / _ADHOC_DB_NAME
+
+    def _cvematrix_context() -> dict[str, Any]:
+        """One row per cohort CVE from the separate ad-hoc database: CARVER scores,
+        KEV, EPSS, CVSS v3.1 and v4.0, and an RCE verdict. Reads only the ad-hoc DB;
+        shows an unavailable state until the ingest has populated it."""
+        base = {"active": "cve-matrix", "available": False, "rows": [],
+                "dimensions": list(DIMENSION_NAMES), "dim_abbr": DIMENSION_ABBR,
+                "counts": {}, "as_of": None}
+        adhoc = _adhoc_path()
+        if not adhoc.exists():
+            return base
+        conn = _ro_connect(adhoc)
+        try:
+            if not db.has_table(conn, "batch_cohort"):
+                return base
+            cohort = [r["cve_id"] for r in conn.execute("SELECT cve_id FROM batch_cohort")]
+            assessments = {
+                r["cve_id"]: json.loads(r["data_json"])
+                for r in conn.execute(
+                    "SELECT a.cve_id, a.data_json FROM assessments a "
+                    "JOIN batch_cohort b ON a.cve_id = b.cve_id "
+                    "WHERE a.scored_at = (SELECT MAX(scored_at) FROM assessments a2 "
+                    "WHERE a2.cve_id = a.cve_id)")}
+            kev = {r["cve_id"]: dict(r) for r in conn.execute(
+                "SELECT k.cve_id, k.vendor_project, k.product, k.vulnerability_name, "
+                "k.short_description FROM kev k JOIN batch_cohort b ON k.cve_id = b.cve_id")}
+            msrc = {r["cve_id"]: dict(r) for r in conn.execute(
+                "SELECT m.cve_id, m.impact FROM msrc m "
+                "JOIN batch_cohort b ON m.cve_id = b.cve_id")} if db.has_table(conn, "msrc") else {}
+            epss = {r["cve_id"]: r["epss"] for r in conn.execute(
+                "SELECT e.cve_id, e.epss FROM epss e JOIN batch_cohort b ON e.cve_id = b.cve_id")}
+            nvd = {r["cve_id"]: (r["raw_json"], bool(r["found"])) for r in conn.execute(
+                "SELECT n.cve_id, n.found, n.raw_json FROM nvd n "
+                "JOIN batch_cohort b ON n.cve_id = b.cve_id")}
+            vuln = {r["cve_id"]: r["raw_json"] for r in conn.execute(
+                "SELECT v.cve_id, v.raw_json FROM vulnrichment v "
+                "JOIN batch_cohort b ON v.cve_id = b.cve_id WHERE v.found = 1")} \
+                if db.has_table(conn, "vulnrichment") else {}
+            as_of = conn.execute(
+                "SELECT MAX(a.scored_at) AS ms FROM assessments a "
+                "JOIN batch_cohort b ON a.cve_id = b.cve_id").fetchone()["ms"]
+        finally:
+            conn.close()
+        rows = build_matrix(cohort, assessments=assessments, kev=kev, msrc=msrc,
+                            epss=epss, nvd=nvd, vuln=vuln)
+        # Worst first, the way the report sorts: by tier rank, then CARVER total
+        # descending; unassessed rows (tier None) rank last.
+        rank = {t["name"]: i for i, t in enumerate(cfg.rubric.get("tiers", []))}
+        rows.sort(key=lambda r: (rank.get(r["tier"], 99), -(r["total"] or 0), r["cve_id"]))
+        counts = {
+            "total": len(rows),
+            "assessed": sum(1 for r in rows if r["total"] is not None),
+            "kev": sum(1 for r in rows if r["kev"]),
+            "rce": sum(1 for r in rows if r["rce"] == "Yes"),
+            "no_nvd": sum(1 for r in rows if r["status"] == "no-nvd"),
+            "rejected": sum(1 for r in rows if r["status"] == "rejected"),
+        }
+        local = parse_ts(as_of).astimezone() if as_of else None
+        base.update({"available": True, "rows": rows, "counts": counts,
+                     "as_of": local.strftime("%b %d %H:%M") if local else None})
+        return base
+
+    @app.get("/cve-matrix", response_class=HTMLResponse)
+    def cve_matrix(request: Request) -> Any:
+        return templates.TemplateResponse(
+            request=request, name="cve_matrix.html", context=_cvematrix_context())
+
+    @app.get("/cve-matrix/{cve_id}", response_class=HTMLResponse)
+    def cve_matrix_detail(request: Request, cve_id: str) -> Any:
+        adhoc = _adhoc_path()
+        if not adhoc.exists():
+            raise HTTPException(status_code=404, detail="no ad-hoc cohort database")
+        conn = _ro_connect(adhoc)
+        try:
+            a = load_one_cve(conn, cfg, config_dir, cve_id)
+        finally:
+            conn.close()
+        if a is None:
+            raise HTTPException(status_code=404, detail=f"No assessment for {cve_id}")
+        return templates.TemplateResponse(request=request, name="item.html", context={
+            "active": "cve-matrix", "a": a, "eei": eei_display(a.get("eei")),
+            "dimensions": list(DIMENSION_NAMES), "categories": categories,
+            "overrides": [], "actions_enabled": False, "readonly": True})
 
     # ---- CVE actions ----
 

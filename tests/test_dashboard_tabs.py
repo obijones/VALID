@@ -75,6 +75,6 @@ def test_nav_order(empty_db):
     right. Using the anchor-close markers (>Label<) avoids matching the page title.
     """
     text = _client(empty_db).get("/").text
-    labels = ["VALID", "Sources", "Today", "Past days", "Stats", "Review"]
+    labels = ["VALID", "Sources", "Today", "Past days", "Stats", "Review", "CVE Matrix"]
     positions = [text.index(f">{label}<") for label in labels]
     assert positions == sorted(positions), dict(zip(labels, positions))

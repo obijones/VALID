@@ -1,0 +1,279 @@
+"""Ad-hoc CVE Matrix tab: pure CVSS/RCE extraction and the matrix-row builder, then
+the /cve-matrix list and read-only drill-down over a SEPARATE cohort database. All
+synthetic: no real CVE ids, no production database.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from valid import db
+from valid.dashboard.cvematrix import (
+    build_matrix, build_row, classify_rce, nvd_description, version_cvss)
+
+_V31 = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+_V40 = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+
+
+def _nvd(*, v31=None, v40=None, v30=None, desc=None, status="Analyzed", v31_vec=_V31):
+    """A flat NVD CVE record (the shape stored in nvd.raw_json)."""
+    def entry(score, vec):
+        return [{"type": "Primary", "source": "nvd@nist.gov",
+                 "cvssData": {"vectorString": vec, "baseScore": score}}]
+    metrics = {}
+    if v31 is not None:
+        metrics["cvssMetricV31"] = entry(v31, v31_vec)
+    if v40 is not None:
+        metrics["cvssMetricV40"] = entry(v40, _V40)
+    if v30 is not None:
+        metrics["cvssMetricV30"] = entry(v30, _V31.replace("3.1", "3.0"))
+    obj = {"id": "CVE-9999-0000", "vulnStatus": status, "metrics": metrics}
+    if desc is not None:
+        obj["descriptions"] = [{"lang": "es", "value": "otra"}, {"lang": "en", "value": desc}]
+    return obj
+
+
+def _vuln(*, v31=None, v40=None, container="cna"):
+    """A CVE JSON 5.0 Vulnrichment record carrying CVSS in one container."""
+    metrics = []
+    if v31 is not None:
+        metrics.append({"cvssV3_1": {"vectorString": _V31, "baseScore": v31}})
+    if v40 is not None:
+        metrics.append({"cvssV4_0": {"vectorString": _V40, "baseScore": v40}})
+    if container == "cisa":
+        return {"containers": {"adp": [
+            {"providerMetadata": {"shortName": "CISA-ADP"}, "metrics": metrics}]}}
+    return {"containers": {"cna": {"metrics": metrics}}}
+
+
+# ---- pure: CVSS, both versions ----
+
+def test_cvss_both_versions_from_nvd():
+    obj = _nvd(v31=8.1, v40=9.3)
+    assert version_cvss("3.1", obj, None).base_score == 8.1
+    assert version_cvss("4.0", obj, None).base_score == 9.3
+
+
+def test_cvss_only_v31_leaves_v40_none():
+    obj = _nvd(v31=7.5)
+    assert version_cvss("3.1", obj, None).base_score == 7.5
+    assert version_cvss("4.0", obj, None) is None
+
+
+def test_cvss_falls_back_to_vulnrichment_per_version():
+    # NVD has no scores (2026 CVE); Vulnrichment supplies both.
+    obj = _nvd()
+    vuln = _vuln(v31=6.5, v40=7.0, container="cisa")
+    assert version_cvss("3.1", obj, vuln).base_score == 6.5
+    assert version_cvss("4.0", obj, vuln).base_score == 7.0
+
+
+def test_cvss_prefers_nvd_over_vulnrichment():
+    obj = _nvd(v31=9.8)
+    vuln = _vuln(v31=1.0)
+    assert version_cvss("3.1", obj, vuln).base_score == 9.8
+
+
+# ---- pure: RCE ----
+
+def test_rce_direct_statement():
+    assert classify_rce("Allows remote code execution via a crafted request") == "Yes"
+
+
+def test_rce_bare_acronym():
+    assert classify_rce("A pre-auth RCE in the gateway") == "Yes"
+
+
+def test_rce_arbitrary_with_network_vector():
+    assert classify_rce("allows execution of arbitrary code", "NETWORK") == "Yes"
+
+
+def test_rce_arbitrary_with_local_vector_is_no():
+    assert classify_rce("execute arbitrary code", "LOCAL") == "No"
+
+
+def test_rce_arbitrary_without_vector_is_unknown():
+    assert classify_rce("execution of arbitrary code") == "Unknown"
+
+
+def test_rce_arbitrary_os_commands_with_network():
+    assert classify_rce("allows an attacker to run arbitrary OS commands", "NETWORK") == "Yes"
+
+
+def test_rce_command_injection_with_network():
+    assert classify_rce("an OS command injection flaw", "NETWORK") == "Yes"
+
+
+def test_rce_arbitrary_sql_is_not_rce():
+    # SQL injection wording must not become RCE, even over the network.
+    assert classify_rce("execute arbitrary SQL commands", "NETWORK") == "No"
+
+
+def test_rce_arbitrary_script_and_html_is_not_rce():
+    assert classify_rce("inject arbitrary web script or HTML", "NETWORK") == "No"
+    assert classify_rce("run arbitrary JavaScript in the viewer", "NETWORK") == "No"
+
+
+def test_rce_unrelated_is_no():
+    assert classify_rce("A cross-site scripting issue in the admin page", "NETWORK") == "No"
+
+
+def test_rce_msrc_null_impact_no_nvd_is_unknown():
+    # An MSRC-tracked CVE with no NVD record and a null impact has no usable text.
+    row = build_row("CVE-9999-5000", msrc={"impact": None}, nvd_raw=None, nvd_found=False)
+    assert row["rce"] == "Unknown" and row["status"] == "no-nvd"
+
+
+def test_rce_unknown_without_text():
+    assert classify_rce(None) == "Unknown"
+    assert classify_rce("   ") == "Unknown"
+
+
+def test_description_english_only():
+    assert nvd_description(_nvd(desc="Hello world")) == "Hello world"
+    assert nvd_description(_nvd()) is None
+
+
+# ---- pure: build_row / build_matrix ----
+
+def test_build_row_kev_name_drives_rce_when_description_silent():
+    # Description doesn't say RCE, but the KEV name does: the row must be "Yes".
+    row = build_row("CVE-9999-0001",
+                    assessment={"tier": "Act now", "total": 50, "max_total": 60,
+                                "dimensions": [{"dimension": "Criticality", "score": 8}],
+                                "facts": {"title": "t"}},
+                    kev={"vulnerability_name": "Acme Remote Code Execution Vulnerability"},
+                    nvd_raw=json.dumps(_nvd(v31=9.8, desc="A flaw in request parsing")),
+                    nvd_found=True)
+    assert row["rce"] == "Yes"
+    assert row["kev"] is True and row["linkable"] is True
+    assert row["dimensions"]["Criticality"] == 8
+    assert row["dimensions"]["Effect"] is None
+    assert row["cvss_v31"] == 9.8
+
+
+def test_build_matrix_statuses():
+    cohort = ["A", "B", "C", "D"]
+    assess = {"A": {"tier": "Act now", "total": 50, "dimensions": [], "facts": {}}}
+    nvd = {
+        "A": (json.dumps(_nvd(v31=8.1)), True),
+        "B": (None, False),                                        # no NVD record
+        "C": (json.dumps(_nvd(v31=5.0, status="Rejected")), True),  # rejected
+        # D: absent from nvd map entirely -> unscored
+    }
+    rows = {r["cve_id"]: r for r in build_matrix(
+        cohort, assessments=assess, kev={}, msrc={}, epss={}, nvd=nvd, vuln={})}
+    assert rows["A"]["status"] == "assessed" and rows["A"]["linkable"] is True
+    assert rows["B"]["status"] == "no-nvd" and rows["B"]["linkable"] is False
+    assert rows["C"]["status"] == "rejected" and rows["C"]["rce"] == "Unknown"
+    assert rows["D"]["status"] == "unscored"
+
+
+# ---- route ----
+
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from valid.dashboard import create_app  # noqa: E402
+
+from .conftest import ROOT  # noqa: E402
+
+CONFIG = str(ROOT / "config")
+
+
+def _client(main_db):
+    return TestClient(create_app(main_db, config_dir=CONFIG, default_days=7))
+
+
+def _assessment(cve, *, tier="Act now", total=50):
+    return {"cve_id": cve, "tier": tier, "tier_meaning": "act now",
+            "tier_evidence": "KEV-listed", "total": total, "max_total": 60,
+            "scored_at": db.utcnow(precise=True), "flags": [],
+            "dimensions": [{"dimension": "Criticality", "score": 8, "rule": "r",
+                            "evidence": ["e"], "confidence": "High"}],
+            "facts": {"title": f"{cve} title"}}
+
+
+def _build_adhoc(path):
+    conn = db.connect(path)
+    conn.execute("CREATE TABLE IF NOT EXISTS batch_cohort "
+                 "(cve_id TEXT PRIMARY KEY, label TEXT, added_at TEXT)")
+    for c in ("CVE-9999-0001", "CVE-9999-0002", "CVE-9999-0003", "CVE-9999-0004"):
+        conn.execute("INSERT INTO batch_cohort VALUES (?,?,?)", (c, "test", db.utcnow()))
+        db.upsert_item(conn, c, "batch-b")  # the ingest seeds items; drill-down joins items
+    # 0001: assessed, NVD both CVSS versions, KEV, EPSS, RCE in description.
+    db.save_assessment(conn, _assessment("CVE-9999-0001"))
+    conn.execute("INSERT INTO nvd (cve_id,fetched_at,found,raw_json) VALUES (?,?,?,?)",
+                 ("CVE-9999-0001", db.utcnow(), 1,
+                  json.dumps(_nvd(v31=8.1, v40=9.3, desc="allows remote code execution"))))
+    conn.execute("INSERT INTO epss (cve_id,fetched_at,epss,percentile,score_date) VALUES (?,?,?,?,?)",
+                 ("CVE-9999-0001", db.utcnow(), 0.42, 0.9, "2026-01-01"))
+    conn.execute("INSERT INTO kev (cve_id,vulnerability_name,date_added,updated_at) VALUES (?,?,?,?)",
+                 ("CVE-9999-0001", "Acme RCE Vulnerability", "2026-01-01", db.utcnow()))
+    # 0002: no NVD record, not assessed.
+    conn.execute("INSERT INTO nvd (cve_id,fetched_at,found,raw_json) VALUES (?,?,?,?)",
+                 ("CVE-9999-0002", db.utcnow(), 0, None))
+    # 0003: assessed, NVD carries no CVSS, Vulnrichment supplies both versions.
+    db.save_assessment(conn, _assessment("CVE-9999-0003", tier="Prioritize", total=40))
+    conn.execute("INSERT INTO nvd (cve_id,fetched_at,found,raw_json) VALUES (?,?,?,?)",
+                 ("CVE-9999-0003", db.utcnow(), 1,
+                  json.dumps(_nvd(desc="allows execution of arbitrary code"))))
+    conn.execute("INSERT INTO vulnrichment (cve_id,fetched_at,found,raw_json) VALUES (?,?,?,?)",
+                 ("CVE-9999-0003", db.utcnow(), 1, json.dumps(_vuln(v31=7.5, v40=8.0, container="cisa"))))
+    conn.commit()
+    conn.close()
+
+
+def test_matrix_unavailable_without_adhoc_db(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    r = _client(main).get("/cve-matrix")
+    assert r.status_code == 200
+    assert "No cohort data yet" in r.text
+
+
+def test_matrix_unavailable_without_cohort_table(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    db.connect(str(tmp_path / "batch-b.db")).close()  # exists but no batch_cohort
+    r = _client(main).get("/cve-matrix")
+    assert "No cohort data yet" in r.text
+
+
+def test_matrix_lists_rows_with_all_columns(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    _build_adhoc(str(tmp_path / "batch-b.db"))
+    r = _client(main).get("/cve-matrix")
+    assert r.status_code == 200
+    for cve in ("CVE-9999-0001", "CVE-9999-0002", "CVE-9999-0003", "CVE-9999-0004"):
+        assert cve in r.text
+    assert "8.1" in r.text and "9.3" in r.text        # NVD both versions (0001)
+    assert "7.5" in r.text and "8.0" in r.text        # Vulnrichment fallback (0003)
+    assert "0.4200" in r.text                         # EPSS
+    assert "no NVD record" in r.text                  # 0002 status
+    assert "CISA KEV" in r.text and "EPSS Score" in r.text   # owner's headers
+    assert 'href="/cve-matrix/CVE-9999-0001"' in r.text      # linkable
+    assert 'href="/cve-matrix/CVE-9999-0002"' not in r.text  # not linkable (no assessment)
+    assert "1 KEV-listed" in r.text
+
+
+def test_matrix_detail_is_readonly(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    _build_adhoc(str(tmp_path / "batch-b.db"))
+    r = _client(main).get("/cve-matrix/CVE-9999-0001")
+    assert r.status_code == 200
+    assert "CVE-9999-0001" in r.text
+    assert "Analyst actions" not in r.text            # override forms hidden
+    assert "back to the CVE Matrix" in r.text
+
+
+def test_matrix_detail_404_for_unknown(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    _build_adhoc(str(tmp_path / "batch-b.db"))
+    assert _client(main).get("/cve-matrix/CVE-9999-9999").status_code == 404
+    # 0002 has no assessment: the read-only drill-down must 404, not 500.
+    assert _client(main).get("/cve-matrix/CVE-9999-0002").status_code == 404

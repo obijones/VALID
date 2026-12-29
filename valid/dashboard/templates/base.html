@@ -66,6 +66,13 @@
                      border: 1px solid #1e73be; background: #1e73be22; color: inherit;
                      cursor: pointer; }
     button.run-now:hover { background: #1e73be33; }
+    .matrix-wrap { overflow-x: auto; margin: 0.5rem 0; }
+    .matrix-wrap table { font-size: 0.85rem; }
+    .matrix-wrap th, .matrix-wrap td { padding: 0.25rem 0.4rem; white-space: nowrap; }
+    .matrix-wrap td.title { white-space: normal; max-width: 22rem; }
+    .yes { color: #c22; font-weight: 600; }
+    .no { color: #888; }
+    .unk { color: #aa8; font-style: italic; }
   </style>
   <script src="/static/htmx.min.js"></script>
 </head>
@@ -78,6 +85,7 @@
       <a href="/past" class="{{ 'active' if active|default('') == 'past' else '' }}">Past days</a>
       <a href="/stats" class="{{ 'active' if active|default('') == 'stats' else '' }}">Stats</a>
       <a href="/" class="{{ 'active' if active|default('') == 'review' else '' }}">Review</a>
+      <a href="/cve-matrix" class="{{ 'active' if active|default('') == 'cve-matrix' else '' }}">CVE Matrix</a>
     </nav>
     <span class="muted">read-only</span>
     {% block subhead %}{% endblock %}
