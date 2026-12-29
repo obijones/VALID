@@ -73,7 +73,8 @@
     .matrix-wrap td.title { white-space: normal; max-width: 18rem; }
     /* A second horizontal scrollbar above the table, kept in sync by matrix-scroll.js */
     .matrix-scroll { overflow-x: auto; overflow-y: hidden; margin-top: 0.5rem; }
-    .matrix-scroll > div { height: 1px; }
+    /* ~14px so the bar stays visible with overlay scrollbars (e.g. Firefox/Linux) */
+    .matrix-scroll > div { height: 14px; }
     .yes { color: #c22; font-weight: 600; }
     .no { color: #888; }
     .unk { color: #aa8; font-style: italic; }
@@ -89,7 +90,9 @@
       <a href="/past" class="{{ 'active' if active|default('') == 'past' else '' }}">Past days</a>
       <a href="/stats" class="{{ 'active' if active|default('') == 'stats' else '' }}">Stats</a>
       <a href="/" class="{{ 'active' if active|default('') == 'review' else '' }}">Review</a>
-      <a href="/cve-matrix" class="{{ 'active' if active|default('') == 'cve-matrix' else '' }}">CVE Matrix</a>
+      {% for m in cve_matrices|default([]) %}
+      <a href="/cve-matrix/{{ m.slug }}" class="{{ 'active' if active|default('') == 'cve-matrix-' + m.slug else '' }}">{{ m.label }}</a>
+      {% endfor %}
     </nav>
     <span class="muted">read-only</span>
     {% block subhead %}{% endblock %}

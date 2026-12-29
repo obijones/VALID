@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}CVE Matrix - VALID{% endblock %}
+{% block title %}{{ label }} - VALID{% endblock %}
 {% block main_class %}wide{% endblock %}
 {% block content %}
-  <h1>CVE Matrix</h1>
+  <h1>{{ label }}</h1>
   <p class="muted">An ad-hoc cohort scored in a separate database, not the live
     analyst dataset. Columns: the six CARVER dimension scores (Criticality,
     Accessibility, Recuperability, Vulnerability, Effect, Recognizability) with total
@@ -39,7 +39,7 @@
         <tbody>
           {% for r in rows %}
             <tr>
-              <td>{% if r.linkable %}<a href="/cve-matrix/{{ r.cve_id }}">{{ r.cve_id }}</a>{% else %}{{ r.cve_id }}{% endif %}</td>
+              <td>{% if r.linkable %}<a href="/cve-matrix/{{ slug }}/{{ r.cve_id }}">{{ r.cve_id }}</a>{% else %}{{ r.cve_id }}{% endif %}</td>
               <td class="title">{{ r.title }}</td>
               <td>{% if r.tier %}<span class="tier tier-{{ r.tier|lower|replace(' ','') }}">{{ r.tier }}</span>{% else %}-{% endif %}</td>
               {% for d in dimensions %}

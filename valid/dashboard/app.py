@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -59,10 +59,18 @@ _TYPE_LABELS = {
 _LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
 _STATIC = Path(__file__).parent / "static"
 _STATS_WINDOW_DAYS = 7  # the Stats run-history table shows runs from this many days back
-# The ad-hoc CVE Matrix reads a separate cohort database that sits next to the main
-# one (path derived from --db, like the on-demand request file), so it needs no unit
-# change and never touches production data.
-_ADHOC_DB_NAME = "batch-b.db"
+# Each CVE Matrix tab reads its own cohort database sitting next to the main one (path
+# derived from --db, like the on-demand request file), so it needs no unit change and
+# never touches production data. Add a dict here to stand up another matrix: give it a
+# slug (used in the URL and the active-tab key), a nav label, and the sibling database
+# filename its cohort was ingested into.
+_CVE_MATRICES = [
+    {"slug": "1", "label": "CVE Matrix 1", "db": "batch-b.db"},
+]
+
+
+def _matrix_by_slug(slug: str) -> dict[str, str] | None:
+    return next((m for m in _CVE_MATRICES if m["slug"] == slug), None)
 
 
 def _ro_connect(db_path: str | Path) -> sqlite3.Connection:
@@ -96,6 +104,7 @@ def create_app(
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
     templates.env.filters["safe_href"] = safe_href
     templates.env.filters["trigger_label"] = trigger_label
+    templates.env.globals["cve_matrices"] = _CVE_MATRICES  # one nav link per matrix
     app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
     cfg = load_config(config_dir)  # read-only; loaded once at startup
     categories = [c["name"] for c in cfg.criticality.get("categories", [])]
@@ -496,17 +505,18 @@ def create_app(
         return templates.TemplateResponse(
             request=request, name="stats.html", context=_stats_context())
 
-    def _adhoc_path() -> Path:
-        return Path(db_path).resolve().parent / _ADHOC_DB_NAME
+    def _adhoc_path(matrix: dict[str, str]) -> Path:
+        return Path(db_path).resolve().parent / matrix["db"]
 
-    def _cvematrix_context() -> dict[str, Any]:
-        """One row per cohort CVE from the separate ad-hoc database: CARVER scores,
-        KEV, EPSS, CVSS v3.1 and v4.0, and an RCE verdict. Reads only the ad-hoc DB;
-        shows an unavailable state until the ingest has populated it."""
-        base = {"active": "cve-matrix", "available": False, "rows": [],
+    def _cvematrix_context(matrix: dict[str, str]) -> dict[str, Any]:
+        """One row per cohort CVE from this matrix's separate ad-hoc database: CARVER
+        scores, KEV, EPSS, CVSS v3.1 and v4.0, and an RCE verdict. Reads only the
+        ad-hoc DB; shows an unavailable state until the ingest has populated it."""
+        base = {"active": "cve-matrix-" + matrix["slug"], "slug": matrix["slug"],
+                "label": matrix["label"], "available": False, "rows": [],
                 "dimensions": list(DIMENSION_NAMES), "dim_abbr": DIMENSION_ABBR,
                 "counts": {}, "as_of": None}
-        adhoc = _adhoc_path()
+        adhoc = _adhoc_path(matrix)
         if not adhoc.exists():
             return base
         conn = _ro_connect(adhoc)
@@ -561,24 +571,41 @@ def create_app(
         return base
 
     @app.get("/cve-matrix", response_class=HTMLResponse)
-    def cve_matrix(request: Request) -> Any:
-        return templates.TemplateResponse(
-            request=request, name="cve_matrix.html", context=_cvematrix_context())
+    def cve_matrix_index() -> Any:
+        # Bare path lands on the first matrix (keeps older /cve-matrix links working).
+        return RedirectResponse(url=f"/cve-matrix/{_CVE_MATRICES[0]['slug']}", status_code=307)
 
-    @app.get("/cve-matrix/{cve_id}", response_class=HTMLResponse)
-    def cve_matrix_detail(request: Request, cve_id: str) -> Any:
-        adhoc = _adhoc_path()
+    @app.get("/cve-matrix/{slug}", response_class=HTMLResponse)
+    def cve_matrix(request: Request, slug: str) -> Any:
+        matrix = _matrix_by_slug(slug)
+        if matrix is None:
+            raise HTTPException(status_code=404, detail=f"No CVE Matrix {slug}")
+        return templates.TemplateResponse(
+            request=request, name="cve_matrix.html", context=_cvematrix_context(matrix))
+
+    @app.get("/cve-matrix/{slug}/{cve_id}", response_class=HTMLResponse)
+    def cve_matrix_detail(request: Request, slug: str, cve_id: str) -> Any:
+        matrix = _matrix_by_slug(slug)
+        if matrix is None:
+            raise HTTPException(status_code=404, detail=f"No CVE Matrix {slug}")
+        adhoc = _adhoc_path(matrix)
         if not adhoc.exists():
             raise HTTPException(status_code=404, detail="no ad-hoc cohort database")
         conn = _ro_connect(adhoc)
         try:
-            a = load_one_cve(conn, cfg, config_dir, cve_id)
+            # The ad-hoc DB is a production backup, so it holds assessments outside the
+            # cohort. This tab shows only the cohort, so refuse a non-cohort CVE.
+            in_cohort = conn.execute(
+                "SELECT 1 FROM batch_cohort WHERE cve_id = ?", (cve_id,)).fetchone() \
+                if db.has_table(conn, "batch_cohort") else None
+            a = load_one_cve(conn, cfg, config_dir, cve_id) if in_cohort else None
         finally:
             conn.close()
         if a is None:
-            raise HTTPException(status_code=404, detail=f"No assessment for {cve_id}")
+            raise HTTPException(status_code=404, detail=f"{cve_id} not in this cohort")
         return templates.TemplateResponse(request=request, name="item.html", context={
-            "active": "cve-matrix", "a": a, "eei": eei_display(a.get("eei")),
+            "active": "cve-matrix-" + matrix["slug"], "matrix_slug": matrix["slug"],
+            "matrix_label": matrix["label"], "a": a, "eei": eei_display(a.get("eei")),
             "dimensions": list(DIMENSION_NAMES), "categories": categories,
             "overrides": [], "actions_enabled": False, "readonly": True})
 

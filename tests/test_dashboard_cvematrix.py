@@ -221,23 +221,57 @@ def _build_adhoc(path):
                   json.dumps(_nvd(desc="allows execution of arbitrary code"))))
     conn.execute("INSERT INTO vulnrichment (cve_id,fetched_at,found,raw_json) VALUES (?,?,?,?)",
                  ("CVE-9999-0003", db.utcnow(), 1, json.dumps(_vuln(v31=7.5, v40=8.0, container="cisa"))))
+    # A CVE assessed in the DB (as if from the production backup) but NOT in the
+    # cohort: the drill-down must refuse it, since the tab holds only the cohort.
+    db.upsert_item(conn, "CVE-9999-7777", "prod-backup")
+    db.save_assessment(conn, _assessment("CVE-9999-7777"))
     conn.commit()
     conn.close()
+
+
+def _simple_cohort(path, cves):
+    conn = db.connect(path)
+    conn.execute("CREATE TABLE IF NOT EXISTS batch_cohort "
+                 "(cve_id TEXT PRIMARY KEY, label TEXT, added_at TEXT)")
+    for c in cves:
+        conn.execute("INSERT INTO batch_cohort VALUES (?,?,?)", (c, "t", db.utcnow()))
+        db.upsert_item(conn, c, "t")
+        db.save_assessment(conn, _assessment(c))
+        conn.execute("INSERT INTO nvd (cve_id,fetched_at,found,raw_json) VALUES (?,?,?,?)",
+                     (c, db.utcnow(), 1, json.dumps(_nvd(v31=7.0, desc="x"))))
+    conn.commit()
+    conn.close()
+
+
+def test_matrix_bare_path_redirects_to_first(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    r = TestClient(create_app(main, config_dir=CONFIG, default_days=7),
+                   follow_redirects=False).get("/cve-matrix")
+    assert r.status_code == 307
+    assert r.headers["location"] == "/cve-matrix/1"
+
+
+def test_matrix_unknown_slug_404(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    assert _client(main).get("/cve-matrix/9").status_code == 404
 
 
 def test_matrix_unavailable_without_adhoc_db(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    r = _client(main).get("/cve-matrix")
+    r = _client(main).get("/cve-matrix/1")
     assert r.status_code == 200
     assert "No cohort data yet" in r.text
+    assert "CVE Matrix 1" in r.text   # renamed label
 
 
 def test_matrix_unavailable_without_cohort_table(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
     db.connect(str(tmp_path / "batch-b.db")).close()  # exists but no batch_cohort
-    r = _client(main).get("/cve-matrix")
+    r = _client(main).get("/cve-matrix/1")
     assert "No cohort data yet" in r.text
 
 
@@ -245,8 +279,9 @@ def test_matrix_lists_rows_with_all_columns(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
     _build_adhoc(str(tmp_path / "batch-b.db"))
-    r = _client(main).get("/cve-matrix")
+    r = _client(main).get("/cve-matrix/1")
     assert r.status_code == 200
+    assert "CVE Matrix 1" in r.text                   # renamed heading
     for cve in ("CVE-9999-0001", "CVE-9999-0002", "CVE-9999-0003", "CVE-9999-0004"):
         assert cve in r.text
     assert "8.1" in r.text and "9.3" in r.text        # NVD both versions (0001)
@@ -254,8 +289,8 @@ def test_matrix_lists_rows_with_all_columns(tmp_path):
     assert "0.4200" in r.text                         # EPSS
     assert "no NVD record" in r.text                  # 0002 status
     assert "CISA KEV" in r.text and "EPSS Score" in r.text   # owner's headers
-    assert 'href="/cve-matrix/CVE-9999-0001"' in r.text      # linkable
-    assert 'href="/cve-matrix/CVE-9999-0002"' not in r.text  # not linkable (no assessment)
+    assert 'href="/cve-matrix/1/CVE-9999-0001"' in r.text      # linkable (per-matrix)
+    assert 'href="/cve-matrix/1/CVE-9999-0002"' not in r.text  # not linkable (no assessment)
     assert "1 KEV-listed" in r.text
     # full-width page plus a synced top scrollbar over the table
     assert 'class="wide"' in r.text
@@ -267,17 +302,45 @@ def test_matrix_detail_is_readonly(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
     _build_adhoc(str(tmp_path / "batch-b.db"))
-    r = _client(main).get("/cve-matrix/CVE-9999-0001")
+    r = _client(main).get("/cve-matrix/1/CVE-9999-0001")
     assert r.status_code == 200
     assert "CVE-9999-0001" in r.text
     assert "Analyst actions" not in r.text            # override forms hidden
-    assert "back to the CVE Matrix" in r.text
+    assert 'href="/cve-matrix/1"' in r.text           # back link to this matrix
 
 
 def test_matrix_detail_404_for_unknown(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
     _build_adhoc(str(tmp_path / "batch-b.db"))
-    assert _client(main).get("/cve-matrix/CVE-9999-9999").status_code == 404
+    assert _client(main).get("/cve-matrix/1/CVE-9999-9999").status_code == 404
     # 0002 has no assessment: the read-only drill-down must 404, not 500.
-    assert _client(main).get("/cve-matrix/CVE-9999-0002").status_code == 404
+    assert _client(main).get("/cve-matrix/1/CVE-9999-0002").status_code == 404
+    # 7777 is assessed in the DB but not in the cohort: refuse it.
+    assert _client(main).get("/cve-matrix/1/CVE-9999-7777").status_code == 404
+
+
+def test_two_matrices_are_isolated(tmp_path, monkeypatch):
+    import valid.dashboard.app as appmod
+    monkeypatch.setattr(appmod, "_CVE_MATRICES", [
+        {"slug": "1", "label": "CVE Matrix 1", "db": "m1.db"},
+        {"slug": "2", "label": "CVE Matrix 2", "db": "m2.db"}])
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    _simple_cohort(str(tmp_path / "m1.db"), ["CVE-9999-1111"])
+    _simple_cohort(str(tmp_path / "m2.db"), ["CVE-9999-2222"])
+    c = _client(main)
+    r1 = c.get("/cve-matrix/1")
+    r2 = c.get("/cve-matrix/2")
+    # each list shows only its own cohort
+    assert "CVE-9999-1111" in r1.text and "CVE-9999-2222" not in r1.text
+    assert "CVE-9999-2222" in r2.text and "CVE-9999-1111" not in r2.text
+    # nav shows both labels; only the current tab is active
+    assert "CVE Matrix 1" in r1.text and "CVE Matrix 2" in r1.text
+    assert '/cve-matrix/1" class="active"' in r1.text
+    assert '/cve-matrix/2" class="active"' not in r1.text
+    assert '/cve-matrix/2" class="active"' in r2.text
+    # a drill-down under /2 links back to matrix 2 by name
+    d = c.get("/cve-matrix/2/CVE-9999-2222")
+    assert d.status_code == 200
+    assert 'href="/cve-matrix/2"' in d.text and "back to CVE Matrix 2" in d.text
