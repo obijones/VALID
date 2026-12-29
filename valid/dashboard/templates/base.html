@@ -66,10 +66,14 @@
                      border: 1px solid #1e73be; background: #1e73be22; color: inherit;
                      cursor: pointer; }
     button.run-now:hover { background: #1e73be33; }
-    .matrix-wrap { overflow-x: auto; margin: 0.5rem 0; }
+    main.wide { max-width: none; }  /* let a wide table use the full viewport */
+    .matrix-wrap { overflow-x: auto; margin: 0 0 0.5rem; }
     .matrix-wrap table { font-size: 0.85rem; }
     .matrix-wrap th, .matrix-wrap td { padding: 0.25rem 0.4rem; white-space: nowrap; }
-    .matrix-wrap td.title { white-space: normal; max-width: 22rem; }
+    .matrix-wrap td.title { white-space: normal; max-width: 18rem; }
+    /* A second horizontal scrollbar above the table, kept in sync by matrix-scroll.js */
+    .matrix-scroll { overflow-x: auto; overflow-y: hidden; margin-top: 0.5rem; }
+    .matrix-scroll > div { height: 1px; }
     .yes { color: #c22; font-weight: 600; }
     .no { color: #888; }
     .unk { color: #aa8; font-style: italic; }
@@ -90,6 +94,6 @@
     <span class="muted">read-only</span>
     {% block subhead %}{% endblock %}
   </header>
-  <main>{% block content %}{% endblock %}</main>
+  <main class="{% block main_class %}{% endblock %}">{% block content %}{% endblock %}</main>
 </body>
 </html>
