@@ -36,10 +36,9 @@
       </div>
     {% elif has_run %}
       {% set icons = {'done':'✓','running':'▶','failed':'✗','interrupted':'!','waiting':'·','not_run':'·'} %}
-      {% set trigger_label = {'ondemand': 'on-demand'}.get(run.trigger, run.trigger) %}
       <div class="run-banner run-{{ run.state }}">
         <strong>{{ run.state_label }}</strong>
-        {%- if run.trigger %} · {{ trigger_label }} run{% endif %}
+        {%- if run.trigger %} · {{ run.trigger | trigger_label }} run{% endif %}
         {%- if run.started %} · started {{ run.started.strftime('%H:%M') }} local{% endif %}
         {%- if run.elapsed %} · {{ 'elapsed' if running else 'took' }} {{ run.elapsed }}{% endif %}
       </div>

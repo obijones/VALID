@@ -1884,6 +1884,31 @@ def source_fetches_for_run(conn: sqlite3.Connection, run_id: int) -> list[sqlite
     ).fetchall()
 
 
+def distinct_article_cves_in_window(
+    conn: sqlite3.Connection, start: str, end: str
+) -> int:
+    """Count of distinct CVE identifiers on articles FIRST collected in [start, end]
+    (inclusive ISO strings). revise_article resets fetched_at to the revision time
+    and archives the prior version in article_revisions, so an article revised in
+    this window is excluded here (it was first seen in an earlier run): the NOT
+    EXISTS drops any article with a version from before `start`. Follow-up adoption
+    (claim_article_for_feed) changes an article's kind without touching fetched_at,
+    so an adopted article is not pulled into a later window by that alone. The
+    collect stage calls this once at run time to freeze the run's tally (see
+    instrument.COLLECT_NEW_CVES_KEY); the result is not a stable key to re-query
+    later, because a later revision moves that article into a later window.
+    Read-only."""
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT ac.cve_id) AS n FROM article_cves ac "
+        "JOIN articles a ON a.id = ac.article_id "
+        "WHERE a.fetched_at >= ? AND a.fetched_at <= ? "
+        "AND NOT EXISTS (SELECT 1 FROM article_revisions r "
+        "WHERE r.article_id = a.id AND r.fetched_at < ?)",
+        (start, end, start),
+    ).fetchone()
+    return int(row["n"]) if row and row["n"] is not None else 0
+
+
 def llm_calls_since(conn: sqlite3.Connection, since: str) -> int:
     """Count of model calls logged at or after `since` (live progress for a model
     stage, which records its final counts only once it finishes)."""
