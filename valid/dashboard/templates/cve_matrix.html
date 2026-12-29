@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}CVE Matrix - VALID{% endblock %}
+{% block main_class %}wide{% endblock %}
 {% block content %}
   <h1>CVE Matrix</h1>
   <p class="muted">An ad-hoc cohort scored in a separate database, not the live
@@ -23,8 +24,9 @@
     </p>
     {% if as_of %}<p class="muted">Scores as of {{ as_of }} (local).</p>{% endif %}
 
-    <div class="matrix-wrap">
-      <table>
+    <div class="matrix-scroll" id="matrix-scroll-top"><div id="matrix-scroll-top-spacer"></div></div>
+    <div class="matrix-wrap" id="matrix-wrap">
+      <table id="matrix-table">
         <thead>
           <tr>
             <th>CVE</th><th>Title</th><th>Tier</th>
@@ -67,5 +69,6 @@
     rejected, or arbitrary code or command execution is stated but no attack vector is
     known. CVSS 4.0 is blank for CVEs published before it existed. CARVER rule and
     evidence are on each CVE's drill-down.</p>
+    <script src="/static/matrix-scroll.js"></script>
   {% endif %}
 {% endblock %}

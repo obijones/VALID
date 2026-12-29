@@ -257,6 +257,10 @@ def test_matrix_lists_rows_with_all_columns(tmp_path):
     assert 'href="/cve-matrix/CVE-9999-0001"' in r.text      # linkable
     assert 'href="/cve-matrix/CVE-9999-0002"' not in r.text  # not linkable (no assessment)
     assert "1 KEV-listed" in r.text
+    # full-width page plus a synced top scrollbar over the table
+    assert 'class="wide"' in r.text
+    assert 'id="matrix-scroll-top"' in r.text and 'id="matrix-wrap"' in r.text
+    assert "/static/matrix-scroll.js" in r.text
 
 
 def test_matrix_detail_is_readonly(tmp_path):
