@@ -110,6 +110,7 @@
     {% endif %}
   {% endif %}
 
+  {% if not readonly|default(false) %}
   <h2>Analyst actions</h2>
   {% if not actions_enabled %}
     <p class="note">Actions are disabled: this database predates the analyst_overrides table. Run any <code>valid</code> command once against it to enable them.</p>
@@ -153,7 +154,12 @@
       </form>
     </div>
   {% endif %}
+  {% endif %}
 
+  {% if readonly|default(false) %}
+  <p class="row"><a href="/cve-matrix">&larr; back to the CVE Matrix</a></p>
+  {% else %}
   <p class="row"><a href="/">&larr; back to the day's items</a></p>
+  {% endif %}
 </div>
 {% endblock %}
