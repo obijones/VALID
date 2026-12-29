@@ -142,6 +142,15 @@ def nvd_description(nvd_obj: dict | None) -> str | None:
     return None
 
 
+def remotely_exploitable(attack_vector: str | None) -> str:
+    """Whether the CVE is reachable over a network, from the CVSS attack vector:
+    "Yes" for NETWORK, "No" for a known non-network vector (ADJACENT, LOCAL,
+    PHYSICAL), "Unknown" when no vector is available."""
+    if attack_vector is None:
+        return "Unknown"
+    return "Yes" if attack_vector == "NETWORK" else "No"
+
+
 def classify_rce(text: str | None, attack_vector: str | None = None) -> str:
     """"Yes" / "No" / "Unknown" per the fixed rule in the module docstring."""
     if not text or not text.strip():
@@ -190,6 +199,8 @@ def build_row(cve_id: str, *, assessment: dict | None = None, kev: dict | None =
 
     v31 = version_cvss("3.1", nvd_obj, vuln)
     v40 = version_cvss("4.0", nvd_obj, vuln)
+    attack_vector = _primary_attack_vector(nvd_obj, vuln)
+    remote = remotely_exploitable(attack_vector)
     if rejected:
         rce = "Unknown"
     else:
@@ -199,7 +210,7 @@ def build_row(cve_id: str, *, assessment: dict | None = None, kev: dict | None =
         text_parts = [nvd_description(nvd_obj), (kev or {}).get("short_description"),
                       (kev or {}).get("vulnerability_name"), (msrc or {}).get("impact")]
         text = " ".join(p for p in text_parts if p)
-        rce = classify_rce(text, _primary_attack_vector(nvd_obj, vuln))
+        rce = classify_rce(text, attack_vector)
 
     facts = (assessment or {}).get("facts") or {}
     title = facts.get("title") or (kev or {}).get("vulnerability_name") or cve_id
@@ -223,6 +234,7 @@ def build_row(cve_id: str, *, assessment: dict | None = None, kev: dict | None =
         "cvss_v31": v31.base_score if v31 else None,
         "cvss_v40": v40.base_score if v40 else None,
         "rce": rce,
+        "remote": remote,
     }
 
 

@@ -157,7 +157,7 @@
   {% endif %}
 
   {% if readonly|default(false) %}
-  <p class="row"><a href="/cve-matrix">&larr; back to the CVE Matrix</a></p>
+  <p class="row"><a href="/cve-matrix/{{ matrix_slug|default('1') }}">&larr; back to {{ matrix_label|default('the CVE Matrix') }}</a></p>
   {% else %}
   <p class="row"><a href="/">&larr; back to the day's items</a></p>
   {% endif %}
