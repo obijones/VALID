@@ -69,8 +69,12 @@
     main.wide { max-width: none; }  /* let a wide table use the full viewport */
     .matrix-wrap { overflow-x: auto; margin: 0 0 0.5rem; }
     .matrix-wrap table { font-size: 0.85rem; }
-    .matrix-wrap th, .matrix-wrap td { padding: 0.25rem 0.4rem; white-space: nowrap; }
-    .matrix-wrap td.title { white-space: normal; max-width: 18rem; }
+    /* width:1% shrinks each cell to its content; Title (width:100%) absorbs the slack */
+    .matrix-wrap th, .matrix-wrap td { padding: 0.25rem 0.4rem; white-space: nowrap; width: 1%; }
+    .matrix-wrap th { white-space: normal; vertical-align: bottom; }  /* headers wrap so columns size to their data */
+    .matrix-wrap td.title, .matrix-wrap th.title { white-space: normal; width: 100%; min-width: 16rem; }
+    .matrix-wrap .dim { text-align: center; }   /* single-digit CARVER scores */
+    .matrix-wrap .num { text-align: right; }     /* Total, EPSS, CVSS */
     /* A second horizontal scrollbar above the table, kept in sync by matrix-scroll.js */
     .matrix-scroll { overflow-x: auto; overflow-y: hidden; margin-top: 0.5rem; }
     /* ~14px so the bar stays visible with overlay scrollbars (e.g. Firefox/Linux) */

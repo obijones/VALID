@@ -10,7 +10,8 @@ import pytest
 
 from valid import db
 from valid.dashboard.cvematrix import (
-    build_matrix, build_row, classify_rce, nvd_description, version_cvss)
+    build_matrix, build_row, classify_rce, nvd_description, remotely_exploitable,
+    version_cvss)
 
 _V31 = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
 _V40 = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
@@ -128,6 +129,23 @@ def test_rce_msrc_null_impact_no_nvd_is_unknown():
 def test_rce_unknown_without_text():
     assert classify_rce(None) == "Unknown"
     assert classify_rce("   ") == "Unknown"
+
+
+def test_remotely_exploitable():
+    assert remotely_exploitable("NETWORK") == "Yes"
+    assert remotely_exploitable("ADJACENT") == "No"
+    assert remotely_exploitable("LOCAL") == "No"
+    assert remotely_exploitable("PHYSICAL") == "No"
+    assert remotely_exploitable(None) == "Unknown"
+
+
+def test_build_row_remote_from_vector():
+    # _V31 is AV:N -> remotely exploitable; a local vector -> No.
+    net = build_row("CVE-9999-0001", nvd_raw=json.dumps(_nvd(v31=8.1)), nvd_found=True)
+    assert net["remote"] == "Yes"
+    loc = _nvd(v31=5.5, v31_vec="CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")
+    assert build_row("CVE-9999-0002", nvd_raw=json.dumps(loc), nvd_found=True)["remote"] == "No"
+    assert build_row("CVE-9999-0003", nvd_raw=None, nvd_found=False)["remote"] == "Unknown"
 
 
 def test_description_english_only():
@@ -289,6 +307,7 @@ def test_matrix_lists_rows_with_all_columns(tmp_path):
     assert "0.4200" in r.text                         # EPSS
     assert "no NVD record" in r.text                  # 0002 status
     assert "CISA KEV" in r.text and "EPSS Score" in r.text   # owner's headers
+    assert "Remotely exploitable" in r.text                  # new column
     assert 'href="/cve-matrix/1/CVE-9999-0001"' in r.text      # linkable (per-matrix)
     assert 'href="/cve-matrix/1/CVE-9999-0002"' not in r.text  # not linkable (no assessment)
     assert "1 KEV-listed" in r.text

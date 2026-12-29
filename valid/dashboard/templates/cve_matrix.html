@@ -8,7 +8,8 @@
     Accessibility, Recuperability, Vulnerability, Effect, Recognizability) with total
     and tier, CISA Known Exploited Vulnerabilities (KEV), Exploit Prediction Scoring
     System (EPSS) probability, Common Vulnerability Scoring System (CVSS) v3.1 and
-    v4.0 base scores, and a remote code execution (RCE) verdict.</p>
+    v4.0 base scores, a remote code execution (RCE) verdict, and whether the CVE is
+    remotely exploitable (reachable over a network).</p>
 
   {% if not available %}
     <p class="empty">No cohort data yet. This view fills in once the cohort has been
@@ -29,10 +30,11 @@
       <table id="matrix-table">
         <thead>
           <tr>
-            <th>CVE</th><th>Title</th><th>Tier</th>
-            {% for d in dimensions %}<th title="{{ d }}">{{ dim_abbr[d] }}</th>{% endfor %}
-            <th>Total</th>
-            <th>CISA KEV</th><th>EPSS Score</th><th>CVSS 3.1</th><th>CVSS 4.0</th><th>RCE</th>
+            <th>CVE</th><th class="title">Title</th><th>Tier</th>
+            {% for d in dimensions %}<th class="dim" title="{{ d }}">{{ dim_abbr[d] }}</th>{% endfor %}
+            <th class="num">Total</th>
+            <th>CISA KEV</th><th class="num">EPSS Score</th><th class="num">CVSS 3.1</th>
+            <th class="num">CVSS 4.0</th><th>RCE</th><th>Remotely exploitable</th>
             <th>Status</th>
           </tr>
         </thead>
@@ -43,14 +45,15 @@
               <td class="title">{{ r.title }}</td>
               <td>{% if r.tier %}<span class="tier tier-{{ r.tier|lower|replace(' ','') }}">{{ r.tier }}</span>{% else %}-{% endif %}</td>
               {% for d in dimensions %}
-                <td>{{ r.dimensions[d] if r.dimensions[d] is not none else '-' }}</td>
+                <td class="dim">{{ r.dimensions[d] if r.dimensions[d] is not none else '-' }}</td>
               {% endfor %}
-              <td>{% if r.total is not none %}{{ r.total }}{% if r.max_total %}/{{ r.max_total }}{% endif %}{% else %}-{% endif %}</td>
+              <td class="num">{% if r.total is not none %}{{ r.total }}{% if r.max_total %}/{{ r.max_total }}{% endif %}{% else %}-{% endif %}</td>
               <td>{% if r.kev %}<span class="yes">Yes</span>{% else %}<span class="no">No</span>{% endif %}</td>
-              <td>{% if r.epss is not none %}{{ "%.4f"|format(r.epss) }}{% else %}-{% endif %}</td>
-              <td>{% if r.cvss_v31 is not none %}{{ "%.1f"|format(r.cvss_v31) }}{% else %}-{% endif %}</td>
-              <td>{% if r.cvss_v40 is not none %}{{ "%.1f"|format(r.cvss_v40) }}{% else %}-{% endif %}</td>
+              <td class="num">{% if r.epss is not none %}{{ "%.4f"|format(r.epss) }}{% else %}-{% endif %}</td>
+              <td class="num">{% if r.cvss_v31 is not none %}{{ "%.1f"|format(r.cvss_v31) }}{% else %}-{% endif %}</td>
+              <td class="num">{% if r.cvss_v40 is not none %}{{ "%.1f"|format(r.cvss_v40) }}{% else %}-{% endif %}</td>
               <td>{% if r.rce == 'Yes' %}<span class="yes">Yes</span>{% elif r.rce == 'No' %}<span class="no">No</span>{% else %}<span class="unk">Unknown</span>{% endif %}</td>
+              <td>{% if r.remote == 'Yes' %}<span class="yes">Yes</span>{% elif r.remote == 'No' %}<span class="no">No</span>{% else %}<span class="unk">Unknown</span>{% endif %}</td>
               <td>
                 {%- if r.status == 'assessed' %}scored
                 {%- elif r.status == 'no-nvd' %}<span class="note">no NVD record</span>
@@ -69,6 +72,12 @@
     rejected, or arbitrary code or command execution is stated but no attack vector is
     known. CVSS 4.0 is blank for CVEs published before it existed. CARVER rule and
     evidence are on each CVE's drill-down.</p>
+    <p class="note">Remotely exploitable is read from the CVSS attack vector: "Yes" for a
+    network vector (AV:N), including cases that need user interaction; "No" for a known
+    non-network vector (Adjacent, Local, or Physical); "Unknown" when no CVSS vector is
+    available. RCE and Remotely exploitable come from different sources (the CVE text
+    versus the CVSS vector), so they can disagree, for example text that states remote
+    code execution on a CVE scored with a local vector.</p>
     <script src="/static/matrix-scroll.js"></script>
   {% endif %}
 {% endblock %}
