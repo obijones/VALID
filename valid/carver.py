@@ -7,6 +7,7 @@ and a confidence level. All numbers come from carver_rubric.yaml.
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -182,8 +183,46 @@ def score_accessibility(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
     )
 
 
+# Box 2 of the Vulnerability ladder: the CVE is exploitable only once a victim is
+# reached by email or a non-default feature is turned on. Narrow, positive-evidence
+# patterns only: a miss costs one point and the matched phrase is shown as evidence,
+# so the analyst can correct it. "enabled by default" means the opposite, so a
+# feature match near that phrase is dropped.
+_BOX2_EMAIL = re.compile(
+    r"(phishing"
+    r"|(?:crafted|malicious|specially[\- ]crafted)\s+e-?mails?"
+    r"|e-?mail\s+(?:attachment|message)s?"
+    r"|deliver(?:ed|y)?\s+(?:via|by|through)\s+e-?mail"
+    r"|via\s+a?\s*(?:crafted|malicious)\s+e-?mail)",
+    re.I,
+)
+_BOX2_FEATURE = re.compile(
+    r"(must be enabled"
+    r"|requires?\s+[\w\-\. ]{3,30}\s+to be (?:enabled|configured|turned on)"
+    r"|when\s+[\w\-\. ]{3,30}\s+is enabled"
+    r"|only (?:exploitable|vulnerable|affected) (?:when|if)\b"
+    r"|\bopt-in\b)",
+    re.I,
+)
+_BOX2_NOT_DEFAULT = re.compile(r"enabled by default", re.I)
+
+
+def _box2_delivery(text: str) -> tuple[str, str] | None:
+    """Return (kind, matched phrase) when the text describes box-2 exploitation
+    (email delivery or a non-default feature that must be enabled), else None."""
+    m = _BOX2_EMAIL.search(text)
+    if m:
+        return "email", m.group(0)
+    m = _BOX2_FEATURE.search(text)
+    if m and not _BOX2_NOT_DEFAULT.search(text[max(0, m.start() - 30): m.end() + 30]):
+        return "feature", m.group(0)
+    return None
+
+
 def score_vulnerability(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
-    # v2 rates exploitation maturity (no EPSS in the score; EPSS stays a column).
+    # v2 rates exploitation maturity along the Carver_Matrix_v2 ladder (no EPSS in
+    # the score; EPSS stays a column). Nothing falls to 1 for lack of signal; the
+    # floor is a best-effort 3.
     r = rubric["vulnerability"]
     pub = bool(inp.public_exploit_refs)
     cv = inp.cvss
@@ -199,6 +238,7 @@ def score_vulnerability(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
         else:
             m = dict(inp.msrc) if inp.msrc is not None else {}
             evidence.append(f"MSRC: {m.get('exploitation_status') or 'exploitation detected'}")
+    box2 = None if pub else _box2_delivery((inp.nvd.description if inp.nvd else "") or "")
     if pub and not ui_req:
         # Only claim "no user interaction required" when a CVSS vector confirms it;
         # with no vector the user-interaction requirement is simply unknown.
@@ -207,12 +247,19 @@ def score_vulnerability(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
     elif inp.exploited:
         src = "CISA KEV" if inp.kev_listed else "Microsoft"
         score, rule, conf = r["confirmed_exploited"], f"Confirmed exploitation ({src})", "high"
-    elif pub and ui_req:
-        score, rule, conf = r["public_exploit_user_action"], \
-            "Public exploit available, user interaction required", "high"
+    elif box2 is not None:
+        # Checked before the user-interaction branch: the owner's rule is that
+        # email delivery or a feature precondition does NOT rise to box 3.
+        kind, phrase = box2
+        rule = ("Exploitation requires delivery to a user by email" if kind == "email"
+                else "Exploitation requires a non-default feature to be enabled")
+        score, conf = r["email_or_feature_delivery"], "medium"
+        evidence.append(f'Matched text: "{phrase}"')
+    elif ui_req:
+        score, rule, conf = r["user_interaction_required"], "User interaction required", "high"
     else:
-        score, rule, conf = r["no_known_exploitation"], \
-            "No known public exploit or confirmed exploitation", "medium"
+        score, rule, conf = r["no_reported_exploitation"], \
+            "No reported exploitation; best-effort estimate", "low"
     if pub:
         evidence += [f"Exploit: {u}" for u in inp.public_exploit_refs[:3]]
     return DimensionScore("Vulnerability", clamp(score), rule, evidence, conf)
@@ -256,8 +303,12 @@ def score_effect(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
             "High confidentiality or availability impact"
     elif "LOW" in (cv.confidentiality, cv.integrity, cv.availability):
         score, rule = r["low_impact_only"], "Low impact only"
-    else:
+    elif cv.confidentiality == "NONE" and cv.integrity == "NONE" and cv.availability == "NONE":
         score, rule = r["no_impact"], "No confidentiality, integrity or availability impact"
+    else:
+        # CVSS vector present but the impact metrics did not parse: do not read that
+        # gap as "no impact" (which would be a 1). Fall back to the neutral default.
+        score, rule = r["no_cvss_default"], "Impact not rated in the CVSS vector; default used"
     return DimensionScore(
         "Effect", clamp(score), rule, [f"CVSS {cv.version}: {cv.vector}"], "high")
 

@@ -22,14 +22,15 @@ from .conftest import EDGE_CVE, LIB_CVE
 
 
 def test_kev_listing_moves_medium_to_emergency(cfg):
-    # A high-criticality identity product with full impact but no exploitation sits
-    # in MEDIUM; a KEV listing raises Vulnerability to the confirmed-exploitation
-    # level (+3) and that lifts the total over the EMERGENCY threshold. This is the
-    # v2 analogue of the old KEV auto-escalation, now via the pure total band.
+    # A high-criticality identity product with high (not full) impact and no
+    # exploitation sits just inside MEDIUM; a KEV listing raises Vulnerability from
+    # the best-effort baseline (3) to the confirmed-exploitation level (4), and that
+    # one point lifts the total over the EMERGENCY threshold. This is the v2
+    # analogue of the old KEV auto-escalation, now via the pure total band.
     cls = Classification(category="Identity and access", criticality=10,
                          recognizability=6, accessibility=4, method="keyword",
                          product_text="sso gateway", matched_keywords=["sso"], weight=2)
-    cvss = parse_vector("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8, "nvd", origin="nvd")
+    cvss = parse_vector("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N", 7.5, "nvd", origin="nvd")
     nvd = NvdInfo(cve_id="CVE-9999-3", description="information disclosure", published=None,
                   status="Analyzed", cvss=cvss, references=[])
     base = Inputs(cve_id="CVE-9999-3", kev=None, nvd=nvd, epss=None, classification=cls)
@@ -39,7 +40,7 @@ def test_kev_listing_moves_medium_to_emergency(cfg):
                     kev={"date_added": "2026-01-01", "known_ransomware_use": "Unknown"})
     a1 = score_item(listed, cfg.rubric)
     assert a1["tier"] == "EMERGENCY"
-    assert a1["total"] == a0["total"] + 3
+    assert a1["total"] == a0["total"] + 1
 
 
 def _run(cfg, conn, client):

@@ -35,7 +35,7 @@ DIMENSION_BLURB = {
     "Criticality": "The affected product's disaster-recovery tier when deployed, estimated from its category until the analyst confirms it against the DR lookup.",
     "Accessibility": "The deployed product category's typical network exposure (internet-facing down to segmented or air-gapped).",
     "Recuperability": "Recoverability: the same disaster-recovery tier as Criticality, how hard the asset is to restore after an incident.",
-    "Vulnerability": "Exploitation maturity, from a public exploit or confirmed exploitation down to no known exploitation (EPSS is shown separately, not in this score).",
+    "Vulnerability": "Exploitation maturity, from a public exploit or confirmed exploitation down to a best-effort estimate when none is reported (EPSS is shown separately, not in this score).",
     "Effect": "The technical impact if exploited, from remote code execution or full impact down to none.",
     "Recognizability": "A category-level estimate of how easily a threat actor can find exposed instances.",
 }
@@ -82,6 +82,16 @@ _WHOLE_RULE_PLAIN = {
         "Vulnerabilities catalog)",
     "Confirmed exploitation (Microsoft)":
         "confirmed exploited in the wild (reported by Microsoft)",
+    "User interaction required":
+        "exploitation needs user interaction (not reported exploited in the wild)",
+    "No reported exploitation; best-effort estimate":
+        "no reported exploitation, so a best-effort estimate was used",
+    "Exploitation requires delivery to a user by email":
+        "exploitation requires reaching a user by email (for example phishing)",
+    "Exploitation requires a non-default feature to be enabled":
+        "exploitation requires a non-default feature to be turned on",
+    "Impact not rated in the CVSS vector; default used":
+        "the CVSS vector did not rate impact, so a default score was used",
 }
 
 # Fixed phrase-for-phrase swaps (after the trailing score math is stripped).
