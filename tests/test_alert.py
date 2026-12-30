@@ -181,7 +181,8 @@ def test_evil_title_cannot_inject_a_header(conn, fake_smtp, monkeypatch):
 # ---- window independence through the CLI ----
 
 def _seed_db(tmp_path, cves):
-    """cves: list of (cve_id, activity_days_ago). Each is an Act now assessment."""
+    """cves: list of (cve_id, activity_days_ago). Each is an EMERGENCY assessment
+    (the live CARVER v2 trigger tier in config/alerts.yaml)."""
     path = str(tmp_path / "valid.db")
     conn = db.connect(path)
     for cve, age in cves:
@@ -189,9 +190,9 @@ def _seed_db(tmp_path, cves):
         conn.execute("INSERT INTO items (cve_id, first_seen, origins, last_activity) "
                      "VALUES (?,?,?,?)", (cve, iso, '["f"]', iso))
         db.save_assessment(conn, {
-            "cve_id": cve, "tier": "Act now", "tier_meaning": "", "tier_evidence": "",
-            "total": 58, "max_total": 60, "scored_at": db.utcnow(precise=True), "flags": [],
-            "dimensions": [{"dimension": "Criticality", "score": 8, "rule": "",
+            "cve_id": cve, "tier": "EMERGENCY", "tier_meaning": "", "tier_evidence": "",
+            "total": 28, "max_total": 30, "scored_at": db.utcnow(precise=True), "flags": [],
+            "dimensions": [{"dimension": "Criticality", "score": 5, "rule": "",
                             "evidence": [], "confidence": "High"}],
             "facts": {"title": f"{cve} title"}})
     conn.commit()
@@ -200,7 +201,7 @@ def _seed_db(tmp_path, cves):
 
 
 def test_cli_alert_selection_ignores_the_day_window(tmp_path, capsys):
-    # A dormant Act now CVE (10 days old) must still be considered, or a retry or
+    # A dormant EMERGENCY CVE (10 days old) must still be considered, or a retry or
     # a days-old analyst promotion would be lost to the daily window.
     path = _seed_db(tmp_path, [("CVE-2026-OLD", 10), ("CVE-2026-NEW", 0)])
     rc = main(["--db", path, "--config-dir", "config", "alert", "--dry-run"])
@@ -233,4 +234,4 @@ def test_cli_baseline_covers_the_whole_backlog(tmp_path):
     conn = db.connect(path)
     recorded = db.alerts_sent_map(conn)
     conn.close()
-    assert recorded == {"CVE-2026-OLD": "Act now", "CVE-2026-NEW": "Act now"}
+    assert recorded == {"CVE-2026-OLD": "EMERGENCY", "CVE-2026-NEW": "EMERGENCY"}

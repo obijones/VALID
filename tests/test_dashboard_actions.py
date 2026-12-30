@@ -94,10 +94,10 @@ def test_dimension_override_persists_and_rerenders(tmp_path):
     path, _ = _seed(tmp_path)
     c = _client(path)
     r = c.post(f"/cve/{CVE}/dimension", headers=HX,
-               data={"dimension": "Effect", "score": "10", "reason": "mass data loss"})
+               data={"dimension": "Effect", "score": "5", "reason": "mass data loss"})
     assert r.status_code == 200
     assert "mass data loss" in r.text
-    assert _dim(path, CVE, "Effect")["score"] == 10
+    assert _dim(path, CVE, "Effect")["score"] == 5
 
 
 def test_dimension_validation(tmp_path):
@@ -137,8 +137,8 @@ def test_revert_restores_baseline(tmp_path):
     base = _dim(path, CVE, "Vulnerability")["score"]
     c = _client(path)
     c.post(f"/cve/{CVE}/dimension", headers=HX,
-           data={"dimension": "Vulnerability", "score": "10", "reason": "poc"})
-    assert _dim(path, CVE, "Vulnerability")["score"] == 10
+           data={"dimension": "Vulnerability", "score": "5", "reason": "poc"})
+    assert _dim(path, CVE, "Vulnerability")["score"] == 5
     c.post(f"/cve/{CVE}/revert", headers=HX, data={"field": "dim:Vulnerability"})
     assert _dim(path, CVE, "Vulnerability")["score"] == base
 
@@ -259,7 +259,7 @@ def test_actions_stay_enabled_when_db_is_one_migration_behind(tmp_path):
     c = _client(path)
     assert "Actions are disabled" not in c.get(f"/cve/{CVE}").text
     r = c.post(f"/cve/{CVE}/dimension", headers=HX,
-               data={"dimension": "Effect", "score": "9", "reason": "still works"})
+               data={"dimension": "Effect", "score": "5", "reason": "still works"})
     assert r.status_code == 200
 
 

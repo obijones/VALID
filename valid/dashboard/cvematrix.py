@@ -21,6 +21,7 @@ from typing import Any
 
 from ..cvss import Cvss, parse_vector
 from ..pipeline import DIMENSION_NAMES
+from ..rce import classify_rce  # shared RCE classifier (also used by the scorer)
 
 # Short column headers for the six CARVER dimensions, in scoring order.
 DIMENSION_ABBR = {
@@ -29,13 +30,14 @@ DIMENSION_ABBR = {
 }
 
 # One plain line per dimension, shown in the "why" popover to orient the analyst.
+# CARVER v2 (scores 1 to 5).
 DIMENSION_BLURB = {
-    "Criticality": "The affected product's role when deployed in a typical enterprise.",
-    "Accessibility": "How reachable the vulnerable component is to a threat actor.",
-    "Recuperability": "How hard it is to recover, from patch availability and impact.",
-    "Vulnerability": "How likely exploitation is, from known exploitation (CISA KEV), EPSS probability and attack complexity.",
-    "Effect": "The impact if exploited, from the confidentiality, integrity and availability triad.",
-    "Recognizability": "A category-level estimate of how easily a threat actor can find exposed instances, a placeholder until internet-exposure data is added.",
+    "Criticality": "The affected product's disaster-recovery tier when deployed, estimated from its category until the analyst confirms it against the DR lookup.",
+    "Accessibility": "The deployed product category's typical network exposure (internet-facing down to segmented or air-gapped).",
+    "Recuperability": "Recoverability: the same disaster-recovery tier as Criticality, how hard the asset is to restore after an incident.",
+    "Vulnerability": "Exploitation maturity, from a public exploit or confirmed exploitation down to no known exploitation (EPSS is shown separately, not in this score).",
+    "Effect": "The technical impact if exploited, from remote code execution or full impact down to none.",
+    "Recognizability": "A category-level estimate of how easily a threat actor can find exposed instances.",
 }
 
 # ---- plain-language rendering of the scorer's terse rules (display only) ----
@@ -66,6 +68,20 @@ _WHOLE_RULE_PLAIN = {
         "no confirmed exploitation and no EPSS score yet",
     "Listed in CISA KEV (exploitation confirmed)":
         "confirmed exploited in the wild (CISA Known Exploited Vulnerabilities)",
+    # CARVER v2 category-derived and exploitation rules: keep the popover plain and
+    # spell out the acronyms (DR = disaster recovery, KEV = Known Exploited
+    # Vulnerabilities).
+    "Recoverability from product category DR tier":
+        "recoverability estimated from the product category's disaster-recovery (DR) tier",
+    "Accessibility from product category exposure":
+        "network exposure estimated from the product category",
+    "Recognizability from product category discoverability":
+        "discoverability estimated from the product category",
+    "Confirmed exploitation (CISA KEV)":
+        "confirmed exploited in the wild (listed in the CISA Known Exploited "
+        "Vulnerabilities catalog)",
+    "Confirmed exploitation (Microsoft)":
+        "confirmed exploited in the wild (reported by Microsoft)",
 }
 
 # Fixed phrase-for-phrase swaps (after the trailing score math is stripped).
@@ -199,21 +215,6 @@ def plain_tier_evidence(text: str | None) -> str | None:
 # NVD metric key and Vulnrichment CVE-5.0 key for each version we surface.
 _VERSION_KEYS = {"3.1": ("cvssMetricV31", "cvssV3_1"), "4.0": ("cvssMetricV40", "cvssV4_0")}
 
-_RCE_DIRECT = re.compile(
-    r"\bremote code[\s-]?execution\b|\brce\b|"
-    r"remotely\s+execut\w*\s+(?:arbitrary\s+)?code|"
-    r"execut\w*\s+(?:arbitrary\s+)?code\s+(?:remotely|over\s+(?:a\s+)?network|across\s+(?:a\s+)?network)",
-    re.I)
-# "arbitrary <code|commands>" but not "arbitrary SQL/JavaScript/web/HTML/script ..."
-# (the standard SQL-injection and cross-site-scripting wording), plus code/command
-# injection. Gated on a network attack vector in classify_rce.
-_RCE_ARBITRARY = re.compile(
-    r"arbitrary\s+(?!sql\b|javascript\b|web\b|html\b|script\b)(?:[\w-]+\s+){0,2}(?:code|commands?)\b"
-    r"|\b(?:os\s+|shell\s+)?command\s+injection\b"
-    r"|\bcode\s+injection\b",
-    re.I)
-
-
 def _as_dict(raw_json: Any) -> dict | None:
     if not raw_json:
         return None
@@ -317,21 +318,6 @@ def remotely_exploitable(attack_vector: str | None) -> str:
     if attack_vector is None:
         return "Unknown"
     return "Yes" if attack_vector == "NETWORK" else "No"
-
-
-def classify_rce(text: str | None, attack_vector: str | None = None) -> str:
-    """"Yes" / "No" / "Unknown" per the fixed rule in the module docstring."""
-    if not text or not text.strip():
-        return "Unknown"
-    if _RCE_DIRECT.search(text):
-        return "Yes"
-    if _RCE_ARBITRARY.search(text):
-        if attack_vector == "NETWORK":
-            return "Yes"
-        if attack_vector is None:   # arbitrary code, but we cannot confirm it is remote
-            return "Unknown"
-        return "No"                 # a known non-network vector: not remote
-    return "No"
 
 
 def _dimension_scores(assessment: dict | None) -> dict[str, int | None]:

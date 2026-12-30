@@ -8,15 +8,25 @@
 # The categories, examples and low/high scores match the
 # "CARVER Criticality Rubric (Assumed Deployment)" Sheet. Keep them in sync.
 #
+# SCALES: criticality_low/high and recognizability are on a 1 to 10 scale (kept
+# so the non-CVE item role scoring in item_score.py is unchanged). The CARVER v2
+# scorer maps them to its 1 to 5 scale with (x + 1) // 2. Criticality doubles as
+# the product's initial disaster-recovery (DR) tier, which is also used for
+# Recoverability (owner decision); an analyst confirms it against the manual DR
+# lookup and overrides on the dashboard if it differs.
+#
 # keywords: matched as whole words (case-insensitive) against the vendor and
 #   product names from CISA KEV and the NVD Common Platform Enumeration (CPE)
 #   entries (weight 2), and against the vulnerability description (weight 1).
 #   The category with the highest weighted hit count wins; ties go to the
 #   higher Criticality. Matched keywords are recorded as evidence.
-# recognizability: placeholder discoverability score (1 to 10) for the
-#   category, used until internet-exposure data (for example Shodan or Censys
-#   counts) is added. Edge devices are easy to fingerprint from the internet;
-#   libraries buried inside other software are not.
+# accessibility: the category's typical network exposure on the CARVER v2 1 to 5
+#   scale (used directly, not mapped), because VALID has no per-asset network
+#   data. Edge and internet-facing web products are highly exposed; internal
+#   libraries are not.
+# recognizability: discoverability score (1 to 10, mapped to 1 to 5) for the
+#   category. Edge devices are easy to fingerprint from the internet; libraries
+#   buried inside other software are not.
 
 # Which point of a low/high range to use: low, mid, or high
 score_point: mid
@@ -25,6 +35,7 @@ score_point: mid
 unclassified:
   criticality: 5
   recognizability: 5
+  accessibility: 3
 
 categories:
   - name: Identity and access
@@ -32,6 +43,7 @@ categories:
     criticality_low: 10
     criticality_high: 10
     recognizability: 6
+    accessibility: 4
     keywords:
       - active directory
       - adfs
@@ -61,6 +73,7 @@ categories:
     criticality_low: 9
     criticality_high: 9
     recognizability: 9
+    accessibility: 5
     keywords:
       - vpn
       - ssl vpn
@@ -111,7 +124,8 @@ categories:
     # Microsoft Internet Information Services: an internet-facing web server.
     # Owner decision (2026-12-10): scored as edge/perimeter infrastructure, not a
     # web application host, because an exposed IIS instance is perimeter-facing,
-    # so an actively-exploited IIS CVE can reach "Act now" on criticality.
+    # so its edge-tier Criticality, Accessibility and Recognizability push an
+    # actively-exploited IIS CVE toward the top of the CARVER total.
     # Strong-text-only: match the product name, never a passing description
     # mention, so a web app that merely runs on IIS is not pulled into edge.
     strong_only_keywords:
@@ -123,6 +137,7 @@ categories:
     criticality_low: 9
     criticality_high: 9
     recognizability: 7
+    accessibility: 4
     keywords:
       - screenconnect
       - connectwise
@@ -153,6 +168,7 @@ categories:
     criticality_low: 8
     criticality_high: 8
     recognizability: 4
+    accessibility: 3
     keywords:
       - endpoint detection
       - edr
@@ -174,6 +190,7 @@ categories:
     criticality_low: 8
     criticality_high: 8
     recognizability: 5
+    accessibility: 3
     keywords:
       - database
       - sql server
@@ -201,6 +218,7 @@ categories:
     criticality_low: 7
     criticality_high: 7
     recognizability: 7
+    accessibility: 4
     keywords:
       - exchange server
       - sharepoint
@@ -242,6 +260,7 @@ categories:
     criticality_low: 5
     criticality_high: 7
     recognizability: 8
+    accessibility: 5
     keywords:
       - wordpress
       - drupal
@@ -272,6 +291,7 @@ categories:
     criticality_low: 6
     criticality_high: 7
     recognizability: 3
+    accessibility: 2
     keywords:
       - windows
       - linux kernel
@@ -292,6 +312,7 @@ categories:
     criticality_low: 5
     criticality_high: 7
     recognizability: 3
+    accessibility: 2
     notes: Depends on where the component typically runs
     keywords:
       - library
@@ -322,6 +343,7 @@ categories:
     criticality_low: 3
     criticality_high: 4
     recognizability: 2
+    accessibility: 2
     keywords:
       - winrar
       - 7-zip
@@ -336,6 +358,7 @@ categories:
     criticality_low: 2
     criticality_high: 3
     recognizability: 8
+    accessibility: 4
     keywords:
       - router
       - camera

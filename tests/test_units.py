@@ -65,18 +65,17 @@ def test_classify_unclassified_and_override(cfg):
 
 def test_tiers(cfg):
     r = cfg.rubric
-    # KEV + high-criticality product: Act now (the original branch).
-    assert assign_tier(r, kev_listed=True, criticality=9, effect=5, total=40)["name"] == "Act now"
-    # KEV + lower-criticality but high impact: Act now (the added branch).
-    t = assign_tier(r, kev_listed=True, criticality=6, effect=9, total=45)
-    assert t["name"] == "Act now" and "Effect 9 >= 9" in t["evidence"]
-    # KEV, lower criticality AND low impact: stays Prioritize.
-    assert assign_tier(r, kev_listed=True, criticality=5, effect=5, total=35)["name"] == "Prioritize"
-    # High impact but NOT exploited: the impact branch needs KEV, so Prioritize/Routine only.
-    assert assign_tier(r, kev_listed=False, criticality=6, effect=10, total=44)["name"] == "Prioritize"
-    assert assign_tier(r, kev_listed=False, criticality=9, effect=5, total=44)["name"] == "Prioritize"
-    assert assign_tier(r, kev_listed=False, criticality=6, effect=5, total=33)["name"] == "Routine"
-    assert assign_tier(r, kev_listed=False, criticality=3, effect=2, total=20)["name"] == "Awareness"
+    # CARVER v2 tiers are pure total bands (of 30): 25+ EMERGENCY, 13 to 24 MEDIUM,
+    # else LOW. Exploitation and per-dimension scores do not change the tier.
+    assert assign_tier(r, kev_listed=True, criticality=5, effect=5, total=25)["name"] == "EMERGENCY"
+    assert assign_tier(r, kev_listed=False, criticality=1, effect=1, total=30)["name"] == "EMERGENCY"
+    assert assign_tier(r, kev_listed=True, criticality=5, effect=5, total=24)["name"] == "MEDIUM"
+    assert assign_tier(r, kev_listed=False, criticality=1, effect=1, total=13)["name"] == "MEDIUM"
+    assert assign_tier(r, kev_listed=False, criticality=1, effect=1, total=12)["name"] == "LOW"
+    assert assign_tier(r, kev_listed=True, criticality=5, effect=5, total=6)["name"] == "LOW"
+    # The tier evidence names the total threshold that fired.
+    t = assign_tier(r, kev_listed=True, criticality=5, effect=5, total=25)
+    assert "total 25 >= 25" in t["evidence"]
 
 
 def test_rubric_rejects_unknown_tier_condition_key(cfg):

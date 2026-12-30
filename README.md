@@ -35,9 +35,10 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> eei -> re
   an existing assessment unchanged and only score CVEs not yet assessed (unless
   you re-score with `valid score --rescore`). The one exception is CISA KEV: a
   CVE whose KEV state escalates after it was scored (newly listed, or its
-  known-ransomware flag turning to Known) is re-tiered automatically at the end
-  of the score stage, so it reaches Act now and alerts when its Criticality or
-  Effect clear the bar, instead of keeping its pre-KEV tier. Analyst overrides,
+  known-ransomware flag turning to Known) is re-scored automatically at the end
+  of the score stage, raising its Vulnerability to the confirmed-exploitation
+  level, which can lift its total into a higher tier band (and so alert), instead
+  of keeping its pre-KEV tier. Analyst overrides,
   history and the report's Change column are preserved. This is escalate-only: a
   KEV entry CISA later withdraws does not de-escalate a stored assessment.
 - **follow** (optional, off by default): fetches the primary sources an
@@ -118,7 +119,7 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> eei -> re
   stored with a hash of its brief, so a re-extraction or re-score marks it stale
   rather than showing an out-of-date summary. Enabled in `config/llm.yaml`
   (`eei.enabled`, off by default; `scope_tiers` limits which tiers get one, the
-  default being Act now and Prioritize); it spends API credit and needs
+  default being EMERGENCY); it spends API credit and needs
   `ANTHROPIC_API_KEY_VALID` set. With no key, the stage skips and the rest of the
   run still completes.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
@@ -261,48 +262,61 @@ file, so copying only the main file gives a stale database.
 
 ### Email alerts (opt-in)
 
-Off by default. To turn on the Act now email digest:
+Off by default. To turn on the EMERGENCY email digest:
 
 ```bash
 export VALID_SMTP_HOST="smtp.example.com"
 export VALID_SMTP_FROM="valid@example.com"
 export VALID_SMTP_TO="soc@example.com, lead@example.com"   # comma-separated
 export SMTP_PASSWORD_VALID="your-app-password"             # never committed
-valid alert --baseline            # record the whole current Act now backlog as already alerted (sends nothing)
+valid alert --baseline            # record the whole current EMERGENCY backlog as already alerted (sends nothing)
 # then set `enabled: true` in config/alerts.yaml
 ```
 
-After that, `valid run` (or `valid alert`) emails a digest only for CVEs that
-newly reach Act now. Alerting is window-independent (it ignores `--days`): it
-works from every current assessment, so the baseline covers the whole backlog
-and a retry is never lost when a CVE's activity ages out of the daily window. A
-failed send is not recorded, so it retries next run, and the command exits
-nonzero so a cron job notices.
+The tiers that trigger an alert are set by `trigger_tiers` in
+`config/alerts.yaml` (EMERGENCY by default). After that, `valid run` (or `valid
+alert`) emails a digest only for CVEs that newly reach a trigger tier. Alerting
+is window-independent (it ignores `--days`): it works from every current
+assessment, so the baseline covers the whole backlog and a retry is never lost
+when a CVE's activity ages out of the daily window. A failed send is not
+recorded, so it retries next run, and the command exits nonzero so a cron job
+notices.
 
-A CVE that CISA adds to KEV after it was first scored is re-tiered automatically
-(see the score stage above), so a newly exploited CVE escalates and alerts
-without a manual re-score.
+A CVE that CISA adds to KEV after it was first scored is re-scored automatically
+(see the score stage above), so a newly exploited CVE can cross into a trigger
+tier and alert without a manual re-score.
 
 ## How the scores work
 
+CARVER v2 (`Carver_Matrix_v2`): every dimension is scored 1 to 5, for a total out
+of 30. Four dimensions come from the product-role category table
+(`config/criticality.yaml`); the category table stores Criticality and
+Recognizability on a 1 to 10 role scale (shared with the non-CVE item scoring),
+which the scorer maps to 1 to 5 with `(x + 1) // 2`.
+
 | Dimension | Inputs | Notes |
 |---|---|---|
-| Criticality | Product role category | Assumes the product is deployed. No organizational data. |
-| Accessibility | CVSS attack vector, privileges, user interaction | Network, no privileges scores highest |
-| Recuperability | NVD Patch and Mitigation reference tags, CVSS integrity and availability impact | Patch status is "unknown" (middle score, low confidence) while NVD analysis is pending |
-| Vulnerability | KEV listing, EPSS percentile, attack complexity, public exploit references | KEV = 10; anything else caps at 9 |
-| Effect | CVSS confidentiality, integrity, availability impact; scope; KEV ransomware use | |
-| Recognizability | Category discoverability, public exploit references | Placeholder until internet exposure data is added |
+| Criticality | Product role category | The category's disaster-recovery (DR) tier, assuming the product is deployed. An initial estimate the analyst confirms against the manual DR lookup. |
+| Accessibility | Product category network exposure | A category-level estimate (1 to 5), not the CVSS attack vector: VALID has no per-asset network data. |
+| Recuperability | Product category DR tier | Recoverability: the same DR tier as Criticality (owner decision). |
+| Vulnerability | Public exploit references, CISA KEV / Microsoft exploitation | Exploitation maturity: public exploit with no user action (5), confirmed exploited (4), public exploit needing user action (3), none (1). EPSS is shown as a column, not folded into the score. |
+| Effect | CVSS confidentiality, integrity, availability impact; remote code execution in the text | Remote code execution or full impact (5) down to no impact (1). |
+| Recognizability | Product category discoverability | A category-level estimate of how easily exposed instances are found. |
 
-Tiers (first match wins, set in `carver_rubric.yaml`):
+Tiers are pure total bands (first match wins, set in `carver_rubric.yaml`):
 
-1. **Act now**: KEV listed, and either Criticality 8 or higher or Effect 9 or higher
-2. **Prioritize**: KEV listed, or total 42 or higher
-3. **Routine**: total 30 or higher
-4. **Awareness**: everything else
+1. **EMERGENCY**: total 25 or higher
+2. **MEDIUM**: total 13 to 24
+3. **LOW**: total 12 or lower
 
-All numbers are starting values. Calibrate them against past items you have
-already triaged before relying on the tiers.
+Exploitation and per-dimension scores no longer force a tier on their own; they
+raise the total, and the total sets the tier. All numbers are starting values.
+Calibrate them against past items you have already triaged before relying on the
+tiers.
+
+CVEs scored before the v2 cutover keep their v1 assessment (total out of 60,
+tiers Act now / Prioritize / Routine / Awareness) until a `valid score --rescore`;
+reports and the dashboard sort the two rubrics together by severity.
 
 ## Correcting a category
 

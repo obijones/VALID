@@ -40,6 +40,7 @@ from ..report import (
     load_one_cve,
     non_cve_item_json,
     sort_assessments,
+    tier_sort_key,
 )
 from .health import Thresholds, classify_source, parse_ts
 from .cvematrix import (DIMENSION_ABBR, DIMENSION_BLURB, build_matrix, plain_rule,
@@ -554,10 +555,11 @@ def create_app(
             conn.close()
         rows = build_matrix(cohort, assessments=assessments, kev=kev, msrc=msrc,
                             epss=epss, nvd=nvd, vuln=vuln)
-        # Worst first, the way the report sorts: by tier rank, then CARVER total
-        # descending; unassessed rows (tier None) rank last.
-        rank = {t["name"]: i for i, t in enumerate(cfg.rubric.get("tiers", []))}
-        rows.sort(key=lambda r: (rank.get(r["tier"], 99), -(r["total"] or 0), r["cve_id"]))
+        # Worst first, the way the report sorts: by tier severity (spanning both
+        # rubric versions), then CARVER total as a fraction of its own maximum;
+        # unassessed rows (tier None) rank last.
+        rows.sort(key=lambda r: tier_sort_key(
+            r["tier"], r["total"], r.get("max_total"), r["cve_id"]))
         counts = {
             "total": len(rows),
             "assessed": sum(1 for r in rows if r["total"] is not None),
@@ -656,8 +658,12 @@ def create_app(
                                     detail=f"{cve_id} has no {dimension} score")
             # The popover shows a plain-language rule and drops the raw CVSS vector
             # line; the exact shorthand and score math stay on the drill-down.
+            # Each CARVER dimension is scored out of a sixth of the total maximum
+            # (v2 /30 -> 5, legacy v1 /60 -> 10), so a not-yet-re-scored row still
+            # shows the right denominator.
+            max_total = data.get("max_total") or 30
             ctx.update(
-                score=det.get("score"), out_of=10,
+                score=det.get("score"), out_of=max(1, int(max_total) // 6),
                 rule=plain_rule(det.get("rule")),
                 evidence=popover_evidence(det.get("evidence")),
                 confidence=det.get("confidence"), blurb=DIMENSION_BLURB.get(dimension),
@@ -685,8 +691,8 @@ def create_app(
         cve = _require_assessed(cve_id)
         if dimension not in DIMENSION_NAMES:
             raise HTTPException(status_code=422, detail="unknown dimension")
-        if not 1 <= score <= 10:
-            raise HTTPException(status_code=422, detail="score must be 1 to 10")
+        if not 1 <= score <= 5:
+            raise HTTPException(status_code=422, detail="score must be 1 to 5")
         if not reason.strip():
             raise HTTPException(status_code=422, detail="a reason is required")
 

@@ -364,6 +364,6 @@ def test_eei_stage_skips_when_disabled(conn, tmp_path):
 def test_eei_config_parses_and_is_enabled():
     cfg = load_llm_config("config")
     assert cfg.eei.enabled is True  # turned on in production 2026-12-13
-    assert cfg.eei.scope_tiers == ("Act now", "Prioritize")
+    assert cfg.eei.scope_tiers == ("EMERGENCY",)  # CARVER v2 top tier
     assert dict(cfg.eei.acronyms)["KEV"] == "Known Exploited Vulnerabilities"
     assert "unprecedented" in cfg.eei.banned_phrases

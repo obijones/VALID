@@ -20,6 +20,7 @@ class Classification:
     category: str | None
     criticality: int
     recognizability: int
+    accessibility: int = 3   # category network-exposure estimate (CARVER v2)
     matched_keywords: list[str] = field(default_factory=list)
     weight: int = 0
     method: str = "keyword"          # keyword, override, or unclassified
@@ -67,6 +68,7 @@ def classify(
             category=cat["name"],
             criticality=point_score(cat["criticality_low"], cat["criticality_high"], point),
             recognizability=int(cat["recognizability"]),
+            accessibility=int(cat["accessibility"]),
             method="override",
             product_text=strong,
         )
@@ -103,10 +105,13 @@ def classify(
 
     if best is None:
         un = cfg.get("unclassified", {})
+        # criticality/recognizability are on the 1 to 10 role scale (default 5, the
+        # documented midpoint); accessibility is on the CARVER v2 1 to 5 scale.
         return Classification(
             category=None,
             criticality=int(un.get("criticality", 5)),
             recognizability=int(un.get("recognizability", 5)),
+            accessibility=int(un.get("accessibility", 3)),
             method="unclassified",
             product_text=strong,
         )
@@ -116,6 +121,7 @@ def classify(
         category=cat["name"],
         criticality=crit,
         recognizability=int(cat["recognizability"]),
+        accessibility=int(cat["accessibility"]),
         matched_keywords=matched,
         weight=weight,
         product_text=strong,

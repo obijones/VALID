@@ -1,106 +1,40 @@
-# Rule-based Criticality, Accessibility, Recuperability, Vulnerability,
-# Effect, Recognizability (CARVER) rubric
+# CARVER v2 rubric (Carver_Matrix_v2). Each dimension is scored 1 to 5; the
+# total is out of 30. Change the numbers here, not in code.
 #
-# Every dimension is scored 1 to 10 (higher = more risk). The total is out
-# of 60. Each score records the rule that fired and its evidence, so an
-# analyst can see why. Change the numbers here, not in code.
-
-accessibility:
-  # Common Vulnerability Scoring System (CVSS) attack vector
-  attack_vector:
-    NETWORK: 8
-    ADJACENT_NETWORK: 5
-    LOCAL: 3
-    PHYSICAL: 1
-  privileges_required_none_bonus: 2
-  privileges_required_high_penalty: 2
-  user_interaction_required_penalty: 1
-  no_cvss_default: 5
-
-recuperability:
-  # Higher = harder to recover. Patch status comes from NVD reference tags.
-  patch_available: 3
-  mitigation_only: 5
-  no_fix_found: 7
-  integrity_high_bonus: 2
-  availability_high_bonus: 1
-  scope_changed_bonus: 1
+# Criticality, Recoverability (stored key "Recuperability"), Accessibility and
+# Recognizability come from the product-category table in criticality.yaml
+# (Criticality and Recoverability are both the category's disaster-recovery tier;
+# the analyst refines them after the manual DR lookup via the dashboard override).
+# Only Vulnerability and Effect are derived from CVE signals, below.
 
 vulnerability:
-  # Confirmed exploitation (KEV listing) scores the maximum.
-  kev_listed: 10
-  # Exploit Prediction Scoring System (EPSS) percentile bands, checked top down
-  epss_percentile_bands:
-    - min: 0.95
-      score: 8
-    - min: 0.80
-      score: 6
-    - min: 0.50
-      score: 4
-    - min: 0.0
-      score: 2
-  low_attack_complexity_bonus: 1
-  public_exploit_reference_bonus: 1
-  # A non-KEV item can never reach the KEV score
-  non_kev_cap: 9
-  no_data_default: 3
+  # Exploitation maturity. EPSS is deliberately NOT in the score (owner decision);
+  # it stays a separate column. Checked in this order.
+  public_exploit_no_user_action: 5   # public PoC/exploit, no user interaction needed
+  confirmed_exploited: 4             # CISA KEV or Microsoft-confirmed, no public code
+  public_exploit_user_action: 3      # public exploit, but user interaction required
+  no_known_exploitation: 1           # no public exploit and no confirmed exploitation
 
 effect:
-  # Sum CVSS confidentiality, integrity, availability impact
-  # (HIGH = 2, LOW = 1, NONE = 0), giving 0 to 6, then map:
-  impact_sum_map:
-    0: 1
-    1: 2
-    2: 4
-    3: 5
-    4: 7
-    5: 8
-    6: 9
-  scope_changed_bonus: 1
-  known_ransomware_use_bonus: 1
-  no_cvss_default: 5
+  # Technical impact, from RCE detection and the CVSS impact triad.
+  rce_or_full_impact: 5              # remote code execution, or C+I+A all HIGH
+  high_integrity: 4
+  high_confidentiality_or_availability: 3
+  low_impact_only: 2
+  no_impact: 1
+  no_cvss_default: 3                 # no CVSS impact data to judge from
 
-recognizability:
-  # Comes from the category table until exposure data is added.
-  public_exploit_reference_bonus: 1
-
-# Tiers are checked top down; the first match wins.
-#
-# Condition keys (validated at config load; an unknown or misspelled key is
-# rejected rather than silently ignored): kev_listed (bool), min_criticality,
-# min_effect, min_total. A `when` block requires every key; a `when_any` list
-# matches if any one of its blocks fully matches.
-#
-# kev_listed matches confirmed exploitation from EITHER authoritative source:
-# CISA KEV, or Microsoft's own CVRF "Exploited:Yes" flag (so a Microsoft-
-# confirmed-exploited CVE escalates the same way, even before CISA lists it). The
-# key keeps its historical name; the tier reason names whichever source applied.
+# Tiers are pure total bands (owner decision): no exploitation or per-dimension
+# condition. Checked top down; the first match wins. The total is out of 30.
 tiers:
-  - name: Act now
-    meaning: Confirmed exploitation of a high-criticality product or high-impact vulnerability
-    # Owner decision (2026-12-10): confirmed exploitation (KEV) of EITHER a
-    # high-criticality product (the original rule) OR a high-impact vulnerability
-    # reaches "Act now", regardless of product category. min_effect 9 means the
-    # Effect dimension (CVSS confidentiality/integrity/availability impact, plus
-    # scope and ransomware bonuses) is severe; it needs a real CVSS vector (the
-    # no-CVSS default is 5), so a CVE with no impact data cannot reach this tier
-    # on impact alone. This lifts actively-exploited, high-impact CVEs on
-    # lower-criticality categories (developer libraries, web servers) out of
-    # Prioritize, the gap the .NET Framework / IIS use case exposed.
-    when_any:
-      - kev_listed: true
-        min_criticality: 8
-      - kev_listed: true
-        min_effect: 9
-  - name: Prioritize
-    meaning: Confirmed exploitation of a lower-criticality, lower-impact product, or a high total
-    when_any:
-      - kev_listed: true
-      - min_total: 42
-  - name: Routine
-    meaning: Handle in the normal remediation cycle
+  - name: EMERGENCY
+    meaning: Total severity 25 to 30 (of 30)
     when:
-      min_total: 30
-  - name: Awareness
-    meaning: Track only
+      min_total: 25
+  - name: MEDIUM
+    meaning: Total severity 13 to 24 (of 30)
+    when:
+      min_total: 13
+  - name: LOW
+    meaning: Total severity 6 to 12 (of 30)
     when: {}

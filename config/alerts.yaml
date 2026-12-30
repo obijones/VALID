@@ -1,4 +1,4 @@
-# Email alerting for CVEs that newly reach an alert tier (Act now). Off by
+# Email alerting for CVEs that newly reach an alert tier (EMERGENCY). Off by
 # default. This file holds only non-identifying settings and is committed; the
 # addresses and the password come from the environment, never from here:
 #
@@ -8,9 +8,9 @@
 #   VALID_SMTP_TO         recipient(s), comma-separated
 #   SMTP_PASSWORD_VALID   SMTP password or app password
 #
-# First-time setup (avoids a flood of the existing Act now backlog):
+# First-time setup (avoids a flood of the existing EMERGENCY backlog):
 #   1. set the env vars above
-#   2. run `valid alert --baseline` once (records the current Act now set as
+#   2. run `valid alert --baseline` once (records the current EMERGENCY set as
 #      already-alerted, sends nothing)
 #   3. set `enabled: true` here
 # From then on, only CVEs that newly reach a trigger tier send an email.
@@ -19,7 +19,7 @@ enabled: false
 
 # Tiers that trigger an alert the first time a CVE reaches them.
 trigger_tiers:
-  - Act now
+  - EMERGENCY
 
 # Transport security: "starttls" (usually port 587) or "ssl" (implicit TLS,
 # usually port 465). The certificate is always verified.

@@ -56,7 +56,7 @@ class _Settings:
 
 
 def trigger_tiers(cfg: Any) -> set[str]:
-    return set((cfg.alerts or {}).get("trigger_tiers") or ["Act now"])
+    return set((cfg.alerts or {}).get("trigger_tiers") or ["EMERGENCY"])
 
 
 def _resolve_settings(cfg: Any) -> tuple[_Settings | None, str | None]:
@@ -97,7 +97,8 @@ def render_digest(items: list[dict[str, Any]], cfg: Any) -> tuple[str, str]:
     carries verified facts and an NVD link only."""
     prefix = (cfg.alerts or {}).get("subject_prefix", "VALID")
     n = len(items)
-    subject = f"{prefix}: {n} new Act now CVE(s)"
+    tiers = ", ".join(sorted(trigger_tiers(cfg)))
+    subject = f"{prefix}: {n} new {tiers} CVE(s)"
     lines = [f"{n} CVE(s) newly at an alert tier. Open the dashboard or the day's "
              "report for the full assessment.", ""]
     for a in items:

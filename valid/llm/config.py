@@ -90,7 +90,7 @@ class EEISettings:
     stays hashable."""
 
     enabled: bool = False
-    scope_tiers: tuple[str, ...] = ("Act now", "Prioritize")
+    scope_tiers: tuple[str, ...] = ("EMERGENCY",)
     max_cves_per_run: int = 150
     max_chars: int = 12000
     lane: str = "fast"

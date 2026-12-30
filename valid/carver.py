@@ -13,6 +13,14 @@ from typing import Any
 from .criticality import ASSUMPTION_LABEL, Classification
 from .cvss import Cvss
 from .enrich.nvd import NvdInfo
+from .rce import classify_rce
+
+# CARVER v2 rubric version, stamped onto every assessment. v1 scored each
+# dimension 1 to 10 (total out of 60); v2 scores 1 to 5 (total out of 30) and
+# reframes the dimensions per Carver_Matrix_v2. Stored assessments carry this so
+# the two scales can be told apart while production holds a mix of both.
+RUBRIC_VERSION = "v2"
+MAX_TOTAL = 30
 
 DIMENSIONS = [
     "Criticality",
@@ -37,7 +45,7 @@ class DimensionScore:
 
 
 def clamp(value: float) -> int:
-    return int(max(1, min(10, round(value))))
+    return int(max(1, min(5, round(value))))
 
 
 @dataclass
@@ -90,166 +98,165 @@ class Inputs:
 
 # ---- dimensions ----
 
+# CARVER v2 (Carver_Matrix_v2): each dimension scores 1 to 5.
+#
+# Criticality, Recoverability (stored key "Recuperability"), Accessibility and
+# Recognizability come from the product-category table in criticality.yaml.
+# Criticality and Recoverability are BOTH the category's disaster-recovery (DR)
+# derived value (owner decision): the category gives an initial estimate that the
+# analyst refines after the manual DR lookup, via the per-dimension override.
+# Vulnerability and Effect are derived from exploitation and impact signals here.
+
+_CONFIRM_DR = "Initial estimate from product category; confirm against the DR lookup."
+
+
+def _to5(score_10: int) -> int:
+    """Map a 1 to 10 category role score (criticality.yaml, shared with non-CVE
+    item scoring) to the CARVER v2 1 to 5 scale: 10,9 -> 5 ; 8,7 -> 4 ; and so on."""
+    return (int(score_10) + 1) // 2
+
+
+def _category_conf(c: Classification) -> str:
+    """Confidence for a category-derived dimension: high only when the analyst set
+    the category, low when nothing matched, medium otherwise (a DR-lookup estimate)."""
+    if c.method == "override":
+        return "high"
+    return "low" if c.flagged else "medium"
+
+
 def score_criticality(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
     c = inp.classification
+    crit = _to5(c.criticality)
     if c.method == "override":
         return DimensionScore(
-            "Criticality", c.criticality,
-            f"Analyst override: category '{c.category}'",
-            [ASSUMPTION_LABEL], "high",
+            "Criticality", crit,
+            f"Analyst override: category '{c.category}'", [ASSUMPTION_LABEL], "high",
         )
     if c.flagged:
         return DimensionScore(
-            "Criticality", c.criticality,
+            "Criticality", crit,
             "No category matched; default score used. Analyst review needed.",
-            [ASSUMPTION_LABEL, f"Product text: {c.product_text or 'none'}"], "low",
+            [ASSUMPTION_LABEL, f"Product text: {c.product_text or 'none'}", _CONFIRM_DR], "low",
         )
-    conf = "high" if c.weight >= 2 else "medium"
     return DimensionScore(
-        "Criticality", c.criticality,
+        "Criticality", crit,
         f"Category '{c.category}'",
-        [ASSUMPTION_LABEL, "Matched keywords: " + ", ".join(c.matched_keywords)], conf,
-    )
-
-
-def score_accessibility(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
-    r = rubric["accessibility"]
-    cv = inp.cvss
-    if not cv or not cv.attack_vector:
-        return DimensionScore(
-            "Accessibility", r["no_cvss_default"],
-            "No CVSS vector available; default used", ["NVD has no CVSS for this CVE yet"], "low",
-        )
-    score = r["attack_vector"].get(cv.attack_vector, r["no_cvss_default"])
-    parts = [f"attack vector {cv.attack_vector} = {score}"]
-    if cv.privileges_required == "NONE":
-        score += r["privileges_required_none_bonus"]
-        parts.append(f"no privileges required +{r['privileges_required_none_bonus']}")
-    elif cv.privileges_required == "HIGH":
-        score -= r["privileges_required_high_penalty"]
-        parts.append(f"high privileges required -{r['privileges_required_high_penalty']}")
-    if cv.user_interaction == "REQUIRED":
-        score -= r["user_interaction_required_penalty"]
-        parts.append(f"user interaction required -{r['user_interaction_required_penalty']}")
-    return DimensionScore(
-        "Accessibility", clamp(score), "; ".join(parts),
-        [f"CVSS {cv.version}: {cv.vector}"], "high",
+        [ASSUMPTION_LABEL, "Matched keywords: " + ", ".join(c.matched_keywords), _CONFIRM_DR],
+        "medium",
     )
 
 
 def score_recuperability(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
-    r = rubric["recuperability"]
-    nvd = inp.nvd
-    evidence: list[str] = []
-    conf = "high"
-    if nvd and nvd.refs_with_tag("Patch"):
-        score, parts = r["patch_available"], ["patch reference found"]
-        evidence += [f"Patch: {u}" for u in nvd.refs_with_tag("Patch")[:3]]
-    elif nvd and nvd.refs_with_tag("Mitigation"):
-        score, parts = r["mitigation_only"], ["mitigation reference only, no patch reference"]
-        evidence += [f"Mitigation: {u}" for u in nvd.refs_with_tag("Mitigation")[:3]]
-    elif nvd and nvd.analyzed:
-        score, parts = r["no_fix_found"], ["NVD analysis lists no patch or mitigation reference"]
-        conf = "medium"
-    else:
-        # Unanalyzed records usually have untagged references, so absence of a
-        # Patch tag means nothing. Use the middle value and say so.
-        score, parts = r["mitigation_only"], ["patch status unknown (NVD analysis pending)"]
-        conf = "low"
-    cv = inp.cvss
-    if cv:
-        if cv.integrity == "HIGH":
-            score += r["integrity_high_bonus"]
-            parts.append(f"high integrity impact +{r['integrity_high_bonus']}")
-        if cv.availability == "HIGH":
-            score += r["availability_high_bonus"]
-            parts.append(f"high availability impact +{r['availability_high_bonus']}")
-        if cv.scope_changed:
-            score += r["scope_changed_bonus"]
-            parts.append(f"impact beyond the vulnerable component +{r['scope_changed_bonus']}")
-    return DimensionScore("Recuperability", clamp(score), "; ".join(parts), evidence, conf)
+    # Recoverability (display label) shares the Criticality DR tier by owner
+    # decision, so it takes the same category-derived value.
+    c = inp.classification
+    return DimensionScore(
+        "Recuperability", _to5(c.criticality),
+        "Recoverability from product category DR tier",
+        [ASSUMPTION_LABEL, f"Category '{c.category or 'unclassified'}'", _CONFIRM_DR],
+        _category_conf(c),
+    )
+
+
+def score_accessibility(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
+    # VALID has no per-asset network data, so Accessibility is the deployed
+    # category's typical network exposure (owner decision), not the CVSS vector.
+    c = inp.classification
+    return DimensionScore(
+        "Accessibility", c.accessibility,
+        "Accessibility from product category exposure",
+        [f"Category '{c.category or 'unclassified'}' network exposure"],
+        _category_conf(c),
+    )
 
 
 def score_vulnerability(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
+    # v2 rates exploitation maturity (no EPSS in the score; EPSS stays a column).
     r = rubric["vulnerability"]
-    if inp.kev_listed:
-        k = inp.kev or {}
-        return DimensionScore(
-            "Vulnerability", r["kev_listed"],
-            "Listed in CISA KEV (exploitation confirmed)",
-            [f"KEV date added: {k.get('date_added')}", f"KEV due date: {k.get('due_date')}"],
-            "high",
-        )
-    if inp.msrc_exploited:
-        # Microsoft confirms exploitation, but CISA has not listed it in KEV (yet):
-        # the same confirmed-exploitation signal, so the same maximum score.
-        status = (inp.msrc["exploitation_status"] or "exploitation detected")
-        return DimensionScore(
-            "Vulnerability", r["kev_listed"],
-            "Microsoft reports confirmed exploitation (not yet in CISA KEV)",
-            [f"MSRC: {status}", f"MSRC update guide: {inp.msrc['update_guide_url']}"],
-            "high",
-        )
-    pct = (inp.epss or {}).get("percentile")
-    evidence: list[str] = []
-    if pct is None:
-        score, parts, conf = r["no_data_default"], ["no KEV listing and no EPSS score yet"], "low"
-    else:
-        score = next(b["score"] for b in r["epss_percentile_bands"] if pct >= b["min"])
-        parts = [f"EPSS {pct * 100:.1f}th percentile = {score}"]
-        evidence.append(
-            f"EPSS {inp.epss.get('epss'):.4f} ({pct * 100:.1f}th percentile) on {inp.epss.get('score_date')}"
-        )
-        conf = "high"
+    pub = bool(inp.public_exploit_refs)
     cv = inp.cvss
-    if cv and cv.attack_complexity == "LOW":
-        score += r["low_attack_complexity_bonus"]
-        parts.append(f"low attack complexity +{r['low_attack_complexity_bonus']}")
-    if inp.public_exploit_refs:
-        score += r["public_exploit_reference_bonus"]
-        parts.append(f"public exploit reference +{r['public_exploit_reference_bonus']}")
+    ui_req = bool(cv and cv.user_interaction == "REQUIRED")
+    ui_known = cv is not None and cv.user_interaction is not None
+    evidence: list[str] = []
+    # Confirmed-exploitation evidence is recorded whenever a source confirms it,
+    # whatever level the dimension lands on (so a public exploit that is also
+    # KEV-listed still names the source).
+    if inp.exploited:
+        if inp.kev_listed:
+            evidence.append(f"KEV date added: {(inp.kev or {}).get('date_added')}")
+        else:
+            m = dict(inp.msrc) if inp.msrc is not None else {}
+            evidence.append(f"MSRC: {m.get('exploitation_status') or 'exploitation detected'}")
+    if pub and not ui_req:
+        # Only claim "no user interaction required" when a CVSS vector confirms it;
+        # with no vector the user-interaction requirement is simply unknown.
+        rule = "Public exploit available" + (", no user interaction required" if ui_known else "")
+        score, conf = r["public_exploit_no_user_action"], "high"
+    elif inp.exploited:
+        src = "CISA KEV" if inp.kev_listed else "Microsoft"
+        score, rule, conf = r["confirmed_exploited"], f"Confirmed exploitation ({src})", "high"
+    elif pub and ui_req:
+        score, rule, conf = r["public_exploit_user_action"], \
+            "Public exploit available, user interaction required", "high"
+    else:
+        score, rule, conf = r["no_known_exploitation"], \
+            "No known public exploit or confirmed exploitation", "medium"
+    if pub:
         evidence += [f"Exploit: {u}" for u in inp.public_exploit_refs[:3]]
-    score = min(score, r["non_kev_cap"])
-    return DimensionScore("Vulnerability", clamp(score), "; ".join(parts), evidence, conf)
+    return DimensionScore("Vulnerability", clamp(score), rule, evidence, conf)
 
 
-_IMPACT_POINTS = {"HIGH": 2, "LOW": 1, "NONE": 0, None: 0}
+def _rce_text(inp: Inputs) -> str:
+    kev = inp.kev or {}
+    msrc = dict(inp.msrc) if inp.msrc is not None else {}
+    parts = [
+        inp.nvd.description if inp.nvd else None,
+        kev.get("short_description"), kev.get("vulnerability_name"),
+        msrc.get("impact"),  # Microsoft's CVE-specific impact, e.g. "Remote Code Execution"
+    ]
+    return " ".join(p for p in parts if p)
 
 
 def score_effect(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
+    # v2 rates technical impact: RCE or full impact highest, down to no impact.
     r = rubric["effect"]
     cv = inp.cvss
+    av = cv.attack_vector if cv else None
+    rce = classify_rce(_rce_text(inp), av) == "Yes"
     if not cv:
-        score, parts, conf, evidence = r["no_cvss_default"], ["No CVSS impact data; default used"], "low", []
+        # Remote code execution stated in the text is a full-impact signal even
+        # without a CVSS vector, so it must not fall through to the default.
+        if rce:
+            return DimensionScore(
+                "Effect", r["rce_or_full_impact"], "Remote code execution",
+                ["Remote code execution identified from the description"], "medium")
+        return DimensionScore(
+            "Effect", r["no_cvss_default"], "No CVSS impact data; default used", [], "low")
+    all_high = cv.confidentiality == "HIGH" and cv.integrity == "HIGH" and cv.availability == "HIGH"
+    if rce or all_high:
+        score, rule = r["rce_or_full_impact"], (
+            "Remote code execution" if rce else
+            "Full confidentiality, integrity and availability impact")
+    elif cv.integrity == "HIGH":
+        score, rule = r["high_integrity"], "High integrity impact"
+    elif cv.confidentiality == "HIGH" or cv.availability == "HIGH":
+        score, rule = r["high_confidentiality_or_availability"], \
+            "High confidentiality or availability impact"
+    elif "LOW" in (cv.confidentiality, cv.integrity, cv.availability):
+        score, rule = r["low_impact_only"], "Low impact only"
     else:
-        total = sum(_IMPACT_POINTS[x] for x in (cv.confidentiality, cv.integrity, cv.availability))
-        score = r["impact_sum_map"][total]
-        parts = [
-            f"impact C:{cv.confidentiality} I:{cv.integrity} A:{cv.availability} (sum {total}) = {score}"
-        ]
-        if cv.scope_changed:
-            score += r["scope_changed_bonus"]
-            parts.append(f"impact beyond the vulnerable component +{r['scope_changed_bonus']}")
-        conf, evidence = "high", [f"CVSS {cv.version}: {cv.vector}"]
-    if inp.kev and (inp.kev.get("known_ransomware_use") or "").lower() == "known":
-        score += r["known_ransomware_use_bonus"]
-        parts.append(f"KEV notes known ransomware use +{r['known_ransomware_use_bonus']}")
-    return DimensionScore("Effect", clamp(score), "; ".join(parts), evidence, conf)
+        score, rule = r["no_impact"], "No confidentiality, integrity or availability impact"
+    return DimensionScore(
+        "Effect", clamp(score), rule, [f"CVSS {cv.version}: {cv.vector}"], "high")
 
 
 def score_recognizability(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
-    r = rubric["recognizability"]
     c = inp.classification
-    score = c.recognizability
-    label = c.category or "unclassified"
-    parts = [f"category '{label}' discoverability = {score}"]
-    if inp.public_exploit_refs:
-        score += r["public_exploit_reference_bonus"]
-        parts.append(f"public exploit reference +{r['public_exploit_reference_bonus']}")
     return DimensionScore(
-        "Recognizability", clamp(score), "; ".join(parts),
-        ["Placeholder until internet exposure data is added"],
-        "low" if c.flagged else "medium",
+        "Recognizability", _to5(c.recognizability),
+        "Recognizability from product category discoverability",
+        [f"Category '{c.category or 'unclassified'}' discoverability"],
+        _category_conf(c),
     )
 
 
@@ -311,7 +318,7 @@ def assign_tier(
                 "meaning": tier.get("meaning", ""),
                 "evidence": _condition_reason(matched, criticality, effect, total, exploited_source),
             }
-    return {"name": "Awareness", "meaning": "", "evidence": "default (no higher tier matched)"}
+    return {"name": "LOW", "meaning": "", "evidence": "default (no higher tier matched)"}
 
 
 def score_item(inp: Inputs, rubric: dict[str, Any]) -> dict[str, Any]:
@@ -324,18 +331,22 @@ def score_item(inp: Inputs, rubric: dict[str, Any]) -> dict[str, Any]:
         score_recognizability(inp, rubric),
     ]
     total = sum(d.score for d in dims)
-    # dims: Criticality, Accessibility, Recuperability, Vulnerability, Effect,
-    # Recognizability. The tier reads Criticality (0) and Effect (4).
+    # v2 tiers are pure total bands, so assign_tier ignores the Criticality and
+    # Effect arguments; they are still passed for signature stability.
     tier = assign_tier(rubric, inp.exploited, dims[0].score, dims[4].score, total,
                        exploited_source=inp.exploited_source)
     flags = []
     if inp.classification.flagged:
-        flags.append("Product category not recognized; Criticality uses the default")
+        flags.append("Product category not recognized; Criticality, Recoverability, "
+                     "Accessibility and Recognizability use the default")
         if not inp.classification.product_text:
             flags.append(
                 "No structured vendor or product; identify it from the description "
                 "and source articles."
             )
+    else:
+        flags.append("Criticality and Recoverability are category estimates; confirm "
+                     "against the DR lookup and override if they differ")
     if inp.nvd is None:
         flags.append("No NVD record found")
     elif inp.nvd.rejected:
@@ -349,11 +360,11 @@ def score_item(inp: Inputs, rubric: dict[str, Any]) -> dict[str, Any]:
         flags.append(f"NVD status '{inp.nvd.status}'; scores may change after analysis")
     cv = inp.cvss
     if cv is None:
-        flags.append("No CVSS vector; Accessibility and Effect use defaults")
+        flags.append("No CVSS vector; Effect uses the default")
     elif cv.origin == "vulnrichment":
         flags.append(
             f"CVSS from CISA Vulnrichment ({cv.source}); NVD has not published a vector, "
-            "so Accessibility and Effect may change after NVD analysis"
+            "so Effect may change after NVD analysis"
         )
     low = [d.dimension for d in dims if d.confidence == "low"]
     if low:
@@ -361,7 +372,8 @@ def score_item(inp: Inputs, rubric: dict[str, Any]) -> dict[str, Any]:
     return {
         "cve_id": inp.cve_id,
         "total": total,
-        "max_total": 60,
+        "max_total": MAX_TOTAL,
+        "rubric_version": RUBRIC_VERSION,
         "tier": tier["name"],
         "tier_meaning": tier["meaning"],
         "tier_evidence": tier["evidence"],

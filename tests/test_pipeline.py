@@ -24,18 +24,21 @@ def test_collection_and_dedup(cfg, conn, client):
     assert db.get_kev(conn, "CVE-2019-0001") is not None  # stored for lookups
 
 
-def test_edge_kev_item_is_act_now(cfg, conn, client):
+def test_edge_kev_item_is_emergency(cfg, conn, client):
+    # CARVER v2: edge/perimeter, KEV-listed, public exploit, all-HIGH impact -> every
+    # dimension 5, total 30, EMERGENCY.
     _, scored = _run(cfg, conn, client)
     a = scored[EDGE_CVE]
     dims = {d["dimension"]: d["score"] for d in a["dimensions"]}
-    assert dims["Criticality"] == 9
-    assert dims["Vulnerability"] == 10
-    assert dims["Accessibility"] == 10          # network 8 + no privileges 2
-    assert dims["Recuperability"] == 6          # patch 3 + integrity 2 + availability 1
-    assert dims["Effect"] == 10                 # all high 9 + ransomware 1
-    assert dims["Recognizability"] == 10        # edge 9 + public exploit 1
-    assert a["tier"] == "Act now"
-    assert a["total"] == sum(dims.values())
+    assert dims["Criticality"] == 5             # edge category 9 -> 5
+    assert dims["Recuperability"] == 5          # same DR tier as Criticality
+    assert dims["Accessibility"] == 5           # edge category exposure
+    assert dims["Vulnerability"] == 5           # public exploit, no user interaction
+    assert dims["Effect"] == 5                  # RCE / all-HIGH impact
+    assert dims["Recognizability"] == 5         # edge category discoverability 9 -> 5
+    assert a["tier"] == "EMERGENCY"
+    assert a["total"] == sum(dims.values()) == 30
+    assert a["max_total"] == 30 and a["rubric_version"] == "v2"
     # NVD's Primary score wins over the vendor's Secondary score
     assert a["facts"]["cvss"]["availability"] == "HIGH"
     assert len(a["facts"]["articles"]) == 1
@@ -46,8 +49,10 @@ def test_library_news_item(cfg, conn, client):
     a = scored[LIB_CVE]
     dims = {d["dimension"]: d["score"] for d in a["dimensions"]}
     assert a["classification"]["category"] == "Developer libraries and components"
-    assert dims["Vulnerability"] == 5           # EPSS pct 0.61 -> 4, low complexity +1
-    assert a["tier"] in {"Routine", "Awareness"}
+    # v2: not KEV-listed and no public exploit reference -> Vulnerability 1 (EPSS is
+    # not in the v2 score).
+    assert dims["Vulnerability"] == 1
+    assert a["tier"] in {"MEDIUM", "LOW"}
     assert a["facts"]["kev"] is None
 
 
@@ -59,15 +64,16 @@ def test_pending_item_flags_and_defaults(cfg, conn, client):
     assert any("No CVSS" in f for f in a["flags"])
     rec = next(d for d in a["dimensions"] if d["dimension"] == "Recuperability")
     assert rec["confidence"] == "low"
-    # KEV listed but criticality default 5 -> not Act now
-    assert a["tier"] == "Prioritize"
+    # v2: KEV-listed (Vulnerability 4) but unclassified defaults (3 each) and no CVSS
+    # (Effect default 3) -> total 19 -> MEDIUM.
+    assert a["tier"] == "MEDIUM"
 
 
 def test_report_rendering(cfg, conn, client, tmp_path):
     _run(cfg, conn, client)
     out = write_reports(db.latest_assessments(conn), cfg.rubric, tmp_path)
     index = (out / "index.md").read_text()
-    assert index.index(EDGE_CVE) < index.index(LIB_CVE)   # Act now sorts first
+    assert index.index(EDGE_CVE) < index.index(LIB_CVE)   # EMERGENCY sorts first
     item = (out / "items" / f"{EDGE_CVE}.md").read_text()
     assert "Criticality assumes the affected product is deployed." in item
     assert "—" not in index + item                    # no em-dashes
@@ -82,13 +88,13 @@ def test_report_rendering(cfg, conn, client, tmp_path):
 def test_scored_cve_is_not_rescored(cfg, conn, client):
     # Owner decision: a CVE is scored once and not re-scored on a later run.
     _, scored = _run(cfg, conn, client)
-    assert scored[PENDING_CVE]["tier"] == "Prioritize"
+    assert scored[PENDING_CVE]["tier"] == "MEDIUM"
     # An override that would flip the tier has no effect once the CVE is scored.
     cfg.criticality["overrides"] = {PENDING_CVE: "Edge and perimeter"}
     rescored = {a["cve_id"]: a for a in run_scoring(conn, cfg, item_ids(conn, None))}
     assert PENDING_CVE not in rescored                    # skipped, not re-scored
     latest = {a["cve_id"]: a for a in db.latest_assessments(conn)}
-    assert latest[PENDING_CVE]["tier"] == "Prioritize"    # stored assessment unchanged
+    assert latest[PENDING_CVE]["tier"] == "MEDIUM"        # stored assessment unchanged
     n = conn.execute(
         "SELECT COUNT(*) FROM assessments WHERE cve_id = ?", (PENDING_CVE,)
     ).fetchone()[0]

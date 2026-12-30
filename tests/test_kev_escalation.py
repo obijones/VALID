@@ -8,13 +8,38 @@ from __future__ import annotations
 import json
 
 from valid import alert, db
+from valid.carver import Inputs, score_item
 from valid.collectors import run_collectors
+from valid.criticality import Classification
+from valid.cvss import parse_vector
+from valid.enrich.nvd import NvdInfo
 from valid.pipeline import (
     _kev_state_changed, item_ids, repatch_cve, rescore_for_kev_changes,
     run_enrichment, run_scoring,
 )
 
 from .conftest import EDGE_CVE, LIB_CVE
+
+
+def test_kev_listing_moves_medium_to_emergency(cfg):
+    # A high-criticality identity product with full impact but no exploitation sits
+    # in MEDIUM; a KEV listing raises Vulnerability to the confirmed-exploitation
+    # level (+3) and that lifts the total over the EMERGENCY threshold. This is the
+    # v2 analogue of the old KEV auto-escalation, now via the pure total band.
+    cls = Classification(category="Identity and access", criticality=10,
+                         recognizability=6, accessibility=4, method="keyword",
+                         product_text="sso gateway", matched_keywords=["sso"], weight=2)
+    cvss = parse_vector("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8, "nvd", origin="nvd")
+    nvd = NvdInfo(cve_id="CVE-9999-3", description="information disclosure", published=None,
+                  status="Analyzed", cvss=cvss, references=[])
+    base = Inputs(cve_id="CVE-9999-3", kev=None, nvd=nvd, epss=None, classification=cls)
+    a0 = score_item(base, cfg.rubric)
+    assert a0["tier"] == "MEDIUM"
+    listed = Inputs(cve_id="CVE-9999-3", nvd=nvd, epss=None, classification=cls,
+                    kev={"date_added": "2026-01-01", "known_ransomware_use": "Unknown"})
+    a1 = score_item(listed, cfg.rubric)
+    assert a1["tier"] == "EMERGENCY"
+    assert a1["total"] == a0["total"] + 3
 
 
 def _run(cfg, conn, client):
@@ -42,7 +67,7 @@ def test_kev_state_change_detection():
                               {"known_ransomware_use": "Unknown"}) is False
 
 
-def test_newly_kev_listed_cve_escalates_and_is_alertable(cfg, conn, client):
+def test_newly_kev_listed_cve_is_rescored_and_alertable(cfg, conn, client):
     run_collectors(cfg.enabled_sources(), conn, client, cfg.defaults)
     ids = item_ids(conn, None)
     run_enrichment(conn, client, ids, nvd_api_key=None, sleep=False)
@@ -53,21 +78,21 @@ def test_newly_kev_listed_cve_escalates_and_is_alertable(cfg, conn, client):
     conn.commit()
     before = {a["cve_id"]: a for a in run_scoring(conn, cfg, ids)}[EDGE_CVE]
     assert before["facts"]["kev"] is None
-    assert _dims(before)["Vulnerability"] != 10
-    assert before["tier"] != "Act now"
+    # EDGE has a public exploit and all-HIGH impact, so it is EMERGENCY even before
+    # any KEV listing (v2 tiers are pure total bands).
+    assert before["tier"] == "EMERGENCY"
 
-    # CISA lists it. The stage re-tiers it this run.
+    # CISA lists it. The stage re-scores it this run and records the KEV facts.
     db.upsert_kev(conn, json.loads(raw))
     conn.commit()
     changed = rescore_for_kev_changes(conn, cfg)
     assert EDGE_CVE in [a["cve_id"] for a in changed]
 
     after = db.latest_assessment(conn, EDGE_CVE)
-    assert _dims(after)["Vulnerability"] == 10
-    assert after["tier"] == "Act now"
+    assert after["tier"] == "EMERGENCY"
     assert after["facts"]["kev"] is not None
 
-    cfg.alerts = {"enabled": True, "trigger_tiers": ["Act now"]}
+    cfg.alerts = {"enabled": True, "trigger_tiers": ["EMERGENCY"]}
     alertable = [x["cve_id"] for x in alert.alertable(conn, cfg, [after])]
     assert EDGE_CVE in alertable
 
@@ -94,15 +119,17 @@ def test_kev_rescore_fires_after_an_unrelated_edit_and_keeps_overrides(cfg, conn
         "shortDescription": "exploited in the wild", "requiredAction": "patch",
         "dueDate": "2026-02-15", "knownRansomwareCampaignUse": "Unknown"})
     db.save_override(conn, target_kind="cve", target_id=LIB_CVE,
-                     field="dim:Accessibility", value="7", reason="analyst note")
+                     field="dim:Accessibility", value="5", reason="analyst note")
     repatch_cve(conn, cfg, LIB_CVE, "dim:Accessibility")
     patched = db.latest_assessment(conn, LIB_CVE)
     assert patched["facts"]["kev"] is None            # pre-KEV facts carried forward
-    assert _dims(patched)["Accessibility"] == 7
+    assert _dims(patched)["Accessibility"] == 5
 
     changed = rescore_for_kev_changes(conn, cfg)
     assert LIB_CVE in [a["cve_id"] for a in changed]
     after = db.latest_assessment(conn, LIB_CVE)
-    assert _dims(after)["Vulnerability"] == 10        # KEV now drives Vulnerability
+    # KEV now drives Vulnerability: confirmed exploitation (4) on a CVE with no
+    # public exploit code.
+    assert _dims(after)["Vulnerability"] == cfg.rubric["vulnerability"]["confirmed_exploited"]
     assert after["facts"]["kev"] is not None
-    assert _dims(after)["Accessibility"] == 7         # override survived the rescore
+    assert _dims(after)["Accessibility"] == 5         # override survived the rescore

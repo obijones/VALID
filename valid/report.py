@@ -845,13 +845,37 @@ def _non_cve_index_section(items: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
-def _tier_rank(rubric: dict[str, Any]) -> dict[str, int]:
-    return {t["name"]: i for i, t in enumerate(rubric.get("tiers", []))}
+# Severity order spanning both rubric versions, so a mixed table (CARVER v1 rows
+# not yet re-scored, alongside v2 rows) sorts by real severity instead of dropping
+# every legacy tier to the bottom. v2 names and their v1 equivalents share a band.
+_TIER_SEVERITY = {
+    "EMERGENCY": 0, "Act now": 0,
+    "MEDIUM": 1, "Prioritize": 1,
+    "LOW": 2, "Routine": 2, "Awareness": 2,
+}
+
+
+def tier_severity(tier: str | None) -> int:
+    """Lower sorts first (more severe). Unknown tiers sort last."""
+    return _TIER_SEVERITY.get(tier or "", 99)
+
+
+def _norm_total(total: Any, max_total: Any) -> float:
+    """Total as a fraction of its own rubric's maximum, so a v1 /60 and a v2 /30
+    score compare on the same footing within a severity band."""
+    try:
+        return float(total) / float(max_total) if total and max_total else 0.0
+    except (TypeError, ValueError, ZeroDivisionError):
+        return 0.0
+
+
+def tier_sort_key(tier: str | None, total: Any, max_total: Any, tiebreak: str) -> tuple:
+    return (tier_severity(tier), -_norm_total(total, max_total), tiebreak)
 
 
 def sort_assessments(assessments: list[dict[str, Any]], rubric: dict[str, Any]) -> list[dict[str, Any]]:
-    rank = _tier_rank(rubric)
-    return sorted(assessments, key=lambda a: (rank.get(a["tier"], 99), -a["total"], a["cve_id"]))
+    return sorted(assessments, key=lambda a: tier_sort_key(
+        a["tier"], a["total"], a.get("max_total"), a["cve_id"]))
 
 
 def _cell(text: Any) -> str:

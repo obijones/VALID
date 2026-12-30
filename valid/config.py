@@ -141,12 +141,26 @@ def validate_criticality(data: dict[str, Any]) -> None:
         raise ConfigError("criticality.yaml score_point must be low, mid, or high")
     names = set()
     for cat in data.get("categories", []):
-        for key in ("name", "criticality_low", "criticality_high", "recognizability", "keywords"):
+        for key in ("name", "criticality_low", "criticality_high", "recognizability",
+                    "accessibility", "keywords"):
             if key not in cat:
                 raise ConfigError(f"Category {cat.get('name', '?')} is missing '{key}'")
+        # criticality_low/high and recognizability stay on the 1 to 10 role scale
+        # (shared with non-CVE item scoring); the CARVER v2 scorer maps them to 1 to 5.
         if not 1 <= cat["criticality_low"] <= cat["criticality_high"] <= 10:
             raise ConfigError(f"Category {cat['name']} needs 1 <= low <= high <= 10")
+        if not 1 <= cat["recognizability"] <= 10:
+            raise ConfigError(f"Category {cat['name']} needs 1 <= recognizability <= 10")
+        # accessibility is the CARVER v2 exposure value, already on the 1 to 5 scale.
+        if not 1 <= cat["accessibility"] <= 5:
+            raise ConfigError(f"Category {cat['name']} needs 1 <= accessibility <= 5")
         names.add(cat["name"])
+    un = data.get("unclassified", {})
+    for key in ("criticality", "recognizability"):
+        if not 1 <= un.get(key, 0) <= 10:
+            raise ConfigError(f"criticality.yaml unclassified needs 1 <= {key} <= 10")
+    if not 1 <= un.get("accessibility", 0) <= 5:
+        raise ConfigError("criticality.yaml unclassified needs 1 <= accessibility <= 5")
     for cve, cat_name in (data.get("overrides") or {}).items():
         if cat_name not in names:
             raise ConfigError(f"Override for {cve} names unknown category '{cat_name}'")
