@@ -42,7 +42,8 @@ from ..report import (
     sort_assessments,
 )
 from .health import Thresholds, classify_source, parse_ts
-from .cvematrix import DIMENSION_ABBR, DIMENSION_BLURB, build_matrix
+from .cvematrix import (DIMENSION_ABBR, DIMENSION_BLURB, build_matrix, plain_rule,
+                        plain_tier_evidence, popover_evidence)
 from .ondemand import read_request_mtime, request_state, write_request
 from .stats import build_runs_view
 from .today import active_stage, build_today_view, run_is_alive, run_state, RUN_LABELS
@@ -640,10 +641,11 @@ def create_app(
             "score": None, "out_of": None, "rule": None, "evidence": None,
             "confidence": None, "blurb": None, "note": None}
         if dimension == "Tier":
+            te = data.get("tier_evidence")
             ctx.update(
                 label="Tier", score=data.get("tier"),
                 rule=data.get("tier_meaning"),
-                evidence=[data["tier_evidence"]] if data.get("tier_evidence") else None,
+                evidence=[plain_tier_evidence(te)] if te else None,
                 note="Rows sort by tier first, then by total, so a CVE with a lower "
                      "total can rank above one with a higher total.")
         else:
@@ -652,10 +654,14 @@ def create_app(
             if det is None:
                 raise HTTPException(status_code=404,
                                     detail=f"{cve_id} has no {dimension} score")
+            # The popover shows a plain-language rule and drops the raw CVSS vector
+            # line; the exact shorthand and score math stay on the drill-down.
             ctx.update(
-                score=det.get("score"), out_of=10, rule=det.get("rule"),
-                evidence=det.get("evidence") or None, confidence=det.get("confidence"),
-                blurb=DIMENSION_BLURB.get(dimension))
+                score=det.get("score"), out_of=10,
+                rule=plain_rule(det.get("rule")),
+                evidence=popover_evidence(det.get("evidence")),
+                confidence=det.get("confidence"), blurb=DIMENSION_BLURB.get(dimension),
+                note="The exact scoring rule and evidence are on the drill-down.")
         return templates.TemplateResponse(request=request, name="why.html", context=ctx)
 
     # ---- CVE actions ----
