@@ -563,6 +563,31 @@ def _m017_pipeline_observability(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m018_vpr(conn: sqlite3.Connection) -> None:
+    """Tenable Vulnerability Priority Rating (VPR), read once from Tenable public
+    plugin pages for the CVE Matrix proof of concept. Display only: it never feeds
+    CARVER, tiering, alerts or EEI. One row per CVE. status records the outcome of
+    the lookup so the dashboard can tell a real score from "not checked yet":
+    'found' (a single-CVE plugin's exact VPR), 'approx' (only multi-CVE rollup
+    plugins, whose VPR is an upper bound), 'none' (no VPR coverage), or 'error' (the
+    lookup failed and should be retried). plugin_id and cve_count are kept for
+    diagnostics (which plugin the score came from, and how many CVEs it covered)."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS vpr (
+            cve_id         TEXT PRIMARY KEY,
+            vpr_score      REAL,
+            vpr_severity   TEXT,
+            vpr_percentile REAL,
+            status         TEXT NOT NULL,
+            plugin_id      TEXT,
+            cve_count      INTEGER,
+            checked_at     TEXT NOT NULL
+        );
+        """
+    )
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m001_published_iso_and_last_activity,
     _m002_article_revisions,
@@ -581,6 +606,7 @@ MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m015_alerts_sent,
     _m016_msrc,
     _m017_pipeline_observability,
+    _m018_vpr,
 ]
 
 
@@ -1089,6 +1115,45 @@ def save_epss(
 
 def get_epss(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM epss WHERE cve_id = ?", (cve_id,)).fetchone()
+
+
+def save_vpr(
+    conn: sqlite3.Connection,
+    cve_id: str,
+    *,
+    status: str,
+    vpr_score: float | None = None,
+    vpr_severity: str | None = None,
+    vpr_percentile: float | None = None,
+    plugin_id: str | None = None,
+    cve_count: int | None = None,
+) -> None:
+    """Store one VPR lookup result. A completed check ('found'/'approx'/'none') may
+    replace any prior row, but an 'error' must never overwrite a completed row (a
+    transient failure should not erase a good score), so an error is written only
+    when there is no row yet or the existing row is itself an error."""
+    if status == "error":
+        existing = conn.execute(
+            "SELECT status FROM vpr WHERE cve_id = ?", (cve_id,)
+        ).fetchone()
+        if existing is not None and existing[0] != "error":
+            return
+    conn.execute(
+        """INSERT INTO vpr (cve_id, vpr_score, vpr_severity, vpr_percentile,
+               status, plugin_id, cve_count, checked_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(cve_id) DO UPDATE SET vpr_score = excluded.vpr_score,
+               vpr_severity = excluded.vpr_severity,
+               vpr_percentile = excluded.vpr_percentile, status = excluded.status,
+               plugin_id = excluded.plugin_id, cve_count = excluded.cve_count,
+               checked_at = excluded.checked_at""",
+        (cve_id, vpr_score, vpr_severity, vpr_percentile, status, plugin_id,
+         cve_count, utcnow()),
+    )
+
+
+def get_vpr(conn: sqlite3.Connection, cve_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM vpr WHERE cve_id = ?", (cve_id,)).fetchone()
 
 
 # ---- assessments ----

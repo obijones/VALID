@@ -425,6 +425,47 @@ def test_matrix_lists_rows_with_all_columns(tmp_path):
     assert "/static/matrix-scroll.js" in r.text
 
 
+def _add_vpr(path):
+    conn = db.connect(path)
+    db.save_vpr(conn, "CVE-9999-0001", status="found", vpr_score=2.2, vpr_severity="low")
+    db.save_vpr(conn, "CVE-9999-0002", status="none")
+    db.save_vpr(conn, "CVE-9999-0003", status="approx", vpr_score=3.3, cve_count=2)
+    # CVE-9999-0004 is left unchecked (no vpr row) -> "-" and not counted as checked.
+    conn.commit()
+    conn.close()
+
+
+def test_matrix_vpr_column(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    adhoc = str(tmp_path / "batch-b.db")
+    _build_adhoc(adhoc)
+    _add_vpr(adhoc)
+    r = _client(main).get("/cve-matrix/1")
+    assert r.status_code == 200
+    assert ">VPR<" in r.text                       # the new column header
+    assert "2.2" in r.text                         # a single-CVE (found) score
+    assert "3.3" in r.text and 'class="approx"' in r.text   # rollup shown, marked approximate
+    assert "VPR checked 3/4" in r.text             # 3 completed, 1 not looked up yet
+
+
+def test_matrix_renders_without_vpr_table(tmp_path):
+    # A cohort DB that predates migration 18 (no vpr table): the column still renders,
+    # every cell is "-", and the checked count is 0, with no crash.
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    adhoc = str(tmp_path / "batch-b.db")
+    _build_adhoc(adhoc)
+    conn = db.connect(adhoc)
+    conn.execute("DROP TABLE vpr")
+    conn.commit()
+    conn.close()
+    r = _client(main).get("/cve-matrix/1")
+    assert r.status_code == 200
+    assert ">VPR<" in r.text
+    assert "VPR checked 0/4" in r.text
+
+
 def test_matrix_detail_is_readonly(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()

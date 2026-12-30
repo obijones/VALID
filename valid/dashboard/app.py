@@ -548,13 +548,17 @@ def create_app(
                 "SELECT v.cve_id, v.raw_json FROM vulnrichment v "
                 "JOIN batch_cohort b ON v.cve_id = b.cve_id WHERE v.found = 1")} \
                 if db.has_table(conn, "vulnrichment") else {}
+            vpr = {r["cve_id"]: r for r in conn.execute(
+                "SELECT v.cve_id, v.vpr_score, v.status FROM vpr v "
+                "JOIN batch_cohort b ON v.cve_id = b.cve_id")} \
+                if db.has_table(conn, "vpr") else {}
             as_of = conn.execute(
                 "SELECT MAX(a.scored_at) AS ms FROM assessments a "
                 "JOIN batch_cohort b ON a.cve_id = b.cve_id").fetchone()["ms"]
         finally:
             conn.close()
         rows = build_matrix(cohort, assessments=assessments, kev=kev, msrc=msrc,
-                            epss=epss, nvd=nvd, vuln=vuln)
+                            epss=epss, nvd=nvd, vuln=vuln, vpr=vpr)
         # Worst first, the way the report sorts: by tier severity (spanning both
         # rubric versions), then CARVER total as a fraction of its own maximum;
         # unassessed rows (tier None) rank last.
@@ -567,6 +571,10 @@ def create_app(
             "rce": sum(1 for r in rows if r["rce"] == "Yes"),
             "no_nvd": sum(1 for r in rows if r["status"] == "no-nvd"),
             "rejected": sum(1 for r in rows if r["status"] == "rejected"),
+            # VPR proof of concept: how many cohort CVEs have been looked up so far
+            # (any completed status), so a "-" is not mistaken for a finished zero.
+            "vpr_checked": sum(
+                1 for v in vpr.values() if v["status"] in ("found", "approx", "none")),
         }
         local = parse_ts(as_of).astimezone() if as_of else None
         base.update({"available": True, "rows": rows, "counts": counts,

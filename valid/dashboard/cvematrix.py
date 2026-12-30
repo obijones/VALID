@@ -352,7 +352,8 @@ def _dimension_scores(assessment: dict | None) -> dict[str, int | None]:
 
 def build_row(cve_id: str, *, assessment: dict | None = None, kev: dict | None = None,
               msrc: dict | None = None, epss: float | None = None, nvd_raw: Any = None,
-              nvd_found: bool | None = None, vuln_raw: Any = None) -> dict[str, Any]:
+              nvd_found: bool | None = None, vuln_raw: Any = None,
+              vpr: float | None = None, vpr_approx: bool = False) -> dict[str, Any]:
     """One display row. `status` is derived from the NVD record independently of the
     assessment, so a CVE with no NVD data never hides behind a bare score, and the
     cohort count is never silently short. `linkable` is true only when a read-only
@@ -405,6 +406,10 @@ def build_row(cve_id: str, *, assessment: dict | None = None, kev: dict | None =
         "epss": epss,
         "cvss_v31": v31.base_score if v31 else None,
         "cvss_v40": v40.base_score if v40 else None,
+        # Tenable VPR (display only; see the vpr table). vpr_approx marks an upper
+        # bound read from a multi-CVE plugin. None renders as "-".
+        "vpr": vpr,
+        "vpr_approx": vpr_approx,
         "rce": rce,
         "remote": remote,
     }
@@ -413,13 +418,21 @@ def build_row(cve_id: str, *, assessment: dict | None = None, kev: dict | None =
 def build_matrix(cohort_ids: list[str], *, assessments: dict[str, dict],
                  kev: dict[str, dict], msrc: dict[str, dict],
                  epss: dict[str, float | None], nvd: dict[str, tuple[Any, bool]],
-                 vuln: dict[str, Any]) -> list[dict[str, Any]]:
-    """Rows for every cohort CVE. `nvd` maps cve -> (raw_json, found). A CVE missing
-    from a map is absent, never zero."""
+                 vuln: dict[str, Any],
+                 vpr: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Rows for every cohort CVE. `nvd` maps cve -> (raw_json, found). `vpr` maps cve
+    -> a row/dict with `status` and `vpr_score` (optional; absent when VPR has not
+    been looked up). A CVE missing from a map is absent, never zero."""
+    vpr = vpr or {}
     rows = []
     for cve in cohort_ids:
         raw, found = nvd.get(cve, (None, None))
+        v = vpr.get(cve)
+        vscore, vapprox = None, False
+        if v is not None and v["status"] in ("found", "approx") and v["vpr_score"] is not None:
+            vscore, vapprox = v["vpr_score"], v["status"] == "approx"
         rows.append(build_row(
             cve, assessment=assessments.get(cve), kev=kev.get(cve), msrc=msrc.get(cve),
-            epss=epss.get(cve), nvd_raw=raw, nvd_found=found, vuln_raw=vuln.get(cve)))
+            epss=epss.get(cve), nvd_raw=raw, nvd_found=found, vuln_raw=vuln.get(cve),
+            vpr=vscore, vpr_approx=vapprox))
     return rows
