@@ -15,7 +15,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import db
+from .carver import is_confirmed_exploited
 from .eei import EEIDraft, build_brief, check_eei
+from .report import tier_sort_key
 from .llm.client import Client, credentials_available
 from .llm.config import ConfigError, EEISettings, LLMConfig, load_llm_config
 from .llm.prompts import load_prompt
@@ -47,10 +49,18 @@ class EEIStats:
     skipped: str | None = None
 
 
-def _in_scope(assessments: list[dict[str, Any]], tiers: tuple[str, ...], limit: int) -> list[dict[str, Any]]:
-    chosen = [a for a in assessments if a.get("tier") in tiers]
-    # Highest total first, so a run that hits the cap does the most urgent items.
-    chosen.sort(key=lambda a: a.get("total", 0), reverse=True)
+def _in_scope(assessments: list[dict[str, Any]], tiers: tuple[str, ...], limit: int,
+              include_exploited: bool = True) -> list[dict[str, Any]]:
+    # In scope = tier is a scope tier, OR (by default) the CVE is confirmed
+    # exploited, so an exploited CVE whose category caps its total below the scope
+    # tier still gets a narrative.
+    chosen = [a for a in assessments
+              if a.get("tier") in tiers or (include_exploited and is_confirmed_exploited(a))]
+    # Most urgent first, so a run that hits the cap does the most urgent items.
+    # Sort by severity then total-as-a-fraction, not raw total, or an exploited v1
+    # row (/60) would outrank a v2 EMERGENCY (/30) and fill the cap first.
+    chosen.sort(key=lambda a: tier_sort_key(
+        a.get("tier"), a.get("total"), a.get("max_total"), a.get("cve_id", "")))
     return chosen[:limit]
 
 
@@ -94,14 +104,16 @@ def eei_stage(
         db.latest_assessments(conn, since_iso(days)),
         settings.scope_tiers,
         settings.max_cves_per_run,
+        settings.scope_exploited,
     )
     if not assessments:
         return EEIStats(selected=0)
 
     if announce:
         est = len(assessments) * settings.est_cost_per_cve_usd
+        scope = list(settings.scope_tiers) + (["confirmed exploited"] if settings.scope_exploited else [])
         announce(
-            f"EEI: writing for up to {len(assessments)} CVE(s) in {list(settings.scope_tiers)}, "
+            f"EEI: writing for up to {len(assessments)} CVE(s) in {scope}, "
             f"estimated cost about ${est:.2f} on Claude Sonnet."
         )
 

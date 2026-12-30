@@ -318,13 +318,28 @@ def test_end_to_end_written_eei_renders_not_stale(conn):
 
 def test_in_scope_filters_sorts_and_caps():
     items = [
-        {"cve_id": "A", "tier": "Act now", "total": 40},
-        {"cve_id": "B", "tier": "Routine", "total": 55},   # wrong tier, dropped
-        {"cve_id": "C", "tier": "Prioritize", "total": 50},
+        {"cve_id": "A", "tier": "Act now", "total": 40, "max_total": 60},
+        {"cve_id": "B", "tier": "Routine", "total": 55, "max_total": 60},   # wrong tier, dropped
+        {"cve_id": "C", "tier": "Prioritize", "total": 50, "max_total": 60},
     ]
     chosen = _in_scope(items, ("Act now", "Prioritize"), 10)
-    assert [a["cve_id"] for a in chosen] == ["C", "A"]      # Routine gone, sorted by total
-    assert len(_in_scope(items, ("Act now", "Prioritize"), 1)) == 1  # cap applies
+    # Routine gone; sorted by tier severity (Act now above Prioritize), not raw total.
+    assert [a["cve_id"] for a in chosen] == ["A", "C"]
+    assert [a["cve_id"] for a in _in_scope(items, ("Act now", "Prioritize"), 1)] == ["A"]  # cap
+
+
+def test_in_scope_includes_confirmed_exploited_below_tier():
+    items = [
+        {"cve_id": "A", "tier": "EMERGENCY", "total": 26, "facts": {}},
+        {"cve_id": "B", "tier": "MEDIUM", "total": 18, "facts": {"kev": {"date_added": "x"}}},
+        {"cve_id": "C", "tier": "MEDIUM", "total": 20, "facts": {"msrc": {"exploited": True}}},
+        {"cve_id": "D", "tier": "MEDIUM", "total": 22, "facts": {}},  # not exploited, dropped
+    ]
+    chosen = {a["cve_id"] for a in _in_scope(items, ("EMERGENCY",), 10)}
+    assert chosen == {"A", "B", "C"}   # KEV and Microsoft-exploited MEDIUM rows kept
+    # The toggle off restricts strictly to the scope tiers.
+    off = _in_scope(items, ("EMERGENCY",), 10, include_exploited=False)
+    assert [a["cve_id"] for a in off] == ["A"]
 
 
 def _config_with_eei(tmp_path):
@@ -364,6 +379,7 @@ def test_eei_stage_skips_when_disabled(conn, tmp_path):
 def test_eei_config_parses_and_is_enabled():
     cfg = load_llm_config("config")
     assert cfg.eei.enabled is True  # turned on in production 2026-12-13
-    assert cfg.eei.scope_tiers == ("Act now", "Prioritize")
+    assert cfg.eei.scope_tiers == ("EMERGENCY",)  # CARVER v2 top tier
+    assert cfg.eei.scope_exploited is True         # plus any confirmed-exploited CVE
     assert dict(cfg.eei.acronyms)["KEV"] == "Known Exploited Vulnerabilities"
     assert "unprecedented" in cfg.eei.banned_phrases

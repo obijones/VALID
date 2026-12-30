@@ -113,12 +113,17 @@ triage:
 # on failure the stage regenerates once, then stores the draft for analyst review
 # and the report shows a flag instead of unverified prose. Ships DISABLED: a live
 # run spends real money across many CVEs and needs a measured smoke first.
-# scope_tiers limits which tiers get an EEI (owner default: the tiers an analyst
-# acts on). max_cves_per_run caps a single run's spend; max_chars truncates the
+# scope_tiers limits which tiers get an EEI. CARVER v2 default: the top tier
+# (EMERGENCY) only, because MEDIUM (total 13 to 24) is a broad band and would
+# balloon spend; widen to ["EMERGENCY", "MEDIUM"] if desired. scope_exploited
+# also writes one for a confirmed-exploited CVE (CISA KEV or Microsoft) below the
+# scope tiers, since a category-capped total can hold an exploited CVE under
+# EMERGENCY. max_cves_per_run caps a single run's spend; max_chars truncates the
 # assembled brief.
 eei:
   enabled: true
-  scope_tiers: ["Act now", "Prioritize"]
+  scope_tiers: ["EMERGENCY"]
+  scope_exploited: true
   max_cves_per_run: 150
   max_chars: 12000
   lane: fast

@@ -90,7 +90,11 @@ class EEISettings:
     stays hashable."""
 
     enabled: bool = False
-    scope_tiers: tuple[str, ...] = ("Act now", "Prioritize")
+    scope_tiers: tuple[str, ...] = ("EMERGENCY",)
+    # Also write an EEI for a confirmed-exploited CVE (CISA KEV or Microsoft) even
+    # when its tier is below the scope tiers, since CARVER v2's category-capped
+    # totals can hold an exploited CVE below EMERGENCY.
+    scope_exploited: bool = True
     max_cves_per_run: int = 150
     max_chars: int = 12000
     lane: str = "fast"
@@ -299,6 +303,7 @@ def _parse_eei(raw: dict[str, Any]) -> EEISettings:
     return EEISettings(
         enabled=bool(raw.get("enabled", defaults.enabled)),
         scope_tiers=tuple(tiers_raw),
+        scope_exploited=bool(raw.get("scope_exploited", defaults.scope_exploited)),
         lane=lane,
         est_cost_per_cve_usd=est,
         acronyms=tuple(acr_raw.items()),

@@ -56,14 +56,14 @@ def test_dimension_override_sets_score_and_recomputes_total(conn):
     base_total = before["total"]
 
     db.save_override(conn, target_kind="cve", target_id=CVE, field="dim:Effect",
-                     value="10", reason="mass data loss observed")
+                     value="5", reason="mass data loss observed")
     assert repatch_cve(conn, cfg, CVE, "dim:Effect") is True
 
     after = db.latest_assessment(conn, CVE)
     eff = _dim(after, "Effect")
-    assert eff["score"] == 10
+    assert eff["score"] == 5
     assert "Analyst override" in eff["rule"] and "mass data loss" in eff["rule"]
-    assert after["total"] == base_total - base_effect + 10
+    assert after["total"] == base_total - base_effect + 5
     # The five untouched dimensions are byte-identical (scored-once preserved).
     for name in ("Criticality", "Accessibility", "Recuperability", "Vulnerability", "Recognizability"):
         assert _dim(after, name) == _dim(before, name)
@@ -74,20 +74,19 @@ def test_dimension_override_revert_restores_baseline(conn):
     before = _seed_scored(conn, cfg)
     base = _dim(before, "Vulnerability")
     db.save_override(conn, target_kind="cve", target_id=CVE, field="dim:Vulnerability",
-                     value="9", reason="exploit in the wild")
+                     value="5", reason="exploit in the wild")
     repatch_cve(conn, cfg, CVE, "dim:Vulnerability")
-    assert _dim(db.latest_assessment(conn, CVE), "Vulnerability")["score"] == 9
+    assert _dim(db.latest_assessment(conn, CVE), "Vulnerability")["score"] == 5
 
     db.clear_override(conn, target_kind="cve", target_id=CVE, field="dim:Vulnerability")
     repatch_cve(conn, cfg, CVE, "dim:Vulnerability")
     assert _dim(db.latest_assessment(conn, CVE), "Vulnerability") == base
 
 
-def test_category_override_changes_criticality_and_recognizability(conn):
+def test_category_override_changes_all_four_category_dimensions(conn):
     cfg = _cfg()
-    cats = cfg.criticality.get("categories", [])
-    name = cats[0]["name"]
-    _seed_scored(conn, cfg)
+    name = "Edge and perimeter"
+    before = _seed_scored(conn, cfg)
     db.save_override(conn, target_kind="cve", target_id=CVE, field="criticality_category",
                      value=name, reason="this is clearly an edge device")
     assert repatch_cve(conn, cfg, CVE, "criticality_category") is True
@@ -97,8 +96,70 @@ def test_category_override_changes_criticality_and_recognizability(conn):
     # Rule text distinguishes a dashboard override from the YAML overrides: map.
     assert "Analyst override (dashboard)" in crit["rule"]
     assert any("analyst reason" in e for e in crit["evidence"])
-    # Recognizability also moves, since the category drives it too.
-    assert any("analyst category" in e for e in _dim(after, "Recognizability")["evidence"])
+    # All four category-derived dimensions move to the Edge category (v2).
+    assert _dim(after, "Criticality")["score"] == 5     # edge 9 -> 5
+    assert _dim(after, "Recuperability")["score"] == 5  # same DR tier
+    assert _dim(after, "Accessibility")["score"] == 5   # edge exposure
+    assert _dim(after, "Recognizability")["score"] == 5 # edge discoverability 9 -> 5
+
+
+def test_category_override_revert_restores_all_four(conn):
+    # Reverting a category override must restore every category-derived dimension
+    # (not just Criticality and Recognizability), or Recuperability and
+    # Accessibility would be stranded at the reverted category's values.
+    cfg = _cfg()
+    before = _seed_scored(conn, cfg)
+    base = {n: _dim(before, n) for n in _ALL_DIMS}
+    db.save_override(conn, target_kind="cve", target_id=CVE, field="criticality_category",
+                     value="Edge and perimeter", reason="edge device")
+    repatch_cve(conn, cfg, CVE, "criticality_category")
+    db.clear_override(conn, target_kind="cve", target_id=CVE, field="criticality_category")
+    repatch_cve(conn, cfg, CVE, "criticality_category")
+
+    after = db.latest_assessment(conn, CVE)
+    for n in _ALL_DIMS:
+        assert _dim(after, n) == base[n], n
+    assert after["total"] == before["total"]
+
+
+def test_repatch_upgrades_a_pre_v2_row(conn):
+    # A stored v1 assessment (dimensions 1 to 10, total /60, no rubric_version) is
+    # rebuilt to v2 on the first dashboard edit, instead of re-tiering a /60 total
+    # against the /30 bands.
+    cfg = _cfg()
+    conn.execute("INSERT INTO items (cve_id, first_seen, origins, last_activity) "
+                 "VALUES (?,?,?,?)", (CVE, db.utcnow(), '["x"]', db.utcnow()))
+    v1 = {
+        "cve_id": CVE, "tier": "Act now", "tier_meaning": "", "tier_evidence": "",
+        "total": 54, "max_total": 60, "scored_at": db.utcnow(precise=True), "flags": [],
+        "dimensions": [{"dimension": n, "score": 9, "rule": "v1 rule", "evidence": [],
+                        "confidence": "high"} for n in _ALL_DIMS],
+        "facts": {"title": "t"}}
+    db.save_assessment(conn, v1)
+    conn.commit()
+    db.save_override(conn, target_kind="cve", target_id=CVE, field="dim:Effect",
+                     value="5", reason="edit")
+    assert repatch_cve(conn, cfg, CVE, "dim:Effect") is True
+
+    after = db.latest_assessment(conn, CVE)
+    assert after["max_total"] == 30
+    assert after["rubric_version"] == "v2"
+    assert all(1 <= _dim(after, n)["score"] <= 5 for n in _ALL_DIMS)
+    assert after["total"] == sum(_dim(after, n)["score"] for n in _ALL_DIMS) <= 30
+    assert after["tier"] in {t["name"] for t in cfg.rubric["tiers"]}
+
+
+def test_sort_interleaves_v1_and_v2_tiers_by_severity():
+    from valid.report import sort_assessments
+    cfg = _cfg()
+
+    def a(cve, tier, total, mx):
+        return {"cve_id": cve, "tier": tier, "total": total, "max_total": mx}
+
+    rows = [a("C", "LOW", 10, 30), a("A", "Act now", 50, 60), a("B", "MEDIUM", 20, 30)]
+    # Severity spans both rubrics: Act now and EMERGENCY are band 0, MEDIUM/Prioritize
+    # band 1, LOW/Routine/Awareness band 2. So a legacy "Act now" outranks a v2 "LOW".
+    assert [x["cve_id"] for x in sort_assessments(rows, cfg.rubric)] == ["A", "B", "C"]
 
 
 def test_override_fields_are_the_six_dimensions_plus_category():
@@ -119,10 +180,10 @@ def test_override_survives_a_full_rescore(conn):
     cfg = _cfg()
     _seed_scored(conn, cfg)
     db.save_override(conn, target_kind="cve", target_id=CVE, field="dim:Effect",
-                     value="10", reason="mass data loss")
+                     value="5", reason="mass data loss")
     repatch_cve(conn, cfg, CVE, "dim:Effect")
     run_scoring(conn, cfg, [CVE], rescore=True)
-    assert _dim(db.latest_assessment(conn, CVE), "Effect")["score"] == 10
+    assert _dim(db.latest_assessment(conn, CVE), "Effect")["score"] == 5
 
 
 def test_override_refreshes_the_report_change_pointer(conn):
@@ -151,11 +212,11 @@ def test_override_tier_change_shows_in_change_column(conn):
     for name in ("Criticality", "Accessibility", "Recuperability",
                  "Vulnerability", "Effect", "Recognizability"):
         db.save_override(conn, target_kind="cve", target_id=CVE, field=f"dim:{name}",
-                         value="10", reason="analyst maxed every dimension")
+                         value="5", reason="analyst maxed every dimension")
     repatch_cve(conn, cfg, CVE, "dim:Effect")  # applies every active override
 
     after = db.latest_assessment(conn, CVE)
-    assert after["total"] == 60
+    assert after["total"] == 30
     assert after["tier"] != before["tier"]
     assert _change(after) == f"tier changed from {before['tier']}"
 

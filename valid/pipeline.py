@@ -14,9 +14,9 @@ from dataclasses import replace
 
 from . import db
 from .carver import (
-    DimensionScore, Inputs, assign_tier, score_accessibility, score_criticality,
-    score_effect, score_item, score_recognizability, score_recuperability,
-    score_vulnerability,
+    RUBRIC_VERSION, DimensionScore, Inputs, assign_tier, score_accessibility,
+    score_criticality, score_effect, score_item, score_recognizability,
+    score_recuperability, score_vulnerability,
 )
 from .config import Config
 from .criticality import classify
@@ -202,7 +202,8 @@ def run_scoring(
                     assessment.pop("previous", None)
             else:
                 assessment["previous"] = {
-                    "scored_at": prev["scored_at"], "total": prev["total"], "tier": prev["tier"]
+                    "scored_at": prev["scored_at"], "total": prev["total"],
+                    "tier": prev["tier"], "max_total": prev.get("max_total"),
                 }
             # A genuine score change is activity; a re-run with the same result is not.
             if prev["total"] != assessment["total"] or prev["tier"] != assessment["tier"]:
@@ -247,6 +248,7 @@ def _override_classification(cfg: Config, category_name: str):
         category=cat["name"],
         criticality=point_score(cat["criticality_low"], cat["criticality_high"], point),
         recognizability=int(cat["recognizability"]),
+        accessibility=int(cat["accessibility"]),
         method="override",
         product_text="",
     )
@@ -283,17 +285,22 @@ def apply_cve_overrides(
     o = active.get("criticality_category")
     if o:
         used = replace(inp, classification=_override_classification(cfg, o["value"]))
+        # In v2 all four category-derived dimensions follow the chosen category.
         crit = score_criticality(used, cfg.rubric)
+        recup = score_recuperability(used, cfg.rubric)
+        access = score_accessibility(used, cfg.rubric)
         recog = score_recognizability(used, cfg.rubric)
         crit.rule = f"Analyst override (dashboard): category '{o['value']}'"
         crit.evidence.append(f"analyst reason: {o['reason']}")
         recog.evidence.append(f"analyst category: {o['value']}")
         dims[idx["Criticality"]] = crit.to_dict()
+        dims[idx["Recuperability"]] = recup.to_dict()
+        dims[idx["Accessibility"]] = access.to_dict()
         dims[idx["Recognizability"]] = recog.to_dict()
     for name in DIMENSION_NAMES:
         od = active.get(f"dim:{name}")
         if od:
-            score = int(max(1, min(10, int(od["value"]))))
+            score = int(max(1, min(5, int(od["value"]))))
             dims[idx[name]] = DimensionScore(
                 name, score, f"Analyst override: {od['reason']}",
                 [f"analyst: {od['reason']}"], "high").to_dict()
@@ -316,10 +323,24 @@ def repatch_cve(conn: sqlite3.Connection, cfg: Config, cve_id: str, field: str) 
     prev_total, prev_tier = assessment["total"], assessment["tier"]
     was_patch = assessment.get("analyst_patched", False)
     inp = build_inputs(conn, cfg, cve_id)
+    # A stored assessment from an older rubric has dimensions on a different scale
+    # (v1 was 1 to 10, total /60), so carrying them forward and re-tiering against
+    # the current /30 bands would be nonsense. Rebuild every dimension from stored
+    # evidence first, upgrading the row to the current rubric, then apply the edit.
+    if assessment.get("rubric_version") != RUBRIC_VERSION:
+        fresh = score_item(inp, cfg.rubric)
+        for key in ("dimensions", "max_total", "rubric_version", "classification", "flags"):
+            assessment[key] = fresh[key]
     dims = assessment["dimensions"]
     idx = {d["dimension"]: i for i, d in enumerate(dims)}
     if field == "criticality_category":
+        # All four category-derived dimensions follow the category, so a revert
+        # must restore every one of them from the stored evidence (not just
+        # Criticality and Recognizability), or Recuperability and Accessibility
+        # would keep the reverted category's values.
         dims[idx["Criticality"]] = score_criticality(inp, cfg.rubric).to_dict()
+        dims[idx["Recuperability"]] = score_recuperability(inp, cfg.rubric).to_dict()
+        dims[idx["Accessibility"]] = score_accessibility(inp, cfg.rubric).to_dict()
         dims[idx["Recognizability"]] = score_recognizability(inp, cfg.rubric).to_dict()
     elif field.startswith("dim:"):
         name = field[4:]
@@ -343,7 +364,8 @@ def repatch_cve(conn: sqlite3.Connection, cfg: Config, cve_id: str, field: str) 
         prev = db.previous_assessment(conn, cve_id, assessment["scored_at"])
         if prev:
             assessment["previous"] = {
-                "scored_at": prev["scored_at"], "total": prev["total"], "tier": prev["tier"]
+                "scored_at": prev["scored_at"], "total": prev["total"],
+                "tier": prev["tier"], "max_total": prev.get("max_total"),
             }
         else:
             assessment.pop("previous", None)
@@ -358,8 +380,10 @@ def _kev_state_changed(stored_kev: dict[str, Any] | None, current_kev: Any) -> b
     """True if a CVE's CISA KEV state ESCALATED since its last full score.
     `stored_kev` is the assessment's facts["kev"] (a dict when it was KEV-listed,
     else None); `current_kev` is the live `kev` row (or None). Fires on a new
-    listing, and on a known-ransomware flag turning to Known (which can push
-    Effect to 9 and so to Act now). Escalate-only by design: a CVE not currently
+    listing (which raises Vulnerability to the confirmed-exploitation level), and
+    on a known-ransomware flag turning to Known (kept so the stored KEV facts stay
+    current; the v2 Effect score does not read the ransomware flag). Escalate-only
+    by design: a CVE not currently
     listed never fires (collect_kev never deletes a row, so a present -> None drop
     cannot occur anyway), and a ransomware flag turning away from Known is
     ignored, so this stage never silently de-escalates an assessment."""
@@ -375,9 +399,11 @@ def _kev_state_changed(stored_kev: dict[str, Any] | None, current_kev: Any) -> b
 def rescore_for_kev_changes(conn: sqlite3.Connection, cfg: Config) -> list[dict[str, Any]]:
     """Re-score any already-scored CVE whose CISA KEV state changed since its last
     full score. This is the one deliberate exception to the score-once rule: a CVE
-    CISA adds to KEV after it was first scored escalates (Vulnerability -> 10, and
-    to Act now when Criticality or Effect clear the bar) and so becomes alertable,
-    instead of keeping its pre-KEV tier until a manual --rescore. The signal is
+    CISA adds to KEV after it was first scored has its Vulnerability raised to the
+    confirmed-exploitation level, which can lift its CARVER v2 total into a higher
+    tier band and so make it alertable, instead of keeping its pre-KEV tier until a
+    manual --rescore. (The tier is a pure total band in v2, so a KEV listing does
+    not force a top tier on its own.) The signal is
     facts["kev"], which only a full score writes (a dashboard patch carries it
     forward untouched), so a KEV listing that lands between a score and an analyst
     edit is still caught. Uses the shared rescore path, so analyst overrides,

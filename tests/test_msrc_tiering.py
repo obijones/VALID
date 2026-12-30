@@ -1,7 +1,9 @@
-"""MSRC exploited-to-tiering: Microsoft's own 'Exploited:Yes' flag is the same
-confirmed-exploitation signal as a CISA KEV listing, so it maxes the Vulnerability
-dimension and lifts the CVE into the top tiers, and a CVE Microsoft newly marks
-exploited after it was first scored re-tiers (the KEV-escalation pattern). The
+"""MSRC exploited-to-Vulnerability: Microsoft's own 'Exploited:Yes' flag is the
+same confirmed-exploitation signal as a CISA KEV listing, so under CARVER v2 it
+sets the Vulnerability dimension to the confirmed-exploitation level (4, below a
+public exploit's 5), and a CVE Microsoft newly marks exploited after it was first
+scored is re-scored and re-windowed. The tier itself is a pure total band, so
+exploitation raises Vulnerability but does not by itself force a tier change. The
 stored signal is facts["msrc"], compared on the effective exploited state so
 legacy KEV rows never churn.
 """
@@ -40,23 +42,37 @@ def _mark_exploited(conn, cve, status="Exploitation Detected"):
 
 # ---- unit: the signal and the wording ----
 
-def test_msrc_exploited_maxes_vulnerability(cfg):
-    inp = Inputs(cve_id="CVE-2026-1", kev=None, nvd=None, epss=None,
+def test_msrc_exploited_confirms_vulnerability(cfg):
+    inp = Inputs(cve_id="CVE-9999-1", kev=None, nvd=None, epss=None,
                  classification=_dummy_classification(),
                  msrc={"exploited": 1, "exploitation_status": "Exploitation Detected",
                        "update_guide_url": "u"})
     d = score_vulnerability(inp, cfg.rubric)
-    assert d.score == cfg.rubric["vulnerability"]["kev_listed"]
+    # v2: confirmed exploitation with no public exploit code is the 4 level, not 5.
+    assert d.score == cfg.rubric["vulnerability"]["confirmed_exploited"]
     assert "Microsoft" in d.rule
 
 
-def test_tier_reason_names_the_source(cfg):
-    kev = assign_tier(cfg.rubric, True, 9, 5, 40, exploited_source="KEV")
-    assert kev["name"] == "Act now" and "KEV-listed" in kev["evidence"]
-    ms = assign_tier(cfg.rubric, True, 9, 5, 40, exploited_source="Microsoft")
-    assert ms["name"] == "Act now" and "Microsoft-reported" in ms["evidence"]
-    # Default (no source given) keeps the historical KEV wording.
-    assert "KEV-listed" in assign_tier(cfg.rubric, True, 9, 5, 40)["evidence"]
+def test_both_sources_keep_the_kev_label(cfg):
+    # When both KEV and Microsoft confirm exploitation (and there is no public
+    # exploit code), KEV takes precedence for the Vulnerability wording.
+    inp = Inputs(cve_id="CVE-9999-2", kev={"date_added": "2026-01-01"}, nvd=None,
+                 epss=None, classification=_dummy_classification(),
+                 msrc={"exploited": 1, "exploitation_status": "Exploitation Detected",
+                       "update_guide_url": "u"})
+    d = score_vulnerability(inp, cfg.rubric)
+    assert d.score == cfg.rubric["vulnerability"]["confirmed_exploited"]
+    assert "CISA KEV" in d.rule
+
+
+def test_tier_is_a_total_band_not_the_source(cfg):
+    # v2 tiers are pure total bands, so the exploitation source does not change the
+    # tier or its reason; the reason names the total threshold that fired.
+    kev = assign_tier(cfg.rubric, True, 5, 5, 25, exploited_source="KEV")
+    ms = assign_tier(cfg.rubric, True, 5, 5, 25, exploited_source="Microsoft")
+    assert kev["name"] == "EMERGENCY" and ms["name"] == "EMERGENCY"
+    assert kev["evidence"] == ms["evidence"] == "total 25 >= 25"
+    assert assign_tier(cfg.rubric, True, 5, 5, 24)["name"] == "MEDIUM"
 
 
 def test_change_detection_is_effective_state_and_escalate_only():
@@ -76,11 +92,10 @@ def test_change_detection_is_effective_state_and_escalate_only():
 
 # ---- stage: re-tier on a new MSRC exploited flag ----
 
-def test_msrc_only_exploited_cve_escalates_and_rewindows(cfg, conn, client):
+def test_msrc_only_exploited_cve_is_rescored_and_rewindows(cfg, conn, client):
     before = _run(cfg, conn, client)[LIB_CVE]
     assert before["facts"]["msrc"] is None
-    assert _dims(before)["Vulnerability"] != 10
-    base_tier = before["tier"]
+    base_vuln = _dims(before)["Vulnerability"]
     activity_before = conn.execute(
         "SELECT last_activity FROM items WHERE cve_id = ?", (LIB_CVE,)).fetchone()["last_activity"]
 
@@ -89,10 +104,13 @@ def test_msrc_only_exploited_cve_escalates_and_rewindows(cfg, conn, client):
     assert LIB_CVE in [a["cve_id"] for a in changed]
 
     after = db.latest_assessment(conn, LIB_CVE)
-    assert _dims(after)["Vulnerability"] == 10
+    # v2: confirmed exploitation lifts Vulnerability to 4; the tier is a total band,
+    # so it may or may not change, but Vulnerability rises and the signal is stored.
+    assert _dims(after)["Vulnerability"] == cfg.rubric["vulnerability"]["confirmed_exploited"]
+    assert _dims(after)["Vulnerability"] > base_vuln
     assert after["facts"]["msrc"]["exploited"] is True
-    assert after["tier"] != base_tier                       # escalated out of its old tier
-    assert "Microsoft-reported" in after["tier_evidence"]
+    vuln = next(d for d in after["dimensions"] if d["dimension"] == "Vulnerability")
+    assert "Microsoft" in vuln["rule"]
     activity_after = conn.execute(
         "SELECT last_activity FROM items WHERE cve_id = ?", (LIB_CVE,)).fetchone()["last_activity"]
     assert activity_after > activity_before                 # re-windowed via bump-on-change
@@ -107,16 +125,18 @@ def test_kev_listed_row_is_not_churned_by_msrc(cfg, conn, client):
     assert EDGE_CVE not in [a["cve_id"] for a in rescore_for_msrc_changes(conn, cfg)]
 
 
-def test_both_sources_keep_the_kev_label(cfg, conn, client):
-    # KEV takes precedence for wording when both apply.
+def test_edge_public_exploit_beats_the_exploited_label(cfg, conn, client):
+    # EDGE is KEV-listed, MSRC-exploited AND has a public exploit with no user
+    # interaction, so v2 Vulnerability is the top 5 (public exploit), which outranks
+    # the confirmed-exploitation wording of either source.
     run_collectors(cfg.enabled_sources(), conn, client, cfg.defaults)
     ids = item_ids(conn, None)
     run_enrichment(conn, client, ids, nvd_api_key=None, sleep=False)
     _mark_exploited(conn, EDGE_CVE)
     a = {x["cve_id"]: x for x in run_scoring(conn, cfg, ids)}[EDGE_CVE]
-    assert "KEV-listed" in a["tier_evidence"]
     vuln = next(d for d in a["dimensions"] if d["dimension"] == "Vulnerability")
-    assert "CISA KEV" in vuln["rule"]
+    assert vuln["score"] == cfg.rubric["vulnerability"]["public_exploit_no_user_action"]
+    assert "Public exploit" in vuln["rule"]
 
 
 def test_second_run_selects_nothing(cfg, conn, client):
@@ -126,23 +146,26 @@ def test_second_run_selects_nothing(cfg, conn, client):
     assert rescore_for_msrc_changes(conn, cfg) == []    # second run is a no-op
 
 
-def test_override_retier_keeps_the_exploited_gate(cfg, conn, client):
+def test_override_retier_preserves_the_exploitation_score(cfg, conn, client):
     # An MSRC-only exploited CVE, then an analyst edits an unrelated dimension. The
-    # repatch's _retier must keep the exploited gate (Vulnerability 10, top tier).
+    # repatch's _retier recomputes the tier but keeps the confirmed-exploitation
+    # Vulnerability score (4).
     run_collectors(cfg.enabled_sources(), conn, client, cfg.defaults)
     ids = item_ids(conn, None)
     run_enrichment(conn, client, ids, nvd_api_key=None, sleep=False)
     _mark_exploited(conn, LIB_CVE)
     run_scoring(conn, cfg, ids)
-    escalated_tier = db.latest_assessment(conn, LIB_CVE)["tier"]
+    before_tier = db.latest_assessment(conn, LIB_CVE)["tier"]
 
     db.save_override(conn, target_kind="cve", target_id=LIB_CVE,
-                     field="dim:Accessibility", value="7", reason="analyst note")
+                     field="dim:Accessibility", value="5", reason="analyst note")
     repatch_cve(conn, cfg, LIB_CVE, "dim:Accessibility")
     after = db.latest_assessment(conn, LIB_CVE)
-    assert _dims(after)["Accessibility"] == 7
-    assert _dims(after)["Vulnerability"] == 10
-    assert after["tier"] == escalated_tier
+    assert _dims(after)["Accessibility"] == 5
+    assert _dims(after)["Vulnerability"] == cfg.rubric["vulnerability"]["confirmed_exploited"]
+    # The tier is recomputed from the new total and stays a valid v2 tier.
+    assert after["tier"] in {t["name"] for t in cfg.rubric["tiers"]}
+    assert after["tier"] == before_tier
 
 
 def _dummy_classification():

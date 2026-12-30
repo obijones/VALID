@@ -4,12 +4,15 @@
 {% block content %}
   <h1>{{ label }}</h1>
   <p class="muted">An ad-hoc cohort scored in a separate database, not the live
-    analyst dataset. Columns: the six CARVER dimension scores (Criticality,
-    Accessibility, Recuperability, Vulnerability, Effect, Recognizability) with total
-    and tier, CISA Known Exploited Vulnerabilities (KEV), Exploit Prediction Scoring
-    System (EPSS) probability, Common Vulnerability Scoring System (CVSS) v3.1 and
-    v4.0 base scores, a remote code execution (RCE) verdict, and whether the CVE is
-    remotely exploitable (reachable over a network).</p>
+    analyst dataset. Columns: the six CARVER v2 dimension scores (Criticality,
+    Accessibility, Recuperability, Vulnerability, Effect, Recognizability), each 1 to
+    5, with total (of 30) and tier (LOW, MEDIUM, EMERGENCY), CISA Known Exploited
+    Vulnerabilities (KEV), Exploit Prediction Scoring System (EPSS) probability,
+    Common Vulnerability Scoring System (CVSS) v3.1 and v4.0 base scores, a remote
+    code execution (RCE) verdict, and whether the CVE is remotely exploitable
+    (reachable over a network). Criticality and Recuperability are initial estimates
+    from the product category; an analyst confirms them against the disaster-recovery
+    lookup and overrides on the live dashboard.</p>
 
   {% if not available %}
     <p class="empty">No cohort data yet. This view fills in once the cohort has been

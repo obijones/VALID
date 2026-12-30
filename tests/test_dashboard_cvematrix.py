@@ -264,6 +264,12 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from valid.dashboard import create_app  # noqa: E402
 
+from valid.carver import Inputs, score_item  # noqa: E402
+from valid.config import load_config  # noqa: E402
+from valid.criticality import Classification  # noqa: E402
+from valid.cvss import parse_vector  # noqa: E402
+from valid.enrich.nvd import NvdInfo  # noqa: E402
+
 from .conftest import ROOT  # noqa: E402
 
 CONFIG = str(ROOT / "config")
@@ -271,6 +277,31 @@ CONFIG = str(ROOT / "config")
 
 def _client(main_db):
     return TestClient(create_app(main_db, config_dir=CONFIG, default_days=7))
+
+
+def _v2_cohort(path, cve):
+    """A cohort DB holding one CVE scored by the real CARVER v2 scorer (not a
+    hand-typed assessment), so the popover is exercised against real v2 rules."""
+    cfg = load_config(ROOT / "config")
+    conn = db.connect(path)
+    conn.execute("CREATE TABLE IF NOT EXISTS batch_cohort "
+                 "(cve_id TEXT PRIMARY KEY, label TEXT, added_at TEXT)")
+    conn.execute("INSERT INTO batch_cohort VALUES (?,?,?)", (cve, "t", db.utcnow()))
+    db.upsert_item(conn, cve, "batch-b")
+    cls = Classification(category="Identity and access", criticality=10,
+                         recognizability=6, accessibility=4, method="keyword",
+                         product_text="sso", matched_keywords=["sso"], weight=2)
+    cvss = parse_vector(_V31, 9.8, "nvd", origin="nvd")
+    nvd = NvdInfo(cve_id=cve, description="info", published=None, status="Analyzed",
+                  cvss=cvss, references=[])
+    a = score_item(Inputs(cve_id=cve, nvd=nvd, epss=None, classification=cls,
+                          kev={"date_added": "2026-01-01", "known_ransomware_use": "Unknown"}),
+                   cfg.rubric)
+    a["scored_at"] = db.utcnow(precise=True)
+    a["facts"] = {"title": "t"}
+    db.save_assessment(conn, a)
+    conn.commit()
+    conn.close()
 
 
 def _assessment(cve, *, tier="Act now", total=50):
@@ -434,7 +465,7 @@ def test_why_dimension_fragment(tmp_path):
     assert "CVSS:3.1/AV:L" not in text               # raw CVSS vector filtered out of popup
     assert "assumes the affected product is deployed" in text        # plain evidence kept
     assert "High" in text                            # confidence
-    assert "role when deployed" in text              # the dimension blurb
+    assert "disaster-recovery tier when deployed" in text   # the v2 dimension blurb
     assert "on the drill-down" in text               # pointer to the full breakdown
     assert 'href="/cve-matrix/1/CVE-9999-0001"' in r.text   # link to full drill-down
 
@@ -454,6 +485,41 @@ def test_why_effect_fragment_is_plain(tmp_path):
     assert "on the drill-down" in text
 
 
+def test_v2_popover_rules_are_plain(tmp_path):
+    # Built from the real v2 scorer, so the popover renders the actual v2 rules.
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    _v2_cohort(str(tmp_path / "batch-b.db"), "CVE-9999-0001")
+    c = _client(main)
+
+    rec = html.unescape(c.get("/cve-matrix/1/CVE-9999-0001/why/Recuperability").text)
+    assert "disaster-recovery (DR) tier" in rec                 # acronym spelled out
+    assert "product category DR tier" not in rec                # raw shorthand gone
+
+    vul = html.unescape(c.get("/cve-matrix/1/CVE-9999-0001/why/Vulnerability").text)
+    assert "Known Exploited Vulnerabilities" in vul             # KEV spelled out
+    assert "(CISA KEV)" not in vul                              # bare acronym gone
+
+    acc = html.unescape(c.get("/cve-matrix/1/CVE-9999-0001/why/Accessibility").text)
+    assert "Network exposure estimated from the product category" in acc
+
+    crit = html.unescape(c.get("/cve-matrix/1/CVE-9999-0001/why/Criticality").text)
+    assert "Criticality: 5/5" in crit                          # 1 to 5 scale denominator
+    assert "Product role: Identity and access" in crit
+
+
+def test_plain_rule_covers_v2_rules():
+    # The v2 scorer's rule strings render with no shorthand or bare acronyms.
+    assert plain_rule("Recoverability from product category DR tier") == \
+        "Recoverability estimated from the product category's disaster-recovery (DR) tier"
+    assert plain_rule("Accessibility from product category exposure") == \
+        "Network exposure estimated from the product category"
+    assert plain_rule("Recognizability from product category discoverability") == \
+        "Discoverability estimated from the product category"
+    v = plain_rule("Confirmed exploitation (CISA KEV)")
+    assert v.startswith("Confirmed exploited") and "Known Exploited Vulnerabilities" in v
+
+
 def test_why_tier_fragment(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
@@ -466,7 +532,7 @@ def test_why_tier_fragment(tmp_path):
     assert "KEV-listed" in text                        # confirmed-exploitation evidence kept
     assert "Criticality 8 (threshold 8)" in text       # comparison shorthand made plain
     assert ">=" not in text                            # no raw comparison operator
-    assert "sort by tier first" in text                # the ordering note
+    assert "sort by tier severity first" in text        # the ordering note
 
 
 def test_why_fragment_404s(tmp_path):

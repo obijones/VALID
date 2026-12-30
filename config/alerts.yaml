@@ -1,5 +1,6 @@
-# Email alerting for CVEs that newly reach an alert tier (Act now). Off by
-# default. This file holds only non-identifying settings and is committed; the
+# Email alerting for CVEs newly in scope: a trigger tier (EMERGENCY), or any
+# confirmed-exploited CVE (see alert_exploited). Off by default. This file holds
+# only non-identifying settings and is committed; the
 # addresses and the password come from the environment, never from here:
 #
 #   VALID_SMTP_HOST       SMTP server hostname (e.g. smtp.example.com)
@@ -8,9 +9,9 @@
 #   VALID_SMTP_TO         recipient(s), comma-separated
 #   SMTP_PASSWORD_VALID   SMTP password or app password
 #
-# First-time setup (avoids a flood of the existing Act now backlog):
+# First-time setup (avoids a flood of the existing EMERGENCY backlog):
 #   1. set the env vars above
-#   2. run `valid alert --baseline` once (records the current Act now set as
+#   2. run `valid alert --baseline` once (records the current EMERGENCY set as
 #      already-alerted, sends nothing)
 #   3. set `enabled: true` here
 # From then on, only CVEs that newly reach a trigger tier send an email.
@@ -19,7 +20,13 @@ enabled: false
 
 # Tiers that trigger an alert the first time a CVE reaches them.
 trigger_tiers:
-  - Act now
+  - EMERGENCY
+
+# Also alert on any confirmed-exploited CVE (CISA KEV or Microsoft), whatever its
+# tier. On by default: CARVER v2's category-capped totals can hold an exploited
+# CVE below EMERGENCY, and an exploited CVE should never go unalerted. Set to
+# false to alert strictly on trigger_tiers.
+alert_exploited: true
 
 # Transport security: "starttls" (usually port 587) or "ssl" (implicit TLS,
 # usually port 465). The certificate is always verified.
