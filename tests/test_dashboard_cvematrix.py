@@ -4,14 +4,15 @@ synthetic: no real CVE ids, no production database.
 """
 from __future__ import annotations
 
+import html
 import json
 
 import pytest
 
 from valid import db
 from valid.dashboard.cvematrix import (
-    build_matrix, build_row, classify_rce, nvd_description, remotely_exploitable,
-    version_cvss)
+    build_matrix, build_row, classify_rce, nvd_description, plain_rule,
+    plain_tier_evidence, popover_evidence, remotely_exploitable, version_cvss)
 
 _V31 = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
 _V40 = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
@@ -131,6 +132,74 @@ def test_rce_unknown_without_text():
     assert classify_rce("   ") == "Unknown"
 
 
+def test_plain_rule_translates_shorthand():
+    # attack vector + modifiers, score math stripped
+    assert plain_rule("attack vector LOCAL = 3") == "Needs local access"
+    assert plain_rule("attack vector NETWORK = 8; no privileges required +2") == \
+        "Reachable over a network; no privileges needed"
+    assert plain_rule("attack vector ADJACENT_NETWORK = 5; user interaction required -1") == \
+        "Reachable from an adjacent network; needs user interaction"
+    assert plain_rule("attack vector PHYSICAL = 1") == "Needs physical access"
+    # CVSS impact triad -> words
+    assert plain_rule("impact C:HIGH I:HIGH A:HIGH (sum 6) = 9") == \
+        "High impact to confidentiality, integrity, and availability"
+    assert plain_rule("impact C:HIGH I:NONE A:LOW (sum 3) = 5") == \
+        "High impact to confidentiality; partial impact to availability"
+    assert plain_rule("impact C:NONE I:NONE A:NONE (sum 0) = 1") == \
+        "No direct confidentiality, integrity, or availability impact"
+    # Recuperability impact wordings read plainly, not as CVSS codes
+    assert plain_rule("patch reference found; high integrity impact +2; "
+                      "high availability impact +1") == \
+        "A patch is available; data or systems could be altered; service could be taken down"
+    # EPSS percentile is a rank, phrased as such; never says 100%, handles the low band
+    assert plain_rule("EPSS 0.5th percentile = 2") == \
+        "Among the least likely to be exploited (EPSS, bottom 1%)"
+    assert plain_rule("EPSS 95.0th percentile = 5; low attack complexity +1") == \
+        "More likely to be exploited than 95% of known CVEs (EPSS); easy to carry out"
+    assert plain_rule("EPSS 100.0th percentile = 5") == \
+        "More likely to be exploited than 99% of known CVEs (EPSS)"
+    # category rules and defaults
+    assert plain_rule("Category 'Edge and perimeter'") == "Product role: Edge and perimeter"
+    assert plain_rule("Analyst override: category 'Identity and access'") == \
+        "Analyst set the product category to 'Identity and access'"
+    assert plain_rule("category 'unclassified' discoverability = 5") == \
+        "Discoverability default used (no product category matched)"
+    # confirmed-exploitation wordings, standalone and combined
+    assert plain_rule("Listed in CISA KEV (exploitation confirmed)").startswith(
+        "Confirmed exploited in the wild")
+    assert plain_rule("Microsoft reports confirmed exploitation (not yet in CISA KEV)") == \
+        "Microsoft reports confirmed exploitation (not yet in CISA KEV)"
+    assert plain_rule("no KEV listing and no EPSS score yet; public exploit reference +1") == \
+        "No confirmed exploitation and no EPSS score yet; a public exploit is referenced"
+    assert "needs analyst review" in plain_rule(
+        "No category matched; default score used. Analyst review needed.")
+    # unknown wording degrades gracefully (kept, capitalized)
+    assert plain_rule("some novel rule") == "Some novel rule"
+    assert plain_rule(None) is None
+
+
+def test_plain_tier_evidence_translates_thresholds():
+    assert plain_tier_evidence("Criticality 8 >= 8") == "Criticality 8 (threshold 8)"
+    assert plain_tier_evidence(
+        "confirmed exploitation (KEV-listed) and total 49 >= 45") == \
+        "confirmed exploitation (KEV-listed) and total 49 (threshold 45)"
+    assert ">=" not in plain_tier_evidence("Effect 9 >= 7 and total 50 >= 45")
+    assert plain_tier_evidence(None) is None
+
+
+def test_popover_evidence_drops_cvss_and_plainifies_epss():
+    ev = ["Criticality assumes the affected product is deployed.",
+          "CVSS 3.1: CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"]
+    assert popover_evidence(ev) == ["Criticality assumes the affected product is deployed."]
+    # evidence that is ONLY the vector line becomes empty -> None (no bullets)
+    assert popover_evidence(["CVSS 3.0: CVSS:3.0/AV:N/AC:L/..."]) is None
+    # the EPSS evidence line becomes a plain probability with its date
+    out = popover_evidence(["EPSS 0.0830 (8.3th percentile) on 2026-01-02"])
+    assert out == ["Estimated 8.3% chance of exploitation in the next 30 days "
+                   "(EPSS, 2026-01-02)"]
+    assert popover_evidence(None) is None
+
+
 def test_remotely_exploitable():
     assert remotely_exploitable("NETWORK") == "Yes"
     assert remotely_exploitable("ADJACENT") == "No"
@@ -206,10 +275,18 @@ def _client(main_db):
 
 def _assessment(cve, *, tier="Act now", total=50):
     return {"cve_id": cve, "tier": tier, "tier_meaning": "act now",
-            "tier_evidence": "KEV-listed", "total": total, "max_total": 60,
+            "tier_evidence": "confirmed exploitation (KEV-listed) and Criticality 8 >= 8",
+            "total": total, "max_total": 60,
             "scored_at": db.utcnow(precise=True), "flags": [],
-            "dimensions": [{"dimension": "Criticality", "score": 8, "rule": "r",
-                            "evidence": ["e"], "confidence": "High"}],
+            "dimensions": [{"dimension": "Criticality", "score": 8,
+                            "rule": "Category 'Operating systems and browsers'",
+                            "evidence": ["Criticality assumes the affected product is deployed.",
+                                         "CVSS 3.1: CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"],
+                            "confidence": "High"},
+                           {"dimension": "Effect", "score": 9,
+                            "rule": "impact C:HIGH I:HIGH A:HIGH (sum 6) = 9",
+                            "evidence": ["CVSS 3.1: CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"],
+                            "confidence": "high"}],
             "facts": {"title": f"{cve} title"}}
 
 
@@ -323,9 +400,14 @@ def test_matrix_detail_is_readonly(tmp_path):
     _build_adhoc(str(tmp_path / "batch-b.db"))
     r = _client(main).get("/cve-matrix/1/CVE-9999-0001")
     assert r.status_code == 200
-    assert "CVE-9999-0001" in r.text
-    assert "Analyst actions" not in r.text            # override forms hidden
+    text = html.unescape(r.text)
+    assert "CVE-9999-0001" in text
+    assert "Analyst actions" not in text              # override forms hidden
     assert 'href="/cve-matrix/1"' in r.text           # back link to this matrix
+    # the shorthand (raw rule + CVSS vector) lives on the drill-down, not the popup
+    assert "Category 'Operating systems and browsers'" in text
+    assert "impact C:HIGH I:HIGH A:HIGH (sum 6) = 9" in text
+    assert "CVSS:3.1/AV:L" in text
 
 
 def test_matrix_detail_404_for_unknown(tmp_path):
@@ -345,12 +427,31 @@ def test_why_dimension_fragment(tmp_path):
     _build_adhoc(str(tmp_path / "batch-b.db"))
     r = _client(main).get("/cve-matrix/1/CVE-9999-0001/why/Criticality")
     assert r.status_code == 200
-    assert "Criticality: 8/10" in r.text            # score matches the cell
-    assert "Rule:</strong> r" in r.text               # the stored rule
-    assert "<li>e</li>" in r.text                     # the stored evidence
-    assert "High" in r.text                           # confidence
-    assert "role when deployed" in r.text             # the dimension blurb
+    text = html.unescape(r.text)
+    assert "Criticality: 8/10" in text              # score matches the cell
+    assert "Product role: Operating systems and browsers" in text   # plain-language rule
+    assert "Category 'Operating systems and browsers'" not in text  # shorthand stays on drill-down
+    assert "CVSS:3.1/AV:L" not in text               # raw CVSS vector filtered out of popup
+    assert "assumes the affected product is deployed" in text        # plain evidence kept
+    assert "High" in text                            # confidence
+    assert "role when deployed" in text              # the dimension blurb
+    assert "on the drill-down" in text               # pointer to the full breakdown
     assert 'href="/cve-matrix/1/CVE-9999-0001"' in r.text   # link to full drill-down
+
+
+def test_why_effect_fragment_is_plain(tmp_path):
+    # A real CVSS impact rule: the popup reads plainly with no shorthand or vector.
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    _build_adhoc(str(tmp_path / "batch-b.db"))
+    r = _client(main).get("/cve-matrix/1/CVE-9999-0001/why/Effect")
+    assert r.status_code == 200
+    text = html.unescape(r.text)
+    assert "Effect: 9/10" in text
+    assert "High impact to confidentiality, integrity, and availability" in text
+    assert "C:HIGH" not in text and "(sum 6)" not in text     # no CVSS impact codes
+    assert "CVSS:3.1/AV:L" not in text                        # no raw vector
+    assert "on the drill-down" in text
 
 
 def test_why_tier_fragment(tmp_path):
@@ -359,10 +460,13 @@ def test_why_tier_fragment(tmp_path):
     _build_adhoc(str(tmp_path / "batch-b.db"))
     r = _client(main).get("/cve-matrix/1/CVE-9999-0001/why/Tier")
     assert r.status_code == 200
-    assert "Tier: Act now" in r.text                  # tier name
-    assert "act now" in r.text                         # tier_meaning
-    assert "KEV-listed" in r.text                      # tier_evidence
-    assert "sort by tier first" in r.text              # the ordering note
+    text = html.unescape(r.text)
+    assert "Tier: Act now" in text                    # tier name
+    assert "act now" in text                           # tier_meaning
+    assert "KEV-listed" in text                        # confirmed-exploitation evidence kept
+    assert "Criticality 8 (threshold 8)" in text       # comparison shorthand made plain
+    assert ">=" not in text                            # no raw comparison operator
+    assert "sort by tier first" in text                # the ordering note
 
 
 def test_why_fragment_404s(tmp_path):
@@ -375,8 +479,8 @@ def test_why_fragment_404s(tmp_path):
     assert c.get("/cve-matrix/1/CVE-9999-9999/why/Criticality").status_code == 404   # unknown cve
     assert c.get("/cve-matrix/1/CVE-9999-7777/why/Criticality").status_code == 404   # not in cohort
     assert c.get("/cve-matrix/1/CVE-9999-0002/why/Criticality").status_code == 404   # unscored cve
-    # dimension valid but not present in this CVE's assessment (only Criticality is)
-    assert c.get("/cve-matrix/1/CVE-9999-0001/why/Effect").status_code == 404
+    # dimension valid but not present in this CVE's assessment (only Criticality, Effect are)
+    assert c.get("/cve-matrix/1/CVE-9999-0001/why/Recognizability").status_code == 404
 
 
 def test_why_fragment_escapes_evidence(tmp_path):

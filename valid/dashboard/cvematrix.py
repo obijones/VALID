@@ -38,6 +38,164 @@ DIMENSION_BLURB = {
     "Recognizability": "A category-level estimate of how easily a threat actor can find exposed instances, a placeholder until internet-exposure data is added.",
 }
 
+# ---- plain-language rendering of the scorer's terse rules (display only) ----
+#
+# The scorer records each dimension's reasoning in a compact, jargon-heavy form
+# ("attack vector LOCAL = 3", "impact C:HIGH I:HIGH A:HIGH (sum 6) = 9", a raw CVSS
+# vector string). That belongs on the drill-down. The popover shows a plain-language,
+# concise equivalent instead, built here without touching the (frozen) scorer.
+
+_AV_PLAIN = {
+    "NETWORK": "reachable over a network",
+    "ADJACENT_NETWORK": "reachable from an adjacent network",
+    "ADJACENT": "reachable from an adjacent network",
+    "LOCAL": "needs local access",
+    "PHYSICAL": "needs physical access",
+}
+
+# Standalone/default rules that carry their own "; " and so are matched whole, before
+# the clause split.
+_WHOLE_RULE_PLAIN = {
+    "No CVSS vector available; default used":
+        "no CVSS vector available, so a default score was used",
+    "No CVSS impact data; default used":
+        "no CVSS impact data, so a default score was used",
+    "No category matched; default score used. Analyst review needed.":
+        "no product category matched, so a default score was used; needs analyst review",
+    "no KEV listing and no EPSS score yet":
+        "no confirmed exploitation and no EPSS score yet",
+    "Listed in CISA KEV (exploitation confirmed)":
+        "confirmed exploited in the wild (CISA Known Exploited Vulnerabilities)",
+}
+
+# Fixed phrase-for-phrase swaps (after the trailing score math is stripped).
+_CLAUSE_PLAIN = {
+    "no privileges required": "no privileges needed",
+    "high privileges required": "high privileges needed",
+    "user interaction required": "needs user interaction",
+    "patch reference found": "a patch is available",
+    "mitigation reference only, no patch reference": "only a mitigation is available (no patch)",
+    "nvd analysis lists no patch or mitigation reference": "no patch or mitigation listed",
+    "patch status unknown (nvd analysis pending)": "patch status unknown (NVD analysis still pending)",
+    "high integrity impact": "data or systems could be altered",
+    "high availability impact": "service could be taken down",
+    "impact beyond the vulnerable component": "impact spreads beyond the affected component",
+    "low attack complexity": "easy to carry out",
+    "public exploit reference": "a public exploit is referenced",
+    "kev notes known ransomware use": "CISA KEV notes known ransomware use",
+    "listed in cisa kev (exploitation confirmed)":
+        "confirmed exploited in the wild (CISA Known Exploited Vulnerabilities)",
+    "microsoft reports confirmed exploitation (not yet in cisa kev)":
+        "Microsoft reports confirmed exploitation (not yet in CISA KEV)",
+    "no kev listing and no epss score yet":
+        "no confirmed exploitation and no EPSS score yet",
+}
+
+# Tier evidence clauses: "Criticality 8 >= 8" etc, joined by " and ".
+_TIER_CMP = re.compile(r"^(Criticality|Effect|total) (\d+) >= (\d+)$")
+
+_MATH_SUFFIX = re.compile(r"\s*(?:=|\+|-)\s*\d+\s*$")
+_CVSS_EVIDENCE = re.compile(r"^\s*CVSS\s", re.I)   # "CVSS 3.1: CVSS:3.1/AV:L/..."
+# "EPSS 0.0830 (8.3th percentile) on 2026-01-01"
+_EPSS_EVIDENCE = re.compile(r"^EPSS ([\d.]+) \(([\d.]+)th percentile\) on (.+)$")
+
+
+def _join_list(items: list[str]) -> str:
+    if len(items) == 1:
+        return items[0]
+    if len(items) == 2:
+        return f"{items[0]} and {items[1]}"
+    return ", ".join(items[:-1]) + ", and " + items[-1]
+
+
+def _impact_plain(conf: str, integ: str, avail: str) -> str:
+    pairs = [("confidentiality", conf), ("integrity", integ), ("availability", avail)]
+    highs = [n for n, v in pairs if v == "HIGH"]
+    lows = [n for n, v in pairs if v == "LOW"]
+    out = []
+    if highs:
+        out.append("high impact to " + _join_list(highs))
+    if lows:
+        out.append("partial impact to " + _join_list(lows))
+    return "; ".join(out) or "no direct confidentiality, integrity, or availability impact"
+
+
+def _epss_plain(pct: float) -> str:
+    # EPSS percentile is a rank against other CVEs, not a probability. Phrase it as a
+    # rank, round down so it never claims 100%, and handle the lowest band.
+    p = min(int(pct), 99)
+    if p < 1:
+        return "among the least likely to be exploited (EPSS, bottom 1%)"
+    return f"more likely to be exploited than {p}% of known CVEs (EPSS)"
+
+
+def _plain_clause(clause: str) -> str:
+    c = _MATH_SUFFIX.sub("", clause).strip()
+    m = re.match(r"attack vector (\w+)$", c)
+    if m:
+        return _AV_PLAIN.get(m.group(1).upper(), c)
+    m = re.match(r"impact C:(\w+) I:(\w+) A:(\w+)(?: \(sum \d+\))?$", c)
+    if m:
+        return _impact_plain(*m.groups())
+    m = re.match(r"EPSS ([\d.]+)th percentile$", c)
+    if m:
+        return _epss_plain(float(m.group(1)))
+    m = re.match(r"category '(.+)' discoverability$", c)
+    if m:
+        if m.group(1) == "unclassified":
+            return "discoverability default used (no product category matched)"
+        return f"discoverability estimated from product category '{m.group(1)}'"
+    m = re.match(r"Category '(.+)'$", c)
+    if m:
+        return f"product role: {m.group(1)}"
+    m = re.match(r"Analyst override: category '(.+)'$", c)
+    if m:
+        return f"analyst set the product category to '{m.group(1)}'"
+    return _CLAUSE_PLAIN.get(c.lower(), c)
+
+
+def plain_rule(rule: str | None) -> str | None:
+    """A concise, plain-language version of a scorer rule string for the popover.
+    Unknown wording degrades gracefully (score math stripped, text kept)."""
+    if not rule:
+        return rule
+    text = _WHOLE_RULE_PLAIN.get(rule)
+    if text is None:
+        parts = [_plain_clause(c) for c in rule.split("; ") if c.strip()]
+        text = "; ".join(p for p in parts if p)
+    return text[:1].upper() + text[1:] if text else text
+
+
+def _plain_evidence_line(e: str) -> str:
+    m = _EPSS_EVIDENCE.match(e.strip())
+    if m:
+        prob = float(m.group(1)) * 100
+        return (f"Estimated {prob:.1f}% chance of exploitation in the next 30 days "
+                f"(EPSS, {m.group(3)})")
+    return e
+
+
+def popover_evidence(evidence: list[str] | None) -> list[str] | None:
+    """Evidence for the popover: drop the raw CVSS vector line (jargon, stays on the
+    drill-down) and put the EPSS line in plain words. None when nothing readable is left."""
+    if not evidence:
+        return evidence
+    kept = [_plain_evidence_line(e) for e in evidence if not _CVSS_EVIDENCE.match(e)]
+    return kept or None
+
+
+def plain_tier_evidence(text: str | None) -> str | None:
+    """Plain-language tier evidence: turn the "Criticality 8 >= 8" comparison clauses
+    into readable text, leaving the confirmed-exploitation wording as is."""
+    if not text:
+        return text
+    out = []
+    for clause in text.split(" and "):
+        c = clause.strip()
+        m = _TIER_CMP.match(c)
+        out.append(f"{m.group(1)} {m.group(2)} (threshold {m.group(3)})" if m else c)
+    return " and ".join(out)
+
 # NVD metric key and Vulnrichment CVE-5.0 key for each version we surface.
 _VERSION_KEYS = {"3.1": ("cvssMetricV31", "cvssV3_1"), "4.0": ("cvssMetricV40", "cvssV4_0")}
 
