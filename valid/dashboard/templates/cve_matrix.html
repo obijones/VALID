@@ -8,8 +8,9 @@
     Accessibility, Recuperability, Vulnerability, Effect, Recognizability), each 1 to
     5, with total (of 30) and tier (LOW, MEDIUM, EMERGENCY), CISA Known Exploited
     Vulnerabilities (KEV), Exploit Prediction Scoring System (EPSS) probability,
-    Common Vulnerability Scoring System (CVSS) v3.1 and v4.0 base scores, a remote
-    code execution (RCE) verdict, and whether the CVE is remotely exploitable
+    Common Vulnerability Scoring System (CVSS) v3.1 and v4.0 base scores, the Tenable
+    Vulnerability Priority Rating (VPR), a remote code execution (RCE) verdict, and
+    whether the CVE is remotely exploitable
     (reachable over a network). Criticality and Recuperability are initial estimates
     from the product category; an analyst confirms them against the disaster-recovery
     lookup and overrides on the live dashboard.</p>
@@ -25,6 +26,7 @@
       <span>{{ counts.rce }} RCE</span>
       {% if counts.no_nvd %}<span>{{ counts.no_nvd }} with no NVD record</span>{% endif %}
       {% if counts.rejected %}<span>{{ counts.rejected }} rejected</span>{% endif %}
+      <span>VPR checked {{ counts.vpr_checked }}/{{ counts.total }}</span>
     </p>
     {% if as_of %}<p class="muted">Scores as of {{ as_of }} (local).</p>{% endif %}
 
@@ -40,7 +42,7 @@
             {% for d in dimensions %}<th class="dim" title="{{ d }}">{{ dim_abbr[d] }}</th>{% endfor %}
             <th class="num">Total</th>
             <th>CISA KEV</th><th class="num">EPSS Score</th><th class="num">CVSS 3.1</th>
-            <th class="num">CVSS 4.0</th><th>RCE</th><th>Remotely exploitable</th>
+            <th class="num">CVSS 4.0</th><th class="num">VPR</th><th>RCE</th><th>Remotely exploitable</th>
             <th>Status</th>
           </tr>
         </thead>
@@ -67,6 +69,7 @@
               <td class="num">{% if r.epss is not none %}{{ "%.4f"|format(r.epss) }}{% else %}-{% endif %}</td>
               <td class="num">{% if r.cvss_v31 is not none %}{{ "%.1f"|format(r.cvss_v31) }}{% else %}-{% endif %}</td>
               <td class="num">{% if r.cvss_v40 is not none %}{{ "%.1f"|format(r.cvss_v40) }}{% else %}-{% endif %}</td>
+              <td class="num">{% if r.vpr is not none %}{{ "%.1f"|format(r.vpr) }}{% if r.vpr_approx %}<span class="approx" title="Approximate: from a multi-CVE Tenable plugin, so likely an upper bound">~</span>{% endif %}{% else %}-{% endif %}</td>
               <td>{% if r.rce == 'Yes' %}<span class="yes">Yes</span>{% elif r.rce == 'No' %}<span class="no">No</span>{% else %}<span class="unk">Unknown</span>{% endif %}</td>
               <td>{% if r.remote == 'Yes' %}<span class="yes">Yes</span>{% elif r.remote == 'No' %}<span class="no">No</span>{% else %}<span class="unk">Unknown</span>{% endif %}</td>
               <td>
@@ -95,6 +98,15 @@
     code execution on a CVE scored with a local vector. The CVSS columns show only v3.1
     and v4.0, so a CVE scored only under CVSS v3.0 has an attack vector (used for Remotely
     exploitable) but no number in either CVSS column.</p>
+    <p class="note">VPR (Vulnerability Priority Rating) is Tenable's 0 to 10 priority
+    score, read once from Tenable's public plugin pages for this proof of concept (it is
+    not part of the CARVER score). A plain number comes from a plugin that covers only
+    this CVE. A number followed by "~" comes from a plugin that covers several CVEs
+    (Tenable's plugin view shows the highest VPR among a plugin's CVEs), so it appears to
+    be an upper bound and the CVE's own value may be lower. A "-" means no VPR was
+    published for this CVE, or it has not been looked up
+    yet: the "VPR checked N of {{ counts.total }}" chip above shows how far the lookup has
+    run.</p>
     <dialog id="why-dialog" class="why-dialog" aria-label="Why this score">
       <form method="dialog" class="why-close-row"><button class="why-close" aria-label="Close">&times;</button></form>
       <div id="why-body"></div>

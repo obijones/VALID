@@ -99,6 +99,15 @@ def build_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("run", help="collect, enrich, score, follow, claims, triage, cluster, eei, report, alert")
     a.add_argument("--days", type=int, default=1, help=days_help)
     a.add_argument("--out", default="reports")
+
+    vp = sub.add_parser(
+        "vpr", help="look up Tenable VPR for the CVE Matrix cohort (one-time proof of concept)")
+    vp.add_argument("--cap", type=int, default=400,
+                    help="most CVEs to look up this run; resumable, so run again to continue")
+    vp.add_argument("--delay", type=float, default=2.0,
+                    help="seconds to wait between requests (default 2)")
+    vp.add_argument("--refresh", action="store_true",
+                    help="re-check CVEs already looked up (default: only new and errored)")
     return p
 
 
@@ -153,6 +162,28 @@ def main(argv: list[str] | None = None) -> int:
     nvd_key = os.environ.get("NVD_API_KEY")
     days = getattr(args, "days", 1) or None
     exit_code = 0
+
+    if args.command == "vpr":
+        # One-time proof of concept over the CVE Matrix cohort only. Operator-run, not
+        # part of the daily pipeline; best effort, resumable across capped runs. The
+        # scope is the batch_cohort set; refuse to run against a database that has no
+        # cohort table (e.g. the production valid.db), since the owner approved VPR
+        # lookups for Matrix 1 only.
+        from .enrich import enrich_vpr
+        if not db.has_table(conn, "batch_cohort"):
+            print("vpr: no batch_cohort table in this database; VPR is scoped to the "
+                  "CVE Matrix cohort only. Point --db at the cohort database.",
+                  file=sys.stderr)
+            conn.close()
+            return 2
+        ids = [r["cve_id"] for r in conn.execute(
+            "SELECT cve_id FROM batch_cohort ORDER BY cve_id")]
+        with make_client(cfg.defaults) as client:
+            stats = enrich_vpr(conn, client, ids, cap=args.cap, delay=args.delay,
+                               refresh=args.refresh)
+        print("VPR:", dumps(stats))
+        conn.close()
+        return 0
 
     # Record stage boundaries for the dashboard's Today tab, but only for `run`
     # (the daily pipeline). Standalone stage commands use a no-op tracker. The
