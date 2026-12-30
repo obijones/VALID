@@ -38,7 +38,7 @@ def test_edge_kev_item_is_emergency(cfg, conn, client):
     assert dims["Recognizability"] == 5         # edge category discoverability 9 -> 5
     assert a["tier"] == "EMERGENCY"
     assert a["total"] == sum(dims.values()) == 30
-    assert a["max_total"] == 30 and a["rubric_version"] == "v2"
+    assert a["max_total"] == 30 and a["rubric_version"] == "v2.1"
     # NVD's Primary score wins over the vendor's Secondary score
     assert a["facts"]["cvss"]["availability"] == "HIGH"
     assert len(a["facts"]["articles"]) == 1

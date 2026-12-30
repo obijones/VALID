@@ -61,7 +61,7 @@ def test_email_with_user_interaction_stays_2_not_3(cfg):
     # Box 2 is checked before the user-interaction branch: phishing's user action
     # does not lift it to 3.
     d = score_vulnerability(
-        _inp(desc="Phishing lets an attacker steal the session.",
+        _inp(desc="The victim receives a phishing email that steals the session.",
              vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N"), cfg.rubric)
     assert d.score == 2
 
@@ -73,8 +73,8 @@ def test_email_but_exploited_is_4(cfg):
               kev={"date_added": "2026-01-01"}) == 4
 
 
-def test_non_default_feature_is_2(cfg):
-    assert _v(cfg, desc="The flaw is exploitable only when the debug feature must be enabled.",
+def test_feature_precondition_is_2(cfg):
+    assert _v(cfg, desc="The debug interface must be enabled for the flaw to be reachable.",
               vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N") == 2
 
 

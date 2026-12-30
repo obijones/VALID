@@ -522,8 +522,8 @@ def test_plain_rule_covers_v2_rules():
         "No reported exploitation, so a best-effort estimate was used"
     assert plain_rule("Exploitation requires delivery to a user by email") == \
         "Exploitation requires reaching a user by email (for example phishing)"
-    assert plain_rule("Exploitation requires a non-default feature to be enabled") == \
-        "Exploitation requires a non-default feature to be turned on"
+    assert plain_rule("Exploitation requires a feature to be enabled") == \
+        "Exploitation requires a feature to be turned on"
     assert plain_rule("User interaction required") == \
         "Exploitation needs user interaction (not reported exploited in the wild)"
     assert plain_rule("Impact not rated in the CVSS vector; default used") == \

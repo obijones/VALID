@@ -20,7 +20,11 @@ from .rce import classify_rce
 # dimension 1 to 10 (total out of 60); v2 scores 1 to 5 (total out of 30) and
 # reframes the dimensions per Carver_Matrix_v2. Stored assessments carry this so
 # the two scales can be told apart while production holds a mix of both.
-RUBRIC_VERSION = "v2"
+# v2.1: same 1-to-5 scale and /30 total as v2, but the Vulnerability ladder no
+# longer defaults to 1 and the Effect parse-gap no longer reads as "no impact".
+# The bump lets a rescore or a dashboard edit rebuild any row scored by the brief
+# window of merged-but-rejected v2 code (see repatch_cve).
+RUBRIC_VERSION = "v2.1"
 MAX_TOTAL = 30
 
 DIMENSIONS = [
@@ -189,9 +193,10 @@ def score_accessibility(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
 # so the analyst can correct it. "enabled by default" means the opposite, so a
 # feature match near that phrase is dropped.
 _BOX2_EMAIL = re.compile(
-    r"(phishing"
+    r"(phishing\s+e-?mail"
+    r"|via\s+phishing"
     r"|(?:crafted|malicious|specially[\- ]crafted)\s+e-?mails?"
-    r"|e-?mail\s+(?:attachment|message)s?"
+    r"|e-?mail\s+attachments?"
     r"|deliver(?:ed|y)?\s+(?:via|by|through)\s+e-?mail"
     r"|via\s+a?\s*(?:crafted|malicious)\s+e-?mail)",
     re.I,
@@ -200,8 +205,8 @@ _BOX2_FEATURE = re.compile(
     r"(must be enabled"
     r"|requires?\s+[\w\-\. ]{3,30}\s+to be (?:enabled|configured|turned on)"
     r"|when\s+[\w\-\. ]{3,30}\s+is enabled"
-    r"|only (?:exploitable|vulnerable|affected) (?:when|if)\b"
-    r"|\bopt-in\b)",
+    r"|only (?:exploitable|vulnerable|affected) (?:when|if)\s+[\w\-\. ]{3,40}\s+(?:is )?(?:enabled|configured|turned on)"
+    r"|\bis opt-in\b)",
     re.I,
 )
 _BOX2_NOT_DEFAULT = re.compile(r"enabled by default", re.I)
@@ -252,7 +257,7 @@ def score_vulnerability(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
         # email delivery or a feature precondition does NOT rise to box 3.
         kind, phrase = box2
         rule = ("Exploitation requires delivery to a user by email" if kind == "email"
-                else "Exploitation requires a non-default feature to be enabled")
+                else "Exploitation requires a feature to be enabled")
         score, conf = r["email_or_feature_delivery"], "medium"
         evidence.append(f'Matched text: "{phrase}"')
     elif ui_req:
@@ -309,8 +314,10 @@ def score_effect(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:
         # CVSS vector present but the impact metrics did not parse: do not read that
         # gap as "no impact" (which would be a 1). Fall back to the neutral default.
         score, rule = r["no_cvss_default"], "Impact not rated in the CVSS vector; default used"
+    # The parse-gap default is a guess, not a reading of the vector; mark it low.
+    conf = "low" if rule.startswith("Impact not rated") else "high"
     return DimensionScore(
-        "Effect", clamp(score), rule, [f"CVSS {cv.version}: {cv.vector}"], "high")
+        "Effect", clamp(score), rule, [f"CVSS {cv.version}: {cv.vector}"], conf)
 
 
 def score_recognizability(inp: Inputs, rubric: dict[str, Any]) -> DimensionScore:

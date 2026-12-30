@@ -143,7 +143,7 @@ def test_repatch_upgrades_a_pre_v2_row(conn):
 
     after = db.latest_assessment(conn, CVE)
     assert after["max_total"] == 30
-    assert after["rubric_version"] == "v2"
+    assert after["rubric_version"] == "v2.1"
     assert all(1 <= _dim(after, n)["score"] <= 5 for n in _ALL_DIMS)
     assert after["total"] == sum(_dim(after, n)["score"] for n in _ALL_DIMS) <= 30
     assert after["tier"] in {t["name"] for t in cfg.rubric["tiers"]}

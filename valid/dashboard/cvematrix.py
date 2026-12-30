@@ -88,8 +88,8 @@ _WHOLE_RULE_PLAIN = {
         "no reported exploitation, so a best-effort estimate was used",
     "Exploitation requires delivery to a user by email":
         "exploitation requires reaching a user by email (for example phishing)",
-    "Exploitation requires a non-default feature to be enabled":
-        "exploitation requires a non-default feature to be turned on",
+    "Exploitation requires a feature to be enabled":
+        "exploitation requires a feature to be turned on",
     "Impact not rated in the CVSS vector; default used":
         "the CVSS vector did not rate impact, so a default score was used",
 }
