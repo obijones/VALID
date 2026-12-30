@@ -333,7 +333,13 @@ def repatch_cve(conn: sqlite3.Connection, cfg: Config, cve_id: str, field: str) 
     dims = assessment["dimensions"]
     idx = {d["dimension"]: i for i, d in enumerate(dims)}
     if field == "criticality_category":
+        # All four category-derived dimensions follow the category, so a revert
+        # must restore every one of them from the stored evidence (not just
+        # Criticality and Recognizability), or Recuperability and Accessibility
+        # would keep the reverted category's values.
         dims[idx["Criticality"]] = score_criticality(inp, cfg.rubric).to_dict()
+        dims[idx["Recuperability"]] = score_recuperability(inp, cfg.rubric).to_dict()
+        dims[idx["Accessibility"]] = score_accessibility(inp, cfg.rubric).to_dict()
         dims[idx["Recognizability"]] = score_recognizability(inp, cfg.rubric).to_dict()
     elif field.startswith("dim:"):
         name = field[4:]

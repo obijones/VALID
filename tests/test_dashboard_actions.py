@@ -107,8 +107,12 @@ def test_dimension_validation(tmp_path):
                   data={"dimension": "Nope", "score": "9", "reason": "x"}).status_code == 422
     assert c.post(f"/cve/{CVE}/dimension", headers=HX,
                   data={"dimension": "Effect", "score": "99", "reason": "x"}).status_code == 422
+    # v2 scores are 1 to 5, so 6 is out of range.
     assert c.post(f"/cve/{CVE}/dimension", headers=HX,
-                  data={"dimension": "Effect", "score": "9", "reason": "   "}).status_code == 422
+                  data={"dimension": "Effect", "score": "6", "reason": "x"}).status_code == 422
+    # A blank reason is rejected on its own (score is in range here).
+    assert c.post(f"/cve/{CVE}/dimension", headers=HX,
+                  data={"dimension": "Effect", "score": "3", "reason": "   "}).status_code == 422
 
 
 def test_category_override_clears_a_criticality_dim_override(tmp_path):
