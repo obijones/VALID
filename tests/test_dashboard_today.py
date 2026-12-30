@@ -132,7 +132,16 @@ def _mid():
 def _insert_run(conn, *, finished, status, pid, started_min_ago=20,
                 started_at=None, open_stage="enrich"):
     now = datetime.now(timezone.utc)
-    start = started_at or (now - timedelta(minutes=started_min_ago)).isoformat()
+    if started_at is not None:
+        start = started_at
+    else:
+        # Anchor a default "recent run" inside the local day the Today view scopes to
+        # (app.py filters runs since local midnight). Without this clamp the test is
+        # flaky in the minutes just after local midnight, where "N minutes ago" falls
+        # on the previous local day: CI runs in UTC and hit exactly that window.
+        local_midnight = (now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+                          .astimezone(timezone.utc))
+        start = max(now - timedelta(minutes=started_min_ago), local_midnight).isoformat()
     cur = conn.execute(
         "INSERT INTO pipeline_runs (started_at, finished_at, trigger, status, pid) VALUES (?,?,?,?,?)",
         (start, now.isoformat() if finished else None, "timer", status, pid))
