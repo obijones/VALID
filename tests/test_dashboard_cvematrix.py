@@ -339,6 +339,79 @@ def test_matrix_detail_404_for_unknown(tmp_path):
     assert _client(main).get("/cve-matrix/1/CVE-9999-7777").status_code == 404
 
 
+def test_why_dimension_fragment(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    _build_adhoc(str(tmp_path / "batch-b.db"))
+    r = _client(main).get("/cve-matrix/1/CVE-9999-0001/why/Criticality")
+    assert r.status_code == 200
+    assert "Criticality: 8/10" in r.text            # score matches the cell
+    assert "Rule:</strong> r" in r.text               # the stored rule
+    assert "<li>e</li>" in r.text                     # the stored evidence
+    assert "High" in r.text                           # confidence
+    assert "role when deployed" in r.text             # the dimension blurb
+    assert 'href="/cve-matrix/1/CVE-9999-0001"' in r.text   # link to full drill-down
+
+
+def test_why_tier_fragment(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    _build_adhoc(str(tmp_path / "batch-b.db"))
+    r = _client(main).get("/cve-matrix/1/CVE-9999-0001/why/Tier")
+    assert r.status_code == 200
+    assert "Tier: Act now" in r.text                  # tier name
+    assert "act now" in r.text                         # tier_meaning
+    assert "KEV-listed" in r.text                      # tier_evidence
+    assert "sort by tier first" in r.text              # the ordering note
+
+
+def test_why_fragment_404s(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    _build_adhoc(str(tmp_path / "batch-b.db"))
+    c = _client(main)
+    assert c.get("/cve-matrix/9/CVE-9999-0001/why/Criticality").status_code == 404  # bad slug
+    assert c.get("/cve-matrix/1/CVE-9999-0001/why/Nope").status_code == 404          # bad dim
+    assert c.get("/cve-matrix/1/CVE-9999-9999/why/Criticality").status_code == 404   # unknown cve
+    assert c.get("/cve-matrix/1/CVE-9999-7777/why/Criticality").status_code == 404   # not in cohort
+    assert c.get("/cve-matrix/1/CVE-9999-0002/why/Criticality").status_code == 404   # unscored cve
+    # dimension valid but not present in this CVE's assessment (only Criticality is)
+    assert c.get("/cve-matrix/1/CVE-9999-0001/why/Effect").status_code == 404
+
+
+def test_why_fragment_escapes_evidence(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    cohort = str(tmp_path / "batch-b.db")
+    conn = db.connect(cohort)
+    conn.execute("CREATE TABLE IF NOT EXISTS batch_cohort "
+                 "(cve_id TEXT PRIMARY KEY, label TEXT, added_at TEXT)")
+    conn.execute("INSERT INTO batch_cohort VALUES (?,?,?)", ("CVE-9999-0001", "t", db.utcnow()))
+    db.upsert_item(conn, "CVE-9999-0001", "t")
+    a = _assessment("CVE-9999-0001")
+    a["dimensions"][0]["evidence"] = ["<script>alert(1)</script>"]
+    db.save_assessment(conn, a)
+    conn.commit(); conn.close()
+    r = _client(main).get("/cve-matrix/1/CVE-9999-0001/why/Criticality")
+    assert r.status_code == 200
+    assert "<script>alert(1)</script>" not in r.text
+    assert "&lt;script&gt;" in r.text
+
+
+def test_list_scores_are_clickable(tmp_path):
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    _build_adhoc(str(tmp_path / "batch-b.db"))
+    r = _client(main).get("/cve-matrix/1")
+    assert r.status_code == 200
+    # assessed CVE: dimension and tier are buttons carrying the dimension name
+    assert 'data-cve="CVE-9999-0001" data-dim="Criticality"' in r.text
+    assert 'data-cve="CVE-9999-0001" data-dim="Tier"' in r.text
+    assert 'id="why-dialog"' in r.text
+    # unscored CVE (0002): no why button for it
+    assert 'data-cve="CVE-9999-0002"' not in r.text
+
+
 def test_two_matrices_are_isolated(tmp_path, monkeypatch):
     import valid.dashboard.app as appmod
     monkeypatch.setattr(appmod, "_CVE_MATRICES", [

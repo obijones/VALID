@@ -25,9 +25,12 @@
     </p>
     {% if as_of %}<p class="muted">Scores as of {{ as_of }} (local).</p>{% endif %}
 
+    <p class="muted">Click any dimension score or the tier to see why it was scored that
+    way.</p>
+
     <div class="matrix-scroll" id="matrix-scroll-top"><div id="matrix-scroll-top-spacer"></div></div>
     <div class="matrix-wrap" id="matrix-wrap">
-      <table id="matrix-table">
+      <table id="matrix-table" data-slug="{{ slug }}">
         <thead>
           <tr>
             <th>CVE</th><th class="title">Title</th><th>Tier</th>
@@ -43,9 +46,18 @@
             <tr>
               <td>{% if r.linkable %}<a href="/cve-matrix/{{ slug }}/{{ r.cve_id }}">{{ r.cve_id }}</a>{% else %}{{ r.cve_id }}{% endif %}</td>
               <td class="title">{{ r.title }}</td>
-              <td>{% if r.tier %}<span class="tier tier-{{ r.tier|lower|replace(' ','') }}">{{ r.tier }}</span>{% else %}-{% endif %}</td>
+              <td>
+                {%- if r.linkable and r.tier %}<button type="button" class="why tier tier-{{ r.tier|lower|replace(' ','') }}" data-cve="{{ r.cve_id }}" data-dim="Tier">{{ r.tier }}</button>
+                {%- elif r.tier %}<span class="tier tier-{{ r.tier|lower|replace(' ','') }}">{{ r.tier }}</span>
+                {%- else %}-{% endif %}
+              </td>
               {% for d in dimensions %}
-                <td class="dim">{{ r.dimensions[d] if r.dimensions[d] is not none else '-' }}</td>
+                {%- set sc = r.dimensions[d] %}
+                <td class="dim">
+                  {%- if r.linkable and sc is not none %}<button type="button" class="why" data-cve="{{ r.cve_id }}" data-dim="{{ d }}">{{ sc }}</button>
+                  {%- elif sc is not none %}{{ sc }}
+                  {%- else %}-{% endif %}
+                </td>
               {% endfor %}
               <td class="num">{% if r.total is not none %}{{ r.total }}{% if r.max_total %}/{{ r.max_total }}{% endif %}{% else %}-{% endif %}</td>
               <td>{% if r.kev %}<span class="yes">Yes</span>{% else %}<span class="no">No</span>{% endif %}</td>
@@ -70,14 +82,21 @@
     arbitrary code or command execution with a network attack vector (CVSS AV:N); "No"
     when the text does not state it; "Unknown" when there is no text, the CVE is
     rejected, or arbitrary code or command execution is stated but no attack vector is
-    known. CVSS 4.0 is blank for CVEs published before it existed. CARVER rule and
-    evidence are on each CVE's drill-down.</p>
+    known. CVSS 4.0 is blank for CVEs published before it existed. Click a CARVER score
+    or the tier for the rule and evidence behind it; the full drill-down is on the CVE.</p>
     <p class="note">Remotely exploitable is read from the CVSS attack vector: "Yes" for a
     network vector (AV:N), including cases that need user interaction; "No" for a known
     non-network vector (Adjacent, Local, or Physical); "Unknown" when no CVSS vector is
     available. RCE and Remotely exploitable come from different sources (the CVE text
     versus the CVSS vector), so they can disagree, for example text that states remote
-    code execution on a CVE scored with a local vector.</p>
+    code execution on a CVE scored with a local vector. The CVSS columns show only v3.1
+    and v4.0, so a CVE scored only under CVSS v3.0 has an attack vector (used for Remotely
+    exploitable) but no number in either CVSS column.</p>
+    <dialog id="why-dialog" class="why-dialog" aria-label="Why this score">
+      <form method="dialog" class="why-close-row"><button class="why-close" aria-label="Close">&times;</button></form>
+      <div id="why-body"></div>
+    </dialog>
     <script src="/static/matrix-scroll.js"></script>
+    <script src="/static/matrix-why.js"></script>
   {% endif %}
 {% endblock %}

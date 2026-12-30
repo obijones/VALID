@@ -82,6 +82,21 @@
     .yes { color: #c22; font-weight: 600; }
     .no { color: #888; }
     .unk { color: #aa8; font-style: italic; }
+    /* Clickable score cells: look like the text they replace, cue on hover/focus. */
+    td.dim button.why { font: inherit; background: none; border: none; color: inherit;
+      padding: 0; cursor: pointer; }
+    td.dim button.why:hover, td.dim button.why:focus { text-decoration: underline; }
+    button.why.tier { font: inherit; font-weight: 700; border: none; cursor: pointer; }
+    button.why.tier:hover, button.why.tier:focus { outline: 2px solid #0003; }
+    .why-dialog { max-width: 32rem; border: 1px solid #bbb; border-radius: 0.4rem;
+      padding: 0.75rem 1.1rem 1rem; }
+    .why-dialog::backdrop { background: rgba(0,0,0,0.3); }
+    .why-close-row { margin: 0; text-align: right; }
+    .why-close { font: inherit; font-size: 1.2rem; line-height: 1; background: none;
+      border: none; cursor: pointer; color: #666; }
+    .why-title { margin: 0 0 0.3rem; }
+    .why-blurb { color: #555; margin: 0 0 0.5rem; }
+    .why-evidence { margin: 0.3rem 0; padding-left: 1.2rem; }
   </style>
   <script src="/static/htmx.min.js"></script>
 </head>
