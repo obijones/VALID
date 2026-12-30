@@ -28,6 +28,16 @@ DIMENSION_ABBR = {
     "Vulnerability": "V", "Effect": "E", "Recognizability": "Rc",
 }
 
+# One plain line per dimension, shown in the "why" popover to orient the analyst.
+DIMENSION_BLURB = {
+    "Criticality": "The affected product's role when deployed in a typical enterprise.",
+    "Accessibility": "How reachable the vulnerable component is to a threat actor.",
+    "Recuperability": "How hard it is to recover, from patch availability and impact.",
+    "Vulnerability": "How likely exploitation is, from known exploitation (CISA KEV), EPSS probability and attack complexity.",
+    "Effect": "The impact if exploited, from the confidentiality, integrity and availability triad.",
+    "Recognizability": "A category-level estimate of how easily a threat actor can find exposed instances, a placeholder until internet-exposure data is added.",
+}
+
 # NVD metric key and Vulnrichment CVE-5.0 key for each version we surface.
 _VERSION_KEYS = {"3.1": ("cvssMetricV31", "cvssV3_1"), "4.0": ("cvssMetricV40", "cvssV4_0")}
 

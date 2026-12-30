@@ -1,0 +1,10 @@
+{# Popover fragment: why one CVE scored a given CARVER dimension (or its tier). #}
+<h3 class="why-title">{{ cve_id }} &middot; {{ label }}{% if score is not none %}: {{ score }}{% if out_of %}/{{ out_of }}{% endif %}{% endif %}</h3>
+{% if blurb %}<p class="why-blurb">{{ blurb }}</p>{% endif %}
+{% if rule %}<p class="why-rule"><strong>Rule:</strong> {{ rule }}</p>{% endif %}
+{% if evidence %}
+  <ul class="why-evidence">{% for e in evidence %}<li>{{ e }}</li>{% endfor %}</ul>
+{% endif %}
+{% if confidence %}<p class="why-conf"><strong>Confidence:</strong> {{ confidence }}</p>{% endif %}
+{% if note %}<p class="note">{{ note }}</p>{% endif %}
+<p class="row"><a href="/cve-matrix/{{ slug }}/{{ cve_id }}">Full drill-down &rarr;</a></p>

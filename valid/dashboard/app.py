@@ -42,7 +42,7 @@ from ..report import (
     sort_assessments,
 )
 from .health import Thresholds, classify_source, parse_ts
-from .cvematrix import DIMENSION_ABBR, build_matrix
+from .cvematrix import DIMENSION_ABBR, DIMENSION_BLURB, build_matrix
 from .ondemand import read_request_mtime, request_state, write_request
 from .stats import build_runs_view
 from .today import active_stage, build_today_view, run_is_alive, run_state, RUN_LABELS
@@ -608,6 +608,55 @@ def create_app(
             "matrix_label": matrix["label"], "a": a, "eei": eei_display(a.get("eei")),
             "dimensions": list(DIMENSION_NAMES), "categories": categories,
             "overrides": [], "actions_enabled": False, "readonly": True})
+
+    @app.get("/cve-matrix/{slug}/{cve_id}/why/{dimension}", response_class=HTMLResponse)
+    def cve_matrix_why(request: Request, slug: str, cve_id: str, dimension: str) -> Any:
+        """Popover fragment: why `cve_id` scored `dimension` (a CARVER dimension name,
+        or the literal "Tier"). Reads the same latest cohort assessment the matrix list
+        uses, so the number shown here always matches the cell that was clicked."""
+        matrix = _matrix_by_slug(slug)
+        if matrix is None:
+            raise HTTPException(status_code=404, detail=f"No CVE Matrix {slug}")
+        if dimension != "Tier" and dimension not in DIMENSION_NAMES:
+            raise HTTPException(status_code=404, detail=f"Unknown dimension {dimension}")
+        adhoc = _adhoc_path(matrix)
+        if not adhoc.exists():
+            raise HTTPException(status_code=404, detail="no ad-hoc cohort database")
+        conn = _ro_connect(adhoc)
+        try:
+            in_cohort = conn.execute(
+                "SELECT 1 FROM batch_cohort WHERE cve_id = ?", (cve_id,)).fetchone() \
+                if db.has_table(conn, "batch_cohort") else None
+            row = conn.execute(
+                "SELECT data_json FROM assessments WHERE cve_id = ? "
+                "ORDER BY scored_at DESC LIMIT 1", (cve_id,)).fetchone() if in_cohort else None
+        finally:
+            conn.close()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"{cve_id} not in this cohort")
+        data = json.loads(row["data_json"])
+        ctx: dict[str, Any] = {
+            "slug": matrix["slug"], "cve_id": cve_id, "label": dimension,
+            "score": None, "out_of": None, "rule": None, "evidence": None,
+            "confidence": None, "blurb": None, "note": None}
+        if dimension == "Tier":
+            ctx.update(
+                label="Tier", score=data.get("tier"),
+                rule=data.get("tier_meaning"),
+                evidence=[data["tier_evidence"]] if data.get("tier_evidence") else None,
+                note="Rows sort by tier first, then by total, so a CVE with a lower "
+                     "total can rank above one with a higher total.")
+        else:
+            det = next((d for d in data.get("dimensions", []) or []
+                        if d.get("dimension") == dimension), None)
+            if det is None:
+                raise HTTPException(status_code=404,
+                                    detail=f"{cve_id} has no {dimension} score")
+            ctx.update(
+                score=det.get("score"), out_of=10, rule=det.get("rule"),
+                evidence=det.get("evidence") or None, confidence=det.get("confidence"),
+                blurb=DIMENSION_BLURB.get(dimension))
+        return templates.TemplateResponse(request=request, name="why.html", context=ctx)
 
     # ---- CVE actions ----
 
