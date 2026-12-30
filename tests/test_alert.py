@@ -79,6 +79,26 @@ def test_alertable_picks_trigger_tier_only(conn):
     assert [a["cve_id"] for a in items] == ["CVE-1"]
 
 
+def test_alertable_includes_confirmed_exploited_below_tier(conn):
+    cfg = _cfg(trigger_tiers=["EMERGENCY"])
+    items = alert.alertable(conn, cfg, [
+        _a("CVE-1", "MEDIUM", kev={"date_added": "x"}),   # KEV-exploited, below tier
+        _a("CVE-2", "MEDIUM", msrc={"exploited": True}),  # Microsoft-exploited, below tier
+        _a("CVE-3", "MEDIUM"),                            # not exploited, excluded
+        _a("CVE-4", "EMERGENCY"),                         # tier match
+    ])
+    assert [a["cve_id"] for a in items] == ["CVE-1", "CVE-2", "CVE-4"]
+
+
+def test_alert_exploited_toggle_off_restricts_to_trigger_tiers(conn):
+    cfg = _cfg(trigger_tiers=["EMERGENCY"], alert_exploited=False)
+    items = alert.alertable(conn, cfg, [
+        _a("CVE-1", "MEDIUM", kev={"date_added": "x"}),   # exploited but gate off
+        _a("CVE-2", "EMERGENCY"),
+    ])
+    assert [a["cve_id"] for a in items] == ["CVE-2"]
+
+
 def test_alerted_cve_is_not_reselected_regardless_of_scored_at(conn):
     # State-based dedup: once alerted at Act now, a later assessment still at Act
     # now (e.g. after an analyst override rewrote scored_at) is not re-selected.
@@ -164,7 +184,7 @@ def test_subject_is_fixed_and_carries_no_feed_text(conn):
     cfg = _cfg()
     evil = "Breach\r\nBcc: attacker@example.invalid"
     subject, body = alert.render_digest([_a("CVE-1", title=evil), _a("CVE-2")], cfg)
-    assert subject == "VALID: 2 new Act now CVE(s)"
+    assert subject == "VALID: 2 new CVE(s) to review"
     assert "\r" not in subject and "\n" not in subject
     assert "Bcc" not in subject
     assert evil in body  # the title still appears in the plain-text body

@@ -21,6 +21,12 @@ enabled: false
 trigger_tiers:
   - EMERGENCY
 
+# Also alert on any confirmed-exploited CVE (CISA KEV or Microsoft), whatever its
+# tier. On by default: CARVER v2's category-capped totals can hold an exploited
+# CVE below EMERGENCY, and an exploited CVE should never go unalerted. Set to
+# false to alert strictly on trigger_tiers.
+alert_exploited: true
+
 # Transport security: "starttls" (usually port 587) or "ssl" (implicit TLS,
 # usually port 465). The certificate is always verified.
 security: starttls

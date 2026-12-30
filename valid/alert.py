@@ -25,6 +25,7 @@ from email.message import EmailMessage
 from typing import Any, Callable
 
 from . import db
+from .carver import is_confirmed_exploited
 
 HOST_ENV = "VALID_SMTP_HOST"
 USERNAME_ENV = "VALID_SMTP_USERNAME"
@@ -59,6 +60,13 @@ def trigger_tiers(cfg: Any) -> set[str]:
     return set((cfg.alerts or {}).get("trigger_tiers") or ["EMERGENCY"])
 
 
+def alert_exploited(cfg: Any) -> bool:
+    """Whether a confirmed-exploited CVE (CISA KEV or Microsoft) alerts regardless
+    of its tier. On by default, because CARVER v2's category-capped totals can hold
+    an exploited CVE below the EMERGENCY band."""
+    return bool((cfg.alerts or {}).get("alert_exploited", True))
+
+
 def _resolve_settings(cfg: Any) -> tuple[_Settings | None, str | None]:
     """Build send settings from config (non-secret) and the environment
     (addresses, password). Returns (settings, None) or (None, reason) when
@@ -84,12 +92,19 @@ def _resolve_settings(cfg: Any) -> tuple[_Settings | None, str | None]:
 
 
 def alertable(conn, cfg: Any, assessments: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The CVEs whose current tier is a trigger tier and which have not been
-    alerted at that tier yet. Input order is preserved."""
+    """The CVEs that are in scope for an alert and have not been alerted at their
+    current tier yet. In scope = the current tier is a trigger tier, OR (by
+    default) the CVE is confirmed exploited. Dedup is keyed on the current tier
+    either way, so a plain re-run never re-sends and a later promotion re-alerts.
+    Input order is preserved."""
     tiers = trigger_tiers(cfg)
+    want_exploited = alert_exploited(cfg)
     already = db.alerts_sent_map(conn)
-    return [a for a in assessments
-            if a.get("tier") in tiers and already.get(a["cve_id"]) != a["tier"]]
+    return [
+        a for a in assessments
+        if (a.get("tier") in tiers or (want_exploited and is_confirmed_exploited(a)))
+        and already.get(a["cve_id"]) != a["tier"]
+    ]
 
 
 def render_digest(items: list[dict[str, Any]], cfg: Any) -> tuple[str, str]:
@@ -97,9 +112,11 @@ def render_digest(items: list[dict[str, Any]], cfg: Any) -> tuple[str, str]:
     carries verified facts and an NVD link only."""
     prefix = (cfg.alerts or {}).get("subject_prefix", "VALID")
     n = len(items)
-    tiers = ", ".join(sorted(trigger_tiers(cfg)))
-    subject = f"{prefix}: {n} new {tiers} CVE(s)"
-    lines = [f"{n} CVE(s) newly at an alert tier. Open the dashboard or the day's "
+    # Neutral wording: the gate is "trigger tier OR confirmed exploited", so the
+    # subject must not claim a single tier. It stays a fixed count (no feed text),
+    # so a CR or LF in a title can never inject a header.
+    subject = f"{prefix}: {n} new CVE(s) to review"
+    lines = [f"{n} CVE(s) newly flagged for review. Open the dashboard or the day's "
              "report for the full assessment.", ""]
     for a in items:
         f = a.get("facts") or {}

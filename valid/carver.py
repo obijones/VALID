@@ -96,6 +96,18 @@ class Inputs:
         return self.nvd.refs_with_tag("Exploit") if self.nvd else []
 
 
+def is_confirmed_exploited(assessment: dict[str, Any]) -> bool:
+    """True when a stored assessment's facts show confirmed exploitation from an
+    authoritative source (CISA KEV or Microsoft). Lets alerts and EEI gate on
+    "EMERGENCY or confirmed exploited", so an exploited CVE whose product category
+    caps its CARVER total below EMERGENCY still surfaces."""
+    facts = assessment.get("facts") or {}
+    if facts.get("kev"):
+        return True
+    msrc = facts.get("msrc") or {}
+    return bool(msrc.get("exploited"))
+
+
 # ---- dimensions ----
 
 # CARVER v2 (Carver_Matrix_v2): each dimension scores 1 to 5.
