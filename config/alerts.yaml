@@ -1,5 +1,6 @@
-# Email alerting for CVEs that newly reach an alert tier (EMERGENCY). Off by
-# default. This file holds only non-identifying settings and is committed; the
+# Email alerting for CVEs newly in scope: a trigger tier (EMERGENCY), or any
+# confirmed-exploited CVE (see alert_exploited). Off by default. This file holds
+# only non-identifying settings and is committed; the
 # addresses and the password come from the environment, never from here:
 #
 #   VALID_SMTP_HOST       SMTP server hostname (e.g. smtp.example.com)

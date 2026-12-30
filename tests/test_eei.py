@@ -318,13 +318,14 @@ def test_end_to_end_written_eei_renders_not_stale(conn):
 
 def test_in_scope_filters_sorts_and_caps():
     items = [
-        {"cve_id": "A", "tier": "Act now", "total": 40},
-        {"cve_id": "B", "tier": "Routine", "total": 55},   # wrong tier, dropped
-        {"cve_id": "C", "tier": "Prioritize", "total": 50},
+        {"cve_id": "A", "tier": "Act now", "total": 40, "max_total": 60},
+        {"cve_id": "B", "tier": "Routine", "total": 55, "max_total": 60},   # wrong tier, dropped
+        {"cve_id": "C", "tier": "Prioritize", "total": 50, "max_total": 60},
     ]
     chosen = _in_scope(items, ("Act now", "Prioritize"), 10)
-    assert [a["cve_id"] for a in chosen] == ["C", "A"]      # Routine gone, sorted by total
-    assert len(_in_scope(items, ("Act now", "Prioritize"), 1)) == 1  # cap applies
+    # Routine gone; sorted by tier severity (Act now above Prioritize), not raw total.
+    assert [a["cve_id"] for a in chosen] == ["A", "C"]
+    assert [a["cve_id"] for a in _in_scope(items, ("Act now", "Prioritize"), 1)] == ["A"]  # cap
 
 
 def test_in_scope_includes_confirmed_exploited_below_tier():

@@ -119,7 +119,8 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> eei -> re
   stored with a hash of its brief, so a re-extraction or re-score marks it stale
   rather than showing an out-of-date summary. Enabled in `config/llm.yaml`
   (`eei.enabled`, off by default; `scope_tiers` limits which tiers get one, the
-  default being EMERGENCY); it spends API credit and needs
+  default being EMERGENCY, and `scope_exploited` (default true) also covers any
+  confirmed-exploited CVE below that tier); it spends API credit and needs
   `ANTHROPIC_API_KEY_VALID` set. With no key, the stage skips and the rest of the
   run still completes.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
@@ -273,10 +274,13 @@ valid alert --baseline            # record the whole current EMERGENCY backlog a
 # then set `enabled: true` in config/alerts.yaml
 ```
 
-The tiers that trigger an alert are set by `trigger_tiers` in
-`config/alerts.yaml` (EMERGENCY by default). After that, `valid run` (or `valid
-alert`) emails a digest only for CVEs that newly reach a trigger tier. Alerting
-is window-independent (it ignores `--days`): it works from every current
+The scope is set in `config/alerts.yaml`: `trigger_tiers` (EMERGENCY by default)
+plus, when `alert_exploited` is true (the default), any confirmed-exploited CVE
+(CISA KEV or Microsoft) whatever its tier, since v2's category-capped totals can
+hold an exploited CVE below EMERGENCY. After that, `valid run` (or `valid alert`)
+emails a digest only for CVEs newly in scope (and re-alerts only on a genuine
+escalation, never a demotion). Alerting is window-independent (it ignores
+`--days`): it works from every current
 assessment, so the baseline covers the whole backlog and a retry is never lost
 when a CVE's activity ages out of the daily window. A failed send is not
 recorded, so it retries next run, and the command exits nonzero so a cron job

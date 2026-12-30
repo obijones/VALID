@@ -892,6 +892,10 @@ def _change(a: dict[str, Any]) -> str:
         return "new"
     if prev["tier"] != a["tier"]:
         return f"tier changed from {prev['tier']}"
+    # A rubric change (different maximum) makes a raw total diff meaningless; the
+    # v1 and v2 tier names never coincide, so this only guards an edge case.
+    if prev.get("max_total") and prev["max_total"] != a.get("max_total"):
+        return "rescored on a new rubric"
     diff = a["total"] - prev["total"]
     return f"{diff:+d}" if diff else "no change"
 

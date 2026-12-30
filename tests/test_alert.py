@@ -107,6 +107,29 @@ def test_alerted_cve_is_not_reselected_regardless_of_scored_at(conn):
     assert alert.alertable(conn, cfg, [_a("CVE-1", "Act now")]) == []
 
 
+def test_no_realert_on_demotion(conn):
+    # Alerted at EMERGENCY, then still exploited but dropped to MEDIUM: in scope,
+    # but a demotion, so it must not re-send.
+    cfg = _cfg(trigger_tiers=["EMERGENCY"])
+    db.record_alert(conn, "CVE-1", "EMERGENCY")
+    assert alert.alertable(conn, cfg, [_a("CVE-1", "MEDIUM", kev={"date_added": "x"})]) == []
+
+
+def test_realert_on_promotion(conn):
+    cfg = _cfg(trigger_tiers=["EMERGENCY"])
+    db.record_alert(conn, "CVE-1", "MEDIUM")  # earlier alerted as exploited MEDIUM
+    out = alert.alertable(conn, cfg, [_a("CVE-1", "EMERGENCY")])
+    assert [a["cve_id"] for a in out] == ["CVE-1"]
+
+
+def test_no_realert_on_v1_to_v2_rename_at_same_severity(conn):
+    # A legacy "Act now" row re-scored to v2 EMERGENCY is the same severity band,
+    # not a promotion, so it must not re-send.
+    cfg = _cfg(trigger_tiers=["EMERGENCY"])
+    db.record_alert(conn, "CVE-1", "Act now")
+    assert alert.alertable(conn, cfg, [_a("CVE-1", "EMERGENCY")]) == []
+
+
 # ---- baseline ----
 
 def test_baseline_records_without_sending(conn, fake_smtp, monkeypatch):

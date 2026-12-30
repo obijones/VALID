@@ -202,7 +202,8 @@ def run_scoring(
                     assessment.pop("previous", None)
             else:
                 assessment["previous"] = {
-                    "scored_at": prev["scored_at"], "total": prev["total"], "tier": prev["tier"]
+                    "scored_at": prev["scored_at"], "total": prev["total"],
+                    "tier": prev["tier"], "max_total": prev.get("max_total"),
                 }
             # A genuine score change is activity; a re-run with the same result is not.
             if prev["total"] != assessment["total"] or prev["tier"] != assessment["tier"]:
@@ -363,7 +364,8 @@ def repatch_cve(conn: sqlite3.Connection, cfg: Config, cve_id: str, field: str) 
         prev = db.previous_assessment(conn, cve_id, assessment["scored_at"])
         if prev:
             assessment["previous"] = {
-                "scored_at": prev["scored_at"], "total": prev["total"], "tier": prev["tier"]
+                "scored_at": prev["scored_at"], "total": prev["total"],
+                "tier": prev["tier"], "max_total": prev.get("max_total"),
             }
         else:
             assessment.pop("previous", None)

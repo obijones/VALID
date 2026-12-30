@@ -17,6 +17,7 @@ from typing import Any
 from . import db
 from .carver import is_confirmed_exploited
 from .eei import EEIDraft, build_brief, check_eei
+from .report import tier_sort_key
 from .llm.client import Client, credentials_available
 from .llm.config import ConfigError, EEISettings, LLMConfig, load_llm_config
 from .llm.prompts import load_prompt
@@ -55,8 +56,11 @@ def _in_scope(assessments: list[dict[str, Any]], tiers: tuple[str, ...], limit: 
     # tier still gets a narrative.
     chosen = [a for a in assessments
               if a.get("tier") in tiers or (include_exploited and is_confirmed_exploited(a))]
-    # Highest total first, so a run that hits the cap does the most urgent items.
-    chosen.sort(key=lambda a: a.get("total", 0), reverse=True)
+    # Most urgent first, so a run that hits the cap does the most urgent items.
+    # Sort by severity then total-as-a-fraction, not raw total, or an exploited v1
+    # row (/60) would outrank a v2 EMERGENCY (/30) and fill the cap first.
+    chosen.sort(key=lambda a: tier_sort_key(
+        a.get("tier"), a.get("total"), a.get("max_total"), a.get("cve_id", "")))
     return chosen[:limit]
 
 

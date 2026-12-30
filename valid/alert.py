@@ -1,4 +1,10 @@
-"""Email alerting for CVEs that newly reach an alert tier (Phase 5 PR3).
+"""Email alerting for CVEs newly in scope (Phase 5 PR3).
+
+In scope = the current tier is a trigger tier (EMERGENCY by default), OR the CVE
+is confirmed exploited (CISA KEV or Microsoft), since CARVER v2's category-capped
+totals can hold an exploited CVE below EMERGENCY. Dedup is by severity, so a
+demotion never re-sends and only a genuine escalation re-alerts.
+
 
 Deterministic selection, guarded sending, nothing private committed. Settings in
 config/alerts.yaml are non-identifying; the addresses and the password come from
@@ -7,9 +13,10 @@ the environment (the *_ENV names below), mirroring how the API keys are handled.
 Dedup is state-based (db.alerts_sent, one row per CVE holding the tier it was
 last alerted on), deliberately NOT keyed on scored_at: an analyst override
 rewrites scored_at, so a scored_at key would re-alert on every edit. A CVE is
-alertable when its current tier is a trigger tier and it has not been alerted at
-that tier, so a plain re-run never re-sends. The first enabled run should
-baseline (record the current set without sending) to avoid a backlog flood.
+alertable when it is in scope and has not been alerted at its current severity or
+higher, so a plain re-run never re-sends and a demotion does not re-alert. The
+first enabled run should baseline (record the current set without sending) to
+avoid a backlog flood.
 
 The email is text/plain with a fixed subject (a count, never feed text, so a CR
 or LF in a title can never inject a header). The body carries only the verified
@@ -26,6 +33,7 @@ from typing import Any, Callable
 
 from . import db
 from .carver import is_confirmed_exploited
+from .report import tier_severity
 
 HOST_ENV = "VALID_SMTP_HOST"
 USERNAME_ENV = "VALID_SMTP_USERNAME"
@@ -91,19 +99,28 @@ def _resolve_settings(cfg: Any) -> tuple[_Settings | None, str | None]:
     ), None
 
 
+def _not_yet_alerted(prev_tier: str | None, current_tier: str | None) -> bool:
+    """Dedup across rubrics: alert a CVE only the first time, or when it becomes
+    strictly more severe than the tier it was last alerted at. Keying on equality
+    alone would re-send when a CVE is DEMOTED (e.g. EMERGENCY to MEDIUM, or a
+    legacy "Act now" re-scored to v2 MEDIUM), since that is also a tier change."""
+    if prev_tier is None:
+        return True
+    return tier_severity(current_tier) < tier_severity(prev_tier)
+
+
 def alertable(conn, cfg: Any, assessments: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The CVEs that are in scope for an alert and have not been alerted at their
-    current tier yet. In scope = the current tier is a trigger tier, OR (by
-    default) the CVE is confirmed exploited. Dedup is keyed on the current tier
-    either way, so a plain re-run never re-sends and a later promotion re-alerts.
-    Input order is preserved."""
+    """The CVEs that are in scope for an alert and have not already been alerted at
+    their current severity or higher. In scope = the current tier is a trigger
+    tier, OR (by default) the CVE is confirmed exploited. A plain re-run never
+    re-sends, a promotion re-alerts, and a demotion does not. Input order kept."""
     tiers = trigger_tiers(cfg)
     want_exploited = alert_exploited(cfg)
     already = db.alerts_sent_map(conn)
     return [
         a for a in assessments
         if (a.get("tier") in tiers or (want_exploited and is_confirmed_exploited(a)))
-        and already.get(a["cve_id"]) != a["tier"]
+        and _not_yet_alerted(already.get(a["cve_id"]), a.get("tier"))
     ]
 
 

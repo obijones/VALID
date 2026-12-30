@@ -648,8 +648,8 @@ def create_app(
                 label="Tier", score=data.get("tier"),
                 rule=data.get("tier_meaning"),
                 evidence=[plain_tier_evidence(te)] if te else None,
-                note="Rows sort by tier first, then by total, so a CVE with a lower "
-                     "total can rank above one with a higher total.")
+                note="Rows sort by tier severity first, then by CARVER total within "
+                     "a tier, so the most urgent CVEs are at the top.")
         else:
             det = next((d for d in data.get("dimensions", []) or []
                         if d.get("dimension") == dimension), None)

@@ -188,7 +188,15 @@ def _plain_evidence_line(e: str) -> str:
         prob = float(m.group(1)) * 100
         return (f"Estimated {prob:.1f}% chance of exploitation in the next 30 days "
                 f"(EPSS, {m.group(3)})")
-    return e
+    # Spell out the bare acronyms the scorers put in evidence, so the popover reads
+    # plainly on its own (DR = disaster recovery, KEV = Known Exploited
+    # Vulnerabilities, MSRC = Microsoft Security Response Center).
+    line = e.replace("KEV date added",
+                     "CISA Known Exploited Vulnerabilities (KEV) date added")
+    line = line.replace("the DR lookup", "the disaster-recovery (DR) lookup")
+    if line.startswith("MSRC:"):
+        line = "Microsoft Security Response Center (MSRC):" + line[len("MSRC:"):]
+    return line
 
 
 def popover_evidence(evidence: list[str] | None) -> list[str] | None:

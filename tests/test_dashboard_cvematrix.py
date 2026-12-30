@@ -532,7 +532,7 @@ def test_why_tier_fragment(tmp_path):
     assert "KEV-listed" in text                        # confirmed-exploitation evidence kept
     assert "Criticality 8 (threshold 8)" in text       # comparison shorthand made plain
     assert ">=" not in text                            # no raw comparison operator
-    assert "sort by tier first" in text                # the ordering note
+    assert "sort by tier severity first" in text        # the ordering note
 
 
 def test_why_fragment_404s(tmp_path):
