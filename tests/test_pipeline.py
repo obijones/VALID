@@ -38,7 +38,7 @@ def test_edge_kev_item_is_emergency(cfg, conn, client):
     assert dims["Recognizability"] == 5         # edge category discoverability 9 -> 5
     assert a["tier"] == "EMERGENCY"
     assert a["total"] == sum(dims.values()) == 30
-    assert a["max_total"] == 30 and a["rubric_version"] == "v2"
+    assert a["max_total"] == 30 and a["rubric_version"] == "v2.1"
     # NVD's Primary score wins over the vendor's Secondary score
     assert a["facts"]["cvss"]["availability"] == "HIGH"
     assert len(a["facts"]["articles"]) == 1
@@ -49,9 +49,10 @@ def test_library_news_item(cfg, conn, client):
     a = scored[LIB_CVE]
     dims = {d["dimension"]: d["score"] for d in a["dimensions"]}
     assert a["classification"]["category"] == "Developer libraries and components"
-    # v2: not KEV-listed and no public exploit reference -> Vulnerability 1 (EPSS is
-    # not in the v2 score).
-    assert dims["Vulnerability"] == 1
+    # v2: not KEV-listed, no public exploit reference, and no user-interaction gate
+    # -> Vulnerability falls to the best-effort baseline of 3, never 1 (EPSS is not
+    # in the v2 score).
+    assert dims["Vulnerability"] == 3
     assert a["tier"] in {"MEDIUM", "LOW"}
     assert a["facts"]["kev"] is None
 

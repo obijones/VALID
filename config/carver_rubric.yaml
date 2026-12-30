@@ -8,12 +8,17 @@
 # Only Vulnerability and Effect are derived from CVE signals, below.
 
 vulnerability:
-  # Exploitation maturity. EPSS is deliberately NOT in the score (owner decision);
-  # it stays a separate column. Checked in this order.
+  # Exploitation maturity, per the Carver_Matrix_v2 ladder. The box text is the
+  # analyst's approved starting point; every CVE gets a best-effort score and
+  # nothing falls to 1 for lack of signal (1, "Not vulnerable", is an analyst
+  # override only, never auto-assigned). EPSS is deliberately NOT in the score
+  # (owner decision); it stays a separate column. Checked in this order.
   public_exploit_no_user_action: 5   # public PoC/exploit, no user interaction needed
-  confirmed_exploited: 4             # CISA KEV or Microsoft-confirmed, no public code
-  public_exploit_user_action: 3      # public exploit, but user interaction required
-  no_known_exploitation: 1           # no public exploit and no confirmed exploitation
+  confirmed_exploited: 4             # CISA KEV or Microsoft-confirmed (actively exploited)
+  email_or_feature_delivery: 2       # box 2: phishing/email delivery, or a non-default feature must be enabled
+  user_interaction_required: 3       # box 3: user interaction required (not exploited in the wild)
+  no_reported_exploitation: 3        # best-effort baseline (no exploit, no user-action gate); owner to confirm 3 vs 2
+  not_vulnerable: 1                  # analyst override only; the scorer never assigns this
 
 effect:
   # Technical impact, from RCE detection and the CVSS impact triad.

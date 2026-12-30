@@ -303,7 +303,7 @@ which the scorer maps to 1 to 5 with `(x + 1) // 2`.
 | Criticality | Product role category | The category's disaster-recovery (DR) tier, assuming the product is deployed. An initial estimate the analyst confirms against the manual DR lookup. |
 | Accessibility | Product category network exposure | A category-level estimate (1 to 5), not the CVSS attack vector: VALID has no per-asset network data. |
 | Recuperability | Product category DR tier | Recoverability: the same DR tier as Criticality (owner decision). |
-| Vulnerability | Public exploit references, CISA KEV / Microsoft exploitation | Exploitation maturity: public exploit with no user action (5), confirmed exploited (4), public exploit needing user action (3), none (1). EPSS is shown as a column, not folded into the score. |
+| Vulnerability | Public exploit references, CISA KEV / Microsoft exploitation, the description text | Exploitation maturity: public exploit with no user action (5), confirmed exploited (4), user interaction required or no reported exploitation (3, a best-effort baseline), email delivery or a non-default feature precondition (2). Nothing is auto-assigned 1 ("Not vulnerable" is an analyst override only). EPSS is shown as a column, not folded into the score. |
 | Effect | CVSS confidentiality, integrity, availability impact; remote code execution in the text | Remote code execution or full impact (5) down to no impact (1). |
 | Recognizability | Product category discoverability | A category-level estimate of how easily exposed instances are found. |
 
