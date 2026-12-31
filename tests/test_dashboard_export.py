@@ -26,7 +26,7 @@ def _ro(path):
 def _export_body(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    _build_adhoc(str(tmp_path / "batch-b.db"))
+    _build_adhoc(str(tmp_path / "cve-matrix-1.db"))
     r = _client(main).get("/cve-matrix/1/export")
     assert r.status_code == 200
     return r
@@ -64,7 +64,7 @@ def test_export_anchors_match_sections(tmp_path):
 def test_export_escapes_hostile_text(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    adhoc = str(tmp_path / "batch-b.db")
+    adhoc = str(tmp_path / "cve-matrix-1.db")
     conn = db.connect(adhoc)
     conn.execute("CREATE TABLE IF NOT EXISTS batch_cohort "
                  "(cve_id TEXT PRIMARY KEY, label TEXT, added_at TEXT)")
@@ -86,7 +86,7 @@ def test_export_escapes_hostile_text(tmp_path):
 def test_export_vpr_rollup_label(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    adhoc = str(tmp_path / "batch-b.db")
+    adhoc = str(tmp_path / "cve-matrix-1.db")
     _build_adhoc(adhoc)
     conn = db.connect(adhoc)  # applies the vpr migration, then seed one rollup score
     conn.execute(
@@ -102,7 +102,7 @@ def test_export_vpr_rollup_label(tmp_path):
 def test_export_cli_generator_matches_route(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    adhoc = str(tmp_path / "batch-b.db")
+    adhoc = str(tmp_path / "cve-matrix-1.db")
     _build_adhoc(adhoc)
     route = _client(main).get("/cve-matrix/1/export").text
     conn = _ro(adhoc)
@@ -120,7 +120,7 @@ def test_export_cli_writes_file(tmp_path):
     from valid import cli
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    _build_adhoc(str(tmp_path / "batch-b.db"))
+    _build_adhoc(str(tmp_path / "cve-matrix-1.db"))
     out = str(tmp_path / "export.html")
     rc = cli.main(["--config-dir", CONFIG, "--db", main,
                    "export", "--matrix", "1", "--out", out])

@@ -66,9 +66,9 @@ _STATS_WINDOW_DAYS = 7  # the Stats run-history table shows runs from this many 
 # slug (used in the URL and the active-tab key), a nav label, and the sibling database
 # filename its cohort was ingested into.
 _CVE_MATRICES = [
-    {"slug": "1", "label": "CVE Matrix 1", "db": "batch-b.db"},
-    {"slug": "2", "label": "CVE Matrix 2", "db": "batch-m.db"},
-    {"slug": "3", "label": "CVE Matrix 3", "db": "batch-dmz.db"},
+    {"slug": "1", "label": "CVE Matrix 1", "db": "cve-matrix-1.db"},
+    {"slug": "2", "label": "CVE Matrix 2", "db": "cve-matrix-2.db"},
+    {"slug": "3", "label": "CVE Matrix 3", "db": "cve-matrix-3.db"},
 ]
 
 
