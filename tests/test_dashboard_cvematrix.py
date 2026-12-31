@@ -445,8 +445,9 @@ def test_matrix_vpr_column(tmp_path):
     assert r.status_code == 200
     assert ">VPR<" in r.text                       # the new column header
     assert "2.2" in r.text                         # a single-CVE (found) score
-    assert "3.3" in r.text and 'class="approx"' in r.text   # rollup shown, marked approximate
-    assert "VPR checked 3/4" in r.text             # 3 completed, 1 not looked up yet
+    assert "3.3" in r.text and 'class="rollup"' in r.text   # rollup shown, labelled
+    assert ">rollup<" in r.text                    # the visible inline label, not a bare ~
+    assert "VPR checked 3/4, 1 rollup" in r.text   # 3 completed (1 of them a rollup), 1 not looked up
 
 
 def test_matrix_renders_without_vpr_table(tmp_path):
