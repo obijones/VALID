@@ -83,6 +83,22 @@ def _ro_connect(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def daily_review_scope(days: int) -> str:
+    """One-sentence statement of which CVEs a Review-window export holds and their order,
+    matching assemble_day + sort_assessments. Shared by the route and the CLI."""
+    if not days:
+        return "Every scored CVE, sorted by tier then CARVER total."
+    unit = "day" if days == 1 else "days"
+    return (f"Scored CVEs with publishing or source activity in the last {days} {unit}, "
+            f"sorted by tier then CARVER total.")
+
+
+def today_scope(now: datetime) -> str:
+    """One-sentence statement for a Today-window export. Shared by the route and the CLI."""
+    return (f"CVEs scored or re-scored since local midnight on {now:%b %d %Y}, "
+            f"newest first.")
+
+
 def _rw_connect(db_path: str | Path) -> sqlite3.Connection:
     # mode=rw opens an existing database for writing but, unlike db.connect, runs
     # no SCHEMA and no migrate(): the pipeline owns the schema.
@@ -475,6 +491,44 @@ def create_app(
     def today(request: Request) -> Any:
         return templates.TemplateResponse(
             request=request, name="today.html", context=_today_context())
+
+    def _daily_export_response(label: str, scope: str, cve_ids: list[str], fname: str,
+                               conn: sqlite3.Connection) -> Any:
+        html = export_mod.render_daily_export(
+            conn, cve_ids, label=label, scope=scope, cfg=cfg, config_dir=config_dir)
+        return HTMLResponse(content=html, headers={
+            "Content-Disposition": f'attachment; filename="{fname}"'})
+
+    @app.get("/export", response_class=HTMLResponse)
+    def daily_export(days: int = default_days) -> Any:
+        # Self-contained HTML of the Review window's CVEs, in the same selection and order
+        # as "/", for a stakeholder to open from disk. No Tenable VPR; CVE items only.
+        conn = _ro_connect(db_path)
+        try:
+            assessments, _ = assemble_day(conn, cfg, config_dir, days)
+            items = sort_assessments(assessments, cfg.rubric)
+            cve_ids = [a["cve_id"] for a in items]
+            scope = daily_review_scope(days)
+            win = "all" if not days else f"{days}d"
+            fname = f"valid-daily-review-{win}-{datetime.now():%Y-%m-%d}.html"
+            return _daily_export_response(
+                "VALID daily review", scope, cve_ids, fname, conn)
+        finally:
+            conn.close()
+
+    @app.get("/today/export", response_class=HTMLResponse)
+    def today_export() -> Any:
+        # Self-contained HTML of the CVEs (re)scored today, same selection/order as
+        # "/today". No Tenable VPR; CVE items only.
+        _, midnight = _now_and_midnight()
+        conn = _ro_connect(db_path)
+        try:
+            cve_ids = [a["cve_id"] for a in db.assessments_scored_since(conn, midnight)]
+            scope = today_scope(datetime.now())
+            fname = f"valid-today-{datetime.now():%Y-%m-%d}.html"
+            return _daily_export_response("VALID today", scope, cve_ids, fname, conn)
+        finally:
+            conn.close()
 
     def _keep_polling(view: dict[str, Any]) -> bool:
         """Poll while a run is in flight, or while an on-demand request is pending

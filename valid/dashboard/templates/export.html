@@ -41,7 +41,7 @@
     <span class="muted">self-contained export, open from disk</span>
   </header>
   {# ---- Raw source records behind a row (NVD, CVSS, EPSS, VPR, KEV, references) ---- #}
-  {% macro source_records(s) %}
+  {% macro source_records(s, daily=false) %}
     <h3 class="export-head">Source records</h3>
     <p class="note">The underlying data this row was built from, straight from the feeds.</p>
     <div class="why-card">
@@ -70,7 +70,7 @@
       <div>Probability {% if s.epss.epss is not none %}{{ "%.4f"|format(s.epss.epss) }}{% else %}unknown{% endif %}{% if s.epss.percentile is not none %}; percentile {{ "%.4f"|format(s.epss.percentile) }}{% endif %}{% if s.epss.score_date %}; as of {{ s.epss.score_date }}{% endif %}</div>
     </div>
     {% endif %}
-    <div class="why-card">
+    {% if not daily %}<div class="why-card">
       <div class="lead">Tenable VPR</div>
       {% if s.vpr %}
         <div>{% if s.vpr.vpr_score is not none %}{{ "%.1f"|format(s.vpr.vpr_score) }}{% else %}none{% endif %}{% if s.vpr.vpr_severity %} ({{ s.vpr.vpr_severity }}){% endif %}{% if s.vpr.status == "approx" %} <span class="rollup">rollup</span>{% endif %}</div>
@@ -79,7 +79,7 @@
         <div class="note">Not looked up.</div>
       {% endif %}
       <div class="note"><a href="{{ s.tenable_url }}" target="_blank" rel="noopener noreferrer">Tenable plugins for this CVE</a></div>
-    </div>
+    </div>{% endif %}
     <div class="why-card">
       <div class="lead">CISA KEV</div>
       {% if s.kev %}
@@ -141,14 +141,14 @@
             </div>
           {% endfor %}
         {% else %}
-          <p class="note">This CVE is in the cohort but is not scored
+          <p class="note">This CVE is {% if not daily|default(false) %}in the cohort but is {% endif %}not scored
             {%- if d.row.status == 'no-nvd' %} (no NVD record)
             {%- elif d.row.status == 'rejected' %} (NVD rejected the CVE)
             {%- endif %}. The underlying source records are below.</p>
         {% endif %}
 
         <hr>
-        {% if d.raw %}{{ source_records(d.raw) }}{% endif %}
+        {% if d.raw %}{{ source_records(d.raw, daily|default(false)) }}{% endif %}
 
         {% if d.a %}
           <hr>
@@ -166,7 +166,14 @@
         This file is self-contained: click any row to see that CVE's full assessment and
         its underlying source records, then use "back to the list" to return. Nothing here
         is live or editable.</p>
-      <p class="muted">An ad-hoc cohort scored in a separate database. Columns: the six
+      {% if daily|default(false) %}<p class="muted">{{ scope }} Columns: the six CARVER dimension scores (Criticality,
+        Accessibility, Recuperability, Vulnerability, Effect, Recognizability), each shown
+        as score/maximum (newer CVEs out of 5, older CVEs out of 10), with total and tier,
+        CISA Known Exploited Vulnerabilities (KEV), Exploit Prediction Scoring System
+        (EPSS) probability, Common Vulnerability Scoring System (CVSS) v3.1 and v4.0 base
+        scores, a remote code execution (RCE) verdict, and whether the CVE is remotely
+        exploitable (reachable over a network). This file lists CVEs only; non-CVE items
+        are not included.</p>{% else %}<p class="muted">An ad-hoc cohort scored in a separate database. Columns: the six
         CARVER v2 dimension scores (Criticality, Accessibility, Recuperability,
         Vulnerability, Effect, Recognizability), each 1 to 5, with total (of 30) and tier
         (LOW, MEDIUM, EMERGENCY), CISA Known Exploited Vulnerabilities (KEV), Exploit
@@ -174,7 +181,7 @@
         (CVSS) v3.1 and v4.0 base scores, the Tenable Vulnerability Priority Rating (VPR),
         a remote code execution (RCE) verdict, and whether the CVE is remotely exploitable
         (reachable over a network). Criticality and Recuperability are initial estimates
-        from the product category.</p>
+        from the product category.</p>{% endif %}
       <p class="summary-chips">
         <span>{{ counts.total }} CVEs</span>
         <span>{{ counts.assessed }} scored</span>
@@ -182,15 +189,18 @@
         {% if counts.rce %}<span>{{ counts.rce }} RCE</span>{% endif %}
         {% if counts.no_nvd %}<span>{{ counts.no_nvd }} with no NVD record</span>{% endif %}
         {% if counts.rejected %}<span>{{ counts.rejected }} rejected</span>{% endif %}
-        <span>VPR checked {{ counts.vpr_checked }}/{{ counts.total }}{% if counts.vpr_rollup %}, {{ counts.vpr_rollup }} rollup{% endif %}</span>
+        {% if not daily|default(false) %}<span>VPR checked {{ counts.vpr_checked }}/{{ counts.total }}{% if counts.vpr_rollup %}, {{ counts.vpr_rollup }} rollup{% endif %}</span>{% endif %}
       </p>
       <div class="matrix-wrap">
         {% include "_matrix_table.html" %}
       </div>
-      <p class="note">Click any row to open that CVE: the plain-language reason for each
+      {% if daily|default(false) %}<p class="note">Click any row to open that CVE: the
+        plain-language reason for each CARVER score, the complete breakdown with evidence
+        and verified facts, and the raw source records (NVD record, CVSS, EPSS, CISA KEV,
+        and every reference link). Every row opens.</p>{% else %}<p class="note">Click any row to open that CVE: the plain-language reason for each
         CARVER score, the complete breakdown with evidence and verified facts, and the raw
         source records (NVD record, CVSS, EPSS, Tenable VPR, CISA KEV, and every reference
-        link). Every row opens, scored or not.</p>
+        link). Every row opens, scored or not.</p>{% endif %}
     </div>
   </main>
 </body>

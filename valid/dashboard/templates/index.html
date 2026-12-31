@@ -7,6 +7,7 @@
       days (0 = all)
     </label>
     <button type="submit">Apply</button>
+    {% if items %}<a href="/export?days={{ days }}">Export this window (self-contained HTML)</a>{% endif %}
   </form>
 
   <h1>Scored CVEs ({{ items | length }})</h1>

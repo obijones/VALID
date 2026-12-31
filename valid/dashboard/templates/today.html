@@ -8,6 +8,7 @@
 
   <h2>CVEs scored today ({{ cves | length }})</h2>
   {% if cves %}
+    <p class="row"><a href="/today/export">Export today (self-contained HTML)</a></p>
     {% set show_flags = false %}
     {% include "_cve_list.html" %}
   {% else %}

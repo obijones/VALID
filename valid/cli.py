@@ -9,6 +9,8 @@
     python -m valid eei     [--days N]   # write the EEI narrative for scored CVEs (Claude; off by default)
     python -m valid dashboard [--days N] [--host H] [--port P]  # read-only analyst web UI (needs the web extra)
     python -m valid export  --matrix SLUG --out FILE.html  # self-contained HTML of a CVE Matrix cohort (needs the web extra)
+    python -m valid export  --daily [--days N] --out FILE.html   # self-contained HTML of the daily Review window (no VPR)
+    python -m valid export  --today --out FILE.html              # self-contained HTML of today's CVEs (no VPR)
     python -m valid report  [--days N] [--out reports]
 
 --days is the review window and defaults to 1 (a daily 24h review); use --days 2
@@ -36,7 +38,7 @@ from .pipeline import (
     run_enrichment, run_scoring,
 )
 from .alert import run_alert_stage
-from .report import assemble_day, write_reports
+from .report import assemble_day, sort_assessments, write_reports
 from .triage_extract import triage_stage
 
 
@@ -111,8 +113,17 @@ def build_parser() -> argparse.ArgumentParser:
                     help="re-check CVEs already looked up (default: only new and errored)")
 
     e = sub.add_parser(
-        "export", help="write a self-contained HTML export of a CVE Matrix cohort")
-    e.add_argument("--matrix", default="1", help="matrix slug to export (default 1)")
+        "export",
+        help="write a self-contained HTML export of a CVE Matrix cohort or a daily window")
+    mode = e.add_mutually_exclusive_group()
+    mode.add_argument("--matrix", help="matrix slug to export (the default when no mode "
+                      "is given: slug 1)")
+    mode.add_argument("--daily", action="store_true",
+                      help="export the daily Review window of --db (no Tenable VPR)")
+    mode.add_argument("--today", action="store_true",
+                      help="export the CVEs scored today in --db (no Tenable VPR)")
+    e.add_argument("--days", type=int, default=1,
+                   help="Review window in days for --daily (0 = all; default 1)")
     e.add_argument("--out", required=True, help="path to write the HTML file")
     return p
 
@@ -169,14 +180,46 @@ def main(argv: list[str] | None = None) -> int:
         # Opens the cohort database read-only and writes a static HTML file.
         from pathlib import Path
         try:
-            from .dashboard.export import render_matrix_export
-            from .dashboard.app import _CVE_MATRICES, _ro_connect
+            from .dashboard.export import render_matrix_export, render_daily_export
+            from .dashboard.app import (_CVE_MATRICES, _ro_connect,
+                                        daily_review_scope, today_scope)
         except ImportError:
             print('export needs the web extra: pip install -e ".[web]"', file=sys.stderr)
             return 2
-        matrix = next((m for m in _CVE_MATRICES if m["slug"] == args.matrix), None)
+        if args.daily or args.today:
+            # Daily window of the main database (--db), opened read-only (no migration),
+            # same selection and order as the "/" and "/today" dashboard routes.
+            from datetime import datetime, timezone
+            if not Path(args.db).exists():
+                print(f"export: database not found: {args.db}", file=sys.stderr)
+                return 2
+            roconn = _ro_connect(args.db)
+            try:
+                if args.today:
+                    now = datetime.now()
+                    midnight = (now.astimezone()
+                                .replace(hour=0, minute=0, second=0, microsecond=0)
+                                .astimezone(timezone.utc).isoformat())
+                    cve_ids = [a["cve_id"]
+                               for a in db.assessments_scored_since(roconn, midnight)]
+                    label, scope = "VALID today", today_scope(now)
+                else:
+                    assessments, _ = assemble_day(roconn, cfg, args.config_dir, args.days)
+                    items = sort_assessments(assessments, cfg.rubric)
+                    cve_ids = [a["cve_id"] for a in items]
+                    label, scope = "VALID daily review", daily_review_scope(args.days)
+                html = render_daily_export(
+                    roconn, cve_ids, label=label, scope=scope, cfg=cfg,
+                    config_dir=args.config_dir)
+            finally:
+                roconn.close()
+            Path(args.out).write_text(html, encoding="utf-8")
+            print(f"Wrote {args.out} ({len(html)} bytes), {len(cve_ids)} CVEs")
+            return 0
+        matrix = next((m for m in _CVE_MATRICES if m["slug"] == (args.matrix or "1")), None)
         if matrix is None:
-            print(f"export: no CVE Matrix with slug {args.matrix!r}", file=sys.stderr)
+            print(f"export: no CVE Matrix with slug {(args.matrix or '1')!r}",
+                  file=sys.stderr)
             return 2
         adhoc = Path(args.db).resolve().parent / matrix["db"]
         if not adhoc.exists():
