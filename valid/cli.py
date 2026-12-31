@@ -164,11 +164,12 @@ def main(argv: list[str] | None = None) -> int:
     exit_code = 0
 
     if args.command == "vpr":
-        # One-time proof of concept over the CVE Matrix cohort only. Operator-run, not
-        # part of the daily pipeline; best effort, resumable across capped runs. The
-        # scope is the batch_cohort set; refuse to run against a database that has no
-        # cohort table (e.g. the production valid.db), since the owner approved VPR
-        # lookups for Matrix 1 only.
+        # One-time proof of concept over a CVE Matrix cohort. Operator-run, not part
+        # of the daily pipeline; best effort, resumable across capped runs. The scope
+        # is whichever cohort database --db points at (its batch_cohort set); refuse to
+        # run against a database that has no cohort table (e.g. the production
+        # valid.db), since the owner approved VPR lookups for the CVE Matrix cohorts
+        # only, not the production dataset.
         from .enrich import enrich_vpr
         if not db.has_table(conn, "batch_cohort"):
             print("vpr: no batch_cohort table in this database; VPR is scoped to the "

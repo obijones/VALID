@@ -253,11 +253,15 @@ valid eei                       # write the EEI narrative for scored CVEs (Claud
 valid report --out reports
 valid dashboard --days 7        # local web view at http://127.0.0.1:8000 (needs the web extra)
 valid alert --dry-run           # preview the email digest; send nothing (ignores --days)
-valid --db data/batch-b.db vpr  # look up Tenable VPR for the CVE Matrix cohort (one-time; see below)
+valid --db data/batch-b.db vpr  # look up Tenable VPR for a CVE Matrix cohort (one-time; see below)
 ```
 
+Each CVE Matrix tab reads its own cohort database sitting next to the main one:
+Matrix 1 from `data/batch-b.db`, Matrix 2 from `data/batch-m.db`. Point `valid vpr`
+at whichever cohort database you are backfilling.
+
 `valid vpr` is a one-time proof of concept that reads the Tenable Vulnerability
-Priority Rating (VPR) for each CVE in the CVE Matrix cohort from Tenable's public
+Priority Rating (VPR) for each CVE in a CVE Matrix cohort from Tenable's public
 plugin pages, and shows it as a column on that dashboard (a plain score from a
 single-CVE plugin, a `~`-marked upper bound from a multi-CVE plugin, or `-` when
 there is no coverage or it has not been looked up yet). It is display only: VPR never

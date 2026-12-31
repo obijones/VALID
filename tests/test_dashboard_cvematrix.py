@@ -633,6 +633,15 @@ def test_list_scores_are_clickable(tmp_path):
     assert 'data-cve="CVE-9999-0002"' not in r.text
 
 
+def test_registered_matrices_include_matrix_2():
+    # Guard the real registration (the isolation test monkeypatches its own list).
+    import valid.dashboard.app as appmod
+    slugs = {m["slug"]: m["db"] for m in appmod._CVE_MATRICES}
+    assert slugs.get("1") == "batch-b.db"
+    assert slugs.get("2") == "batch-m.db"
+    assert {m["label"] for m in appmod._CVE_MATRICES} >= {"CVE Matrix 1", "CVE Matrix 2"}
+
+
 def test_two_matrices_are_isolated(tmp_path, monkeypatch):
     import valid.dashboard.app as appmod
     monkeypatch.setattr(appmod, "_CVE_MATRICES", [
