@@ -8,6 +8,7 @@
     python -m valid cluster              # group triaged non-CVE articles into items (deterministic)
     python -m valid eei     [--days N]   # write the EEI narrative for scored CVEs (Claude; off by default)
     python -m valid dashboard [--days N] [--host H] [--port P]  # read-only analyst web UI (needs the web extra)
+    python -m valid export  --matrix SLUG --out FILE.html  # self-contained HTML of a CVE Matrix cohort (needs the web extra)
     python -m valid report  [--days N] [--out reports]
 
 --days is the review window and defaults to 1 (a daily 24h review); use --days 2
@@ -166,11 +167,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "export":
         # Like dashboard: handled before db.connect, so it never migrates the database.
         # Opens the cohort database read-only and writes a static HTML file.
-        import sqlite3
         from pathlib import Path
         try:
             from .dashboard.export import render_matrix_export
-            from .dashboard.app import _CVE_MATRICES
+            from .dashboard.app import _CVE_MATRICES, _ro_connect
         except ImportError:
             print('export needs the web extra: pip install -e ".[web]"', file=sys.stderr)
             return 2
@@ -182,8 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         if not adhoc.exists():
             print(f"export: cohort database not found: {adhoc}", file=sys.stderr)
             return 2
-        roconn = sqlite3.connect(f"file:{adhoc}?mode=ro", uri=True)
-        roconn.row_factory = sqlite3.Row
+        roconn = _ro_connect(adhoc)
         try:
             html = render_matrix_export(
                 roconn, label=matrix["label"], cfg=cfg, config_dir=args.config_dir)

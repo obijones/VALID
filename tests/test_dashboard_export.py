@@ -116,6 +116,23 @@ def test_export_cli_generator_matches_route(tmp_path):
     assert strip(route) == strip(cli)
 
 
+def test_export_cli_writes_file(tmp_path):
+    from valid import cli
+    main = str(tmp_path / "valid.db")
+    db.connect(main).close()
+    _build_adhoc(str(tmp_path / "batch-b.db"))
+    out = str(tmp_path / "export.html")
+    rc = cli.main(["--config-dir", CONFIG, "--db", main,
+                   "export", "--matrix", "1", "--out", out])
+    assert rc == 0
+    body = open(out, encoding="utf-8").read()
+    assert body.lstrip().startswith("<!DOCTYPE html>")
+    assert "CVE-9999-0001" in body
+    # unknown slug exits non-zero without writing
+    assert cli.main(["--config-dir", CONFIG, "--db", main,
+                     "export", "--matrix", "9", "--out", str(tmp_path / "x.html")]) == 2
+
+
 def test_export_unknown_slug_404(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()

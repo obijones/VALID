@@ -16,6 +16,7 @@
     .why-card { border: 1px solid #8884; border-radius: 0.4rem; padding: 0.4rem 0.7rem;
                 margin: 0.4rem 0; }
     .why-card > .lead { font-weight: 600; }
+    .section-title { font-size: 1.1rem; margin: 0.1rem 0 0.8rem; }
     hr { border: none; border-top: 1px solid #8884; margin: 1rem 0; }
   </style>
 </head>
@@ -32,9 +33,12 @@
     {% for d in details %}
       {% if d.a %}
       <section id="{{ d.row.cve_id }}" class="export-item">
-        <p class="row"><a class="backlink" href="#top">&larr; back to the list</a></p>
+        <p class="row"><a class="backlink" href="#row-{{ d.row.cve_id }}">&larr; back to the list</a></p>
+        <h2 class="export-head">{{ d.row.cve_id }}{% if d.row.tier %}
+          <span class="tier tier-{{ d.row.tier|lower|replace(' ','') }}">{{ d.row.tier }}</span>{% endif %}</h2>
+        {% if d.row.title %}<p class="section-title">{{ d.row.title }}</p>{% endif %}
 
-        <h2 class="export-head">Why each score</h2>
+        <h3 class="export-head">Why each score</h3>
         <p class="note">Plain-language summary of each CARVER dimension. The exact rules,
           evidence and CVSS vector are in the full breakdown below.</p>
         {% if d.tier_why %}
@@ -66,7 +70,7 @@
         <h2 class="export-head">Full breakdown</h2>
         {% set a = d.a %}{% set eei = d.eei %}
         {% include "_item_detail.html" %}
-        <p class="row"><a class="backlink" href="#top">&larr; back to the list</a></p>
+        <p class="row"><a class="backlink" href="#row-{{ d.row.cve_id }}">&larr; back to the list</a></p>
       </section>
       {% endif %}
     {% endfor %}
@@ -76,6 +80,15 @@
       <p class="note">Exported {{ generated_at }}{% if as_of %}; scores as of {{ as_of }}{% endif %}.
         This file is self-contained: click a CVE to see its full assessment, then use
         "back to the list" to return. Nothing here is live or editable.</p>
+      <p class="muted">An ad-hoc cohort scored in a separate database. Columns: the six
+        CARVER v2 dimension scores (Criticality, Accessibility, Recuperability,
+        Vulnerability, Effect, Recognizability), each 1 to 5, with total (of 30) and tier
+        (LOW, MEDIUM, EMERGENCY), CISA Known Exploited Vulnerabilities (KEV), Exploit
+        Prediction Scoring System (EPSS) probability, Common Vulnerability Scoring System
+        (CVSS) v3.1 and v4.0 base scores, the Tenable Vulnerability Priority Rating (VPR),
+        a remote code execution (RCE) verdict, and whether the CVE is remotely exploitable
+        (reachable over a network). Criticality and Recuperability are initial estimates
+        from the product category.</p>
       <p class="summary-chips">
         <span>{{ counts.total }} CVEs</span>
         <span>{{ counts.assessed }} scored</span>

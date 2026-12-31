@@ -20,7 +20,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .. import db
 from ..pipeline import DIMENSION_NAMES
-from ..report import load_one_cve, tier_sort_key
+from ..report import load_many_cves, tier_sort_key
 from .cvematrix import (DIMENSION_ABBR, DIMENSION_BLURB, build_matrix, plain_rule,
                         plain_tier_evidence, popover_evidence)
 from .health import parse_ts
@@ -128,12 +128,16 @@ def render_matrix_export(
     data = build_cohort_data(conn)
     if data is None:
         raise ValueError("database has no batch_cohort table")
+    # One assessment scan and one claims/EEI attach for the whole cohort, so a large
+    # export stays linear rather than re-scanning per item.
+    loaded = load_many_cves(
+        conn, cfg, config_dir, [r["cve_id"] for r in data["rows"] if r["linkable"]])
     details = []
     for r in data["rows"]:
-        if not r["linkable"]:
+        a = loaded.get((r["cve_id"] or "").upper()) if r["linkable"] else None
+        if a is None:
             details.append({"row": r, "a": None})
             continue
-        a = load_one_cve(conn, cfg, config_dir, r["cve_id"])
         whys = [w for w in (why_context(a, d) for d in DIMENSION_NAMES) if w]
         details.append({
             "row": r, "a": a, "eei": eei_display(a.get("eei")),
@@ -143,7 +147,7 @@ def render_matrix_export(
     gen = (generated_at or datetime.now(timezone.utc)).astimezone()
     return _env().get_template("export.html").render(
         label=label, rows=data["rows"], counts=data["counts"],
-        as_of=local.strftime("%b %d %H:%M") if local else None,
+        as_of=local.strftime("%b %d %Y %H:%M") if local else None,
         generated_at=gen.strftime("%Y-%m-%d %H:%M %Z"),
         dimensions=list(DIMENSION_NAMES), dim_abbr=DIMENSION_ABBR,
         details=details, export=True, slug="")

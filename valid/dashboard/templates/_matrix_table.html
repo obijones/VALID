@@ -11,7 +11,7 @@
         </thead>
         <tbody>
           {% for r in rows %}
-            <tr>
+            <tr{% if export|default(false) %} id="row-{{ r.cve_id }}"{% endif %}>
               <td>{% if r.linkable %}<a href="{% if export|default(false) %}#{{ r.cve_id }}{% else %}/cve-matrix/{{ slug }}/{{ r.cve_id }}{% endif %}">{{ r.cve_id }}</a>{% else %}{{ r.cve_id }}{% endif %}</td>
               <td class="title">{{ r.title }}</td>
               <td>
