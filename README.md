@@ -257,7 +257,8 @@ valid --db data/batch-b.db vpr  # look up Tenable VPR for a CVE Matrix cohort (o
 ```
 
 Each CVE Matrix tab reads its own cohort database sitting next to the main one:
-Matrix 1 from `data/batch-b.db`, Matrix 2 from `data/batch-m.db`. Point `valid vpr`
+Matrix 1 from `data/batch-b.db`, Matrix 2 from `data/batch-m.db`, Matrix 3 from
+`data/batch-dmz.db`. Point `valid vpr`
 at whichever cohort database you are backfilling.
 
 `valid vpr` is a one-time proof of concept that reads the Tenable Vulnerability
