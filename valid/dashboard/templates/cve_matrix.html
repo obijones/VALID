@@ -26,7 +26,7 @@
       <span>{{ counts.rce }} RCE</span>
       {% if counts.no_nvd %}<span>{{ counts.no_nvd }} with no NVD record</span>{% endif %}
       {% if counts.rejected %}<span>{{ counts.rejected }} rejected</span>{% endif %}
-      <span>VPR checked {{ counts.vpr_checked }}/{{ counts.total }}</span>
+      <span>VPR checked {{ counts.vpr_checked }}/{{ counts.total }}{% if counts.vpr_rollup %}, {{ counts.vpr_rollup }} rollup{% endif %}</span>
     </p>
     {% if as_of %}<p class="muted">Scores as of {{ as_of }} (local).</p>{% endif %}
 
@@ -69,7 +69,7 @@
               <td class="num">{% if r.epss is not none %}{{ "%.4f"|format(r.epss) }}{% else %}-{% endif %}</td>
               <td class="num">{% if r.cvss_v31 is not none %}{{ "%.1f"|format(r.cvss_v31) }}{% else %}-{% endif %}</td>
               <td class="num">{% if r.cvss_v40 is not none %}{{ "%.1f"|format(r.cvss_v40) }}{% else %}-{% endif %}</td>
-              <td class="num">{% if r.vpr is not none %}{{ "%.1f"|format(r.vpr) }}{% if r.vpr_approx %}<span class="approx" title="Approximate: from a multi-CVE Tenable plugin, so likely an upper bound">~</span>{% endif %}{% else %}-{% endif %}</td>
+              <td class="num">{% if r.vpr is not none %}{{ "%.1f"|format(r.vpr) }}{% if r.vpr_approx %} <span class="rollup" title="Rollup: read from a multi-CVE Tenable plugin, which reports the highest VPR among its CVEs, so this is an upper bound and the CVE's own value may be lower">rollup</span>{% endif %}{% else %}-{% endif %}</td>
               <td>{% if r.rce == 'Yes' %}<span class="yes">Yes</span>{% elif r.rce == 'No' %}<span class="no">No</span>{% else %}<span class="unk">Unknown</span>{% endif %}</td>
               <td>{% if r.remote == 'Yes' %}<span class="yes">Yes</span>{% elif r.remote == 'No' %}<span class="no">No</span>{% else %}<span class="unk">Unknown</span>{% endif %}</td>
               <td>
@@ -101,9 +101,10 @@
     <p class="note">VPR (Vulnerability Priority Rating) is Tenable's 0 to 10 priority
     score, read once from Tenable's public plugin pages for this proof of concept (it is
     not part of the CARVER score). A plain number comes from a plugin that covers only
-    this CVE. A number followed by "~" comes from a plugin that covers several CVEs
-    (Tenable's plugin view shows the highest VPR among a plugin's CVEs), so it appears to
-    be an upper bound and the CVE's own value may be lower. A "-" means no VPR was
+    this CVE. A number tagged "rollup" comes from a plugin that covers several CVEs
+    (Tenable's plugin view shows the highest VPR among a plugin's CVEs), so it is an
+    upper bound and the CVE's own value may be lower; the chip above counts how many of
+    the looked-up scores are rollups. A "-" means no VPR was
     published for this CVE, or it has not been looked up
     yet: the "VPR checked N of {{ counts.total }}" chip above shows how far the lookup has
     run.</p>

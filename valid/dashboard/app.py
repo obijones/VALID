@@ -576,6 +576,9 @@ def create_app(
             # (any completed status), so a "-" is not mistaken for a finished zero.
             "vpr_checked": sum(
                 1 for v in vpr.values() if v["status"] in ("found", "approx", "none")),
+            # How many of those are rollup (approx) scores: a multi-CVE plugin's value,
+            # an upper bound for the individual CVE, called out on the row and here.
+            "vpr_rollup": sum(1 for v in vpr.values() if v["status"] == "approx"),
         }
         local = parse_ts(as_of).astimezone() if as_of else None
         base.update({"available": True, "rows": rows, "counts": counts,
