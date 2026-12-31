@@ -396,7 +396,7 @@ def test_matrix_unavailable_without_adhoc_db(tmp_path):
 def test_matrix_unavailable_without_cohort_table(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    db.connect(str(tmp_path / "batch-b.db")).close()  # exists but no batch_cohort
+    db.connect(str(tmp_path / "cve-matrix-1.db")).close()  # exists but no batch_cohort
     r = _client(main).get("/cve-matrix/1")
     assert "No cohort data yet" in r.text
 
@@ -404,7 +404,7 @@ def test_matrix_unavailable_without_cohort_table(tmp_path):
 def test_matrix_lists_rows_with_all_columns(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    _build_adhoc(str(tmp_path / "batch-b.db"))
+    _build_adhoc(str(tmp_path / "cve-matrix-1.db"))
     r = _client(main).get("/cve-matrix/1")
     assert r.status_code == 200
     assert "CVE Matrix 1" in r.text                   # renamed heading
@@ -438,7 +438,7 @@ def _add_vpr(path):
 def test_matrix_vpr_column(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    adhoc = str(tmp_path / "batch-b.db")
+    adhoc = str(tmp_path / "cve-matrix-1.db")
     _build_adhoc(adhoc)
     _add_vpr(adhoc)
     r = _client(main).get("/cve-matrix/1")
@@ -455,7 +455,7 @@ def test_matrix_renders_without_vpr_table(tmp_path):
     # every cell is "-", and the checked count is 0, with no crash.
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    adhoc = str(tmp_path / "batch-b.db")
+    adhoc = str(tmp_path / "cve-matrix-1.db")
     _build_adhoc(adhoc)
     conn = db.connect(adhoc)
     conn.execute("DROP TABLE vpr")
@@ -470,7 +470,7 @@ def test_matrix_renders_without_vpr_table(tmp_path):
 def test_matrix_detail_is_readonly(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    _build_adhoc(str(tmp_path / "batch-b.db"))
+    _build_adhoc(str(tmp_path / "cve-matrix-1.db"))
     r = _client(main).get("/cve-matrix/1/CVE-9999-0001")
     assert r.status_code == 200
     text = html.unescape(r.text)
@@ -486,7 +486,7 @@ def test_matrix_detail_is_readonly(tmp_path):
 def test_matrix_detail_404_for_unknown(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    _build_adhoc(str(tmp_path / "batch-b.db"))
+    _build_adhoc(str(tmp_path / "cve-matrix-1.db"))
     assert _client(main).get("/cve-matrix/1/CVE-9999-9999").status_code == 404
     # 0002 has no assessment: the read-only drill-down must 404, not 500.
     assert _client(main).get("/cve-matrix/1/CVE-9999-0002").status_code == 404
@@ -497,7 +497,7 @@ def test_matrix_detail_404_for_unknown(tmp_path):
 def test_why_dimension_fragment(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    _build_adhoc(str(tmp_path / "batch-b.db"))
+    _build_adhoc(str(tmp_path / "cve-matrix-1.db"))
     r = _client(main).get("/cve-matrix/1/CVE-9999-0001/why/Criticality")
     assert r.status_code == 200
     text = html.unescape(r.text)
@@ -516,7 +516,7 @@ def test_why_effect_fragment_is_plain(tmp_path):
     # A real CVSS impact rule: the popup reads plainly with no shorthand or vector.
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    _build_adhoc(str(tmp_path / "batch-b.db"))
+    _build_adhoc(str(tmp_path / "cve-matrix-1.db"))
     r = _client(main).get("/cve-matrix/1/CVE-9999-0001/why/Effect")
     assert r.status_code == 200
     text = html.unescape(r.text)
@@ -531,7 +531,7 @@ def test_v2_popover_rules_are_plain(tmp_path):
     # Built from the real v2 scorer, so the popover renders the actual v2 rules.
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    _v2_cohort(str(tmp_path / "batch-b.db"), "CVE-9999-0001")
+    _v2_cohort(str(tmp_path / "cve-matrix-1.db"), "CVE-9999-0001")
     c = _client(main)
 
     rec = html.unescape(c.get("/cve-matrix/1/CVE-9999-0001/why/Recuperability").text)
@@ -575,7 +575,7 @@ def test_plain_rule_covers_v2_rules():
 def test_why_tier_fragment(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    _build_adhoc(str(tmp_path / "batch-b.db"))
+    _build_adhoc(str(tmp_path / "cve-matrix-1.db"))
     r = _client(main).get("/cve-matrix/1/CVE-9999-0001/why/Tier")
     assert r.status_code == 200
     text = html.unescape(r.text)
@@ -590,7 +590,7 @@ def test_why_tier_fragment(tmp_path):
 def test_why_fragment_404s(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    _build_adhoc(str(tmp_path / "batch-b.db"))
+    _build_adhoc(str(tmp_path / "cve-matrix-1.db"))
     c = _client(main)
     assert c.get("/cve-matrix/9/CVE-9999-0001/why/Criticality").status_code == 404  # bad slug
     assert c.get("/cve-matrix/1/CVE-9999-0001/why/Nope").status_code == 404          # bad dim
@@ -604,7 +604,7 @@ def test_why_fragment_404s(tmp_path):
 def test_why_fragment_escapes_evidence(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    cohort = str(tmp_path / "batch-b.db")
+    cohort = str(tmp_path / "cve-matrix-1.db")
     conn = db.connect(cohort)
     conn.execute("CREATE TABLE IF NOT EXISTS batch_cohort "
                  "(cve_id TEXT PRIMARY KEY, label TEXT, added_at TEXT)")
@@ -623,7 +623,7 @@ def test_why_fragment_escapes_evidence(tmp_path):
 def test_list_scores_are_clickable(tmp_path):
     main = str(tmp_path / "valid.db")
     db.connect(main).close()
-    _build_adhoc(str(tmp_path / "batch-b.db"))
+    _build_adhoc(str(tmp_path / "cve-matrix-1.db"))
     r = _client(main).get("/cve-matrix/1")
     assert r.status_code == 200
     # assessed CVE: dimension and tier are buttons carrying the dimension name
@@ -638,9 +638,9 @@ def test_registered_matrices_include_matrix_2():
     # Guard the real registration (the isolation test monkeypatches its own list).
     import valid.dashboard.app as appmod
     slugs = {m["slug"]: m["db"] for m in appmod._CVE_MATRICES}
-    assert slugs.get("1") == "batch-b.db"
-    assert slugs.get("2") == "batch-m.db"
-    assert slugs.get("3") == "batch-dmz.db"
+    assert slugs.get("1") == "cve-matrix-1.db"
+    assert slugs.get("2") == "cve-matrix-2.db"
+    assert slugs.get("3") == "cve-matrix-3.db"
     assert {m["label"] for m in appmod._CVE_MATRICES} >= {
         "CVE Matrix 1", "CVE Matrix 2", "CVE Matrix 3"}
 

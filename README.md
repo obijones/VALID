@@ -253,12 +253,12 @@ valid eei                       # write the EEI narrative for scored CVEs (Claud
 valid report --out reports
 valid dashboard --days 7        # local web view at http://127.0.0.1:8000 (needs the web extra)
 valid alert --dry-run           # preview the email digest; send nothing (ignores --days)
-valid --db data/batch-b.db vpr  # look up Tenable VPR for a CVE Matrix cohort (one-time; see below)
+valid --db data/cve-matrix-1.db vpr  # look up Tenable VPR for a CVE Matrix cohort (one-time; see below)
 ```
 
 Each CVE Matrix tab reads its own cohort database sitting next to the main one:
-Matrix 1 from `data/batch-b.db`, Matrix 2 from `data/batch-m.db`, Matrix 3 from
-`data/batch-dmz.db`. Point `valid vpr`
+Matrix 1 from `data/cve-matrix-1.db`, Matrix 2 from `data/cve-matrix-2.db`, Matrix 3 from
+`data/cve-matrix-3.db`. Point `valid vpr`
 at whichever cohort database you are backfilling.
 
 `valid vpr` is a one-time proof of concept that reads the Tenable Vulnerability
