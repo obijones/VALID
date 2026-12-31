@@ -10,6 +10,7 @@ with the live dashboard (app.py) so the export never drifts from what the site s
 """
 from __future__ import annotations
 
+import html
 import json
 import sqlite3
 from datetime import datetime, timezone
@@ -17,14 +18,21 @@ from pathlib import Path
 from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup
 
 from .. import db
 from ..pipeline import DIMENSION_NAMES
 from ..report import load_many_cves, tier_sort_key
-from .cvematrix import (DIMENSION_ABBR, DIMENSION_BLURB, build_matrix, plain_rule,
-                        plain_tier_evidence, popover_evidence)
+from .cvematrix import (DIMENSION_ABBR, DIMENSION_BLURB, build_matrix, nvd_description,
+                        plain_rule, plain_tier_evidence, popover_evidence,
+                        version_cvss, _as_dict, _nvd_obj)
 from .health import parse_ts
 from .view import eei_display, safe_href
+
+# Where to read the authoritative record for a CVE: the exact Tenable plugin-list page
+# the VPR lookup fetched (not a guessed plugin URL), the NVD detail page, and KEV.
+_TENABLE_PLUGINS = "https://www.tenable.com/cve/{cve}/plugins"
+_NVD_DETAIL = "https://nvd.nist.gov/vuln/detail/{cve}"
 
 _TEMPLATES = Path(__file__).resolve().parent / "templates"
 
@@ -83,6 +91,88 @@ def build_cohort_data(conn: sqlite3.Connection) -> dict[str, Any] | None:
     return {"rows": rows, "counts": counts, "as_of": as_of}
 
 
+def _one_record(cve_id: str, nvd_row: Any, vuln_row: Any, epss_row: Any,
+                vpr_row: Any, kev_row: Any) -> dict[str, Any]:
+    """The raw source data behind one row, assembled for display. All text is data
+    from third-party feeds, rendered escaped by the template."""
+    rec: dict[str, Any] = {
+        "cve_id": cve_id, "nvd": None, "cwes": [], "references": [], "cvss": [],
+        "epss": None, "vpr": None, "kev": None, "raw_json": None,
+        "nvd_url": _NVD_DETAIL.format(cve=cve_id),
+        "tenable_url": _TENABLE_PLUGINS.format(cve=cve_id)}
+    raw = _as_dict(nvd_row["raw_json"]) if nvd_row and nvd_row["raw_json"] else None
+    obj = _nvd_obj(raw)
+    vuln_obj = _as_dict(vuln_row["raw_json"]) if vuln_row else None
+    if obj is not None:
+        rec["nvd"] = {
+            "found": bool(nvd_row["found"]), "status": obj.get("vulnStatus"),
+            "published": obj.get("published"), "last_modified": obj.get("lastModified"),
+            "fetched_at": nvd_row["fetched_at"], "description": nvd_description(obj)}
+        cwes: list[str] = []
+        for w in obj.get("weaknesses") or []:
+            for d in w.get("description") or []:
+                v = d.get("value")
+                if isinstance(v, str) and v.startswith("CWE-") and v not in cwes:
+                    cwes.append(v)
+        rec["cwes"] = cwes
+        # Dedupe references by URL, merging the tags NVD may list under two sources.
+        refs: dict[str, set] = {}
+        for r in obj.get("references") or []:
+            u = r.get("url")
+            if not isinstance(u, str) or not u:
+                continue
+            refs.setdefault(u, set()).update(t for t in (r.get("tags") or []) if t)
+        rec["references"] = [{"url": u, "tags": sorted(t)} for u, t in refs.items()]
+        # The complete NVD record, pre-escaped for a <pre> text node (quotes left as is
+        # for readability; <, > and & escaped so embedded markup cannot break out).
+        rec["raw_json"] = Markup(html.escape(
+            json.dumps(obj, indent=1, ensure_ascii=False), quote=False))
+    elif nvd_row is not None:
+        rec["nvd"] = {
+            "found": bool(nvd_row["found"]), "status": None, "published": None,
+            "last_modified": None, "fetched_at": nvd_row["fetched_at"],
+            "description": None}
+    for ver in ("3.1", "4.0"):
+        cv = version_cvss(ver, obj, vuln_obj)
+        if cv:
+            rec["cvss"].append({
+                "version": cv.version, "vector": cv.vector, "base_score": cv.base_score,
+                "attack_vector": cv.attack_vector, "origin": cv.origin})
+    if epss_row:
+        rec["epss"] = {"epss": epss_row["epss"], "percentile": epss_row["percentile"],
+                       "score_date": epss_row["score_date"]}
+    if vpr_row and vpr_row["status"] in ("found", "approx", "none"):
+        rec["vpr"] = dict(vpr_row)
+    if kev_row:
+        rec["kev"] = dict(kev_row)
+    return rec
+
+
+def source_records(conn: sqlite3.Connection, cve_ids: Any) -> dict[str, dict[str, Any]]:
+    """Raw source data (NVD record, references, CVSS, EPSS, Tenable VPR, KEV entry)
+    for each CVE, keyed by CVE id. One query per table so the export carries the
+    underlying data behind every row. Export-only; the live page does not use this."""
+    def fetch(sql: str) -> dict[str, Any]:
+        return {r["cve_id"]: r for r in conn.execute(sql)}
+    nvd = fetch("SELECT n.cve_id, n.raw_json, n.found, n.fetched_at FROM nvd n "
+                "JOIN batch_cohort b ON n.cve_id = b.cve_id")
+    vuln = fetch("SELECT v.cve_id, v.raw_json FROM vulnrichment v "
+                 "JOIN batch_cohort b ON v.cve_id = b.cve_id WHERE v.found = 1") \
+        if db.has_table(conn, "vulnrichment") else {}
+    epss = fetch("SELECT e.cve_id, e.epss, e.percentile, e.score_date FROM epss e "
+                 "JOIN batch_cohort b ON e.cve_id = b.cve_id")
+    vpr = fetch("SELECT v.cve_id, v.vpr_score, v.vpr_severity, v.vpr_percentile, "
+                "v.status, v.plugin_id, v.cve_count, v.checked_at FROM vpr v "
+                "JOIN batch_cohort b ON v.cve_id = b.cve_id") \
+        if db.has_table(conn, "vpr") else {}
+    kev = fetch("SELECT k.cve_id, k.vendor_project, k.product, k.vulnerability_name, "
+                "k.date_added, k.short_description, k.required_action, k.due_date, "
+                "k.known_ransomware_use FROM kev k JOIN batch_cohort b ON k.cve_id = b.cve_id") \
+        if db.has_table(conn, "kev") else {}
+    return {cid: _one_record(cid, nvd.get(cid), vuln.get(cid), epss.get(cid),
+                             vpr.get(cid), kev.get(cid)) for cid in cve_ids}
+
+
 def why_context(data: dict[str, Any], dimension: str) -> dict[str, Any] | None:
     """Plain-language explanation of one CARVER dimension score (or the literal
     "Tier") for a stored assessment. None when the dimension is not scored. Shared with
@@ -132,16 +222,18 @@ def render_matrix_export(
     # export stays linear rather than re-scanning per item.
     loaded = load_many_cves(
         conn, cfg, config_dir, [r["cve_id"] for r in data["rows"] if r["linkable"]])
+    # Raw source data behind every row (including unscored CVEs), so each row in the
+    # exported table opens to its underlying NVD/EPSS/VPR/KEV records.
+    raw = source_records(conn, [r["cve_id"] for r in data["rows"]])
     details = []
     for r in data["rows"]:
         a = loaded.get((r["cve_id"] or "").upper()) if r["linkable"] else None
-        if a is None:
-            details.append({"row": r, "a": None})
-            continue
-        whys = [w for w in (why_context(a, d) for d in DIMENSION_NAMES) if w]
-        details.append({
-            "row": r, "a": a, "eei": eei_display(a.get("eei")),
-            "whys": whys, "tier_why": why_context(a, "Tier")})
+        detail = {"row": r, "a": a, "raw": raw.get(r["cve_id"])}
+        if a is not None:
+            detail["eei"] = eei_display(a.get("eei"))
+            detail["whys"] = [w for w in (why_context(a, d) for d in DIMENSION_NAMES) if w]
+            detail["tier_why"] = why_context(a, "Tier")
+        details.append(detail)
     as_of = data["as_of"]
     local = parse_ts(as_of).astimezone() if as_of else None
     gen = (generated_at or datetime.now(timezone.utc)).astimezone()
