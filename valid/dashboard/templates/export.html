@@ -18,6 +18,19 @@
     .why-card > .lead { font-weight: 600; }
     .section-title { font-size: 1.1rem; margin: 0.1rem 0 0.8rem; }
     hr { border: none; border-top: 1px solid #8884; margin: 1rem 0; }
+    /* Whole row clickable: every cell holds an anchor to the CVE, and its ::after
+       overlay fills the cell (padding included), so a click anywhere in any cell opens
+       that CVE. No script, just anchors to the section. */
+    #matrix-table td { position: relative; }
+    #matrix-table td a::after { content: ""; position: absolute; inset: 0; }
+    #matrix-table tbody tr { cursor: pointer; }
+    #matrix-table tbody tr:hover { background: #2563eb14; }
+    a.rowlink { text-decoration: none; color: inherit; }
+    .why-card code { word-break: break-all; }
+    .raw-json { max-height: 26rem; overflow: auto; white-space: pre-wrap;
+                word-break: break-word; font-size: 0.78rem; background: #8881;
+                padding: 0.5rem; border-radius: 0.3rem; }
+    details > summary { cursor: pointer; font-weight: 600; margin: 0.5rem 0; }
   </style>
 </head>
 <body>
@@ -27,59 +40,132 @@
     <span>{{ label }}</span>
     <span class="muted">self-contained export, open from disk</span>
   </header>
+  {# ---- Raw source records behind a row (NVD, CVSS, EPSS, VPR, KEV, references) ---- #}
+  {% macro source_records(s) %}
+    <h3 class="export-head">Source records</h3>
+    <p class="note">The underlying data this row was built from, straight from the feeds.</p>
+    <div class="why-card">
+      <div class="lead">National Vulnerability Database (NVD) record</div>
+      {% if s.nvd and s.nvd.found %}
+        <div class="note">Status: {{ s.nvd.status or "unknown" }}{% if s.nvd.published %}; published {{ s.nvd.published }}{% endif %}{% if s.nvd.last_modified %}; last modified {{ s.nvd.last_modified }}{% endif %}{% if s.nvd.fetched_at %}; fetched {{ s.nvd.fetched_at }}{% endif %}</div>
+        {% if s.nvd.description %}<div>{{ s.nvd.description }}</div>{% endif %}
+        {% if s.cwes %}<div class="note">Common Weakness Enumeration (CWE): {{ s.cwes|join(", ") }}</div>{% endif %}
+      {% else %}
+        <div class="note">No NVD record for this CVE.</div>
+      {% endif %}
+      <div class="note"><a href="{{ s.nvd_url }}" target="_blank" rel="noopener noreferrer">View on NVD</a></div>
+    </div>
+    {% if s.cvss %}
+    <div class="why-card">
+      <div class="lead">CVSS</div>
+      {% for c in s.cvss %}
+        <div>v{{ c.version }}{% if c.base_score is not none %} base {{ c.base_score }}{% endif %}
+          <code>{{ c.vector }}</code> <span class="note">(source: {{ c.origin or "unknown" }})</span></div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if s.epss %}
+    <div class="why-card">
+      <div class="lead">EPSS</div>
+      <div>Probability {% if s.epss.epss is not none %}{{ "%.4f"|format(s.epss.epss) }}{% else %}unknown{% endif %}{% if s.epss.percentile is not none %}; percentile {{ "%.4f"|format(s.epss.percentile) }}{% endif %}{% if s.epss.score_date %}; as of {{ s.epss.score_date }}{% endif %}</div>
+    </div>
+    {% endif %}
+    <div class="why-card">
+      <div class="lead">Tenable VPR</div>
+      {% if s.vpr %}
+        <div>{% if s.vpr.vpr_score is not none %}{{ "%.1f"|format(s.vpr.vpr_score) }}{% else %}none{% endif %}{% if s.vpr.vpr_severity %} ({{ s.vpr.vpr_severity }}){% endif %}{% if s.vpr.status == "approx" %} <span class="rollup">rollup</span>{% endif %}</div>
+        <div class="note">{% if s.vpr.vpr_percentile is not none %}Percentile {{ s.vpr.vpr_percentile }}. {% endif %}{% if s.vpr.status == "approx" %}Read from a plugin covering {{ s.vpr.cve_count or "several" }} CVEs, so the value is an upper bound for this CVE. {% endif %}{% if s.vpr.plugin_id %}Plugin {{ s.vpr.plugin_id }}. {% endif %}{% if s.vpr.checked_at %}Checked {{ s.vpr.checked_at }}.{% endif %}</div>
+      {% else %}
+        <div class="note">Not looked up.</div>
+      {% endif %}
+      <div class="note"><a href="{{ s.tenable_url }}" target="_blank" rel="noopener noreferrer">Tenable plugins for this CVE</a></div>
+    </div>
+    <div class="why-card">
+      <div class="lead">CISA KEV</div>
+      {% if s.kev %}
+        <div>{{ s.kev.vulnerability_name }}</div>
+        <div class="note">{% if s.kev.vendor_project %}Vendor: {{ s.kev.vendor_project }}. {% endif %}{% if s.kev.product %}Product: {{ s.kev.product }}. {% endif %}{% if s.kev.date_added %}Added {{ s.kev.date_added }}. {% endif %}{% if s.kev.due_date %}Due {{ s.kev.due_date }}. {% endif %}{% if s.kev.known_ransomware_use %}Known ransomware use: {{ s.kev.known_ransomware_use }}.{% endif %}</div>
+        {% if s.kev.required_action %}<div class="note">Required action: {{ s.kev.required_action }}</div>{% endif %}
+        {% if s.kev.short_description %}<div>{{ s.kev.short_description }}</div>{% endif %}
+      {% else %}
+        <div class="note">Not listed in CISA KEV.</div>
+      {% endif %}
+    </div>
+    <div class="why-card">
+      <div class="lead">References ({{ s.references|length }})</div>
+      {% if s.references %}
+        <ul>
+        {% for ref in s.references %}
+          <li>{% set h = ref.url|safe_href %}{% if h %}<a href="{{ h }}" target="_blank" rel="noopener noreferrer">{{ ref.url }}</a>{% else %}{{ ref.url }}{% endif %}{% if ref.tags %} <span class="note">[{{ ref.tags|join(", ") }}]</span>{% endif %}</li>
+        {% endfor %}
+        </ul>
+      {% else %}<div class="note">No references listed.</div>{% endif %}
+    </div>
+    {% if s.raw_json %}
+    <details>
+      <summary>Complete NVD record (JSON)</summary>
+      <pre class="raw-json">{{ s.raw_json }}</pre>
+    </details>
+    {% endif %}
+  {% endmacro %}
+
   <main class="wide">
 
-    {# Detail sections first, hidden until their CVE anchor is targeted. #}
+    {# A section for every row, scored or not, hidden until its CVE anchor is targeted. #}
     {% for d in details %}
-      {% if d.a %}
       <section id="{{ d.row.cve_id }}" class="export-item">
         <p class="row"><a class="backlink" href="#row-{{ d.row.cve_id }}">&larr; back to the list</a></p>
-        <h2 class="export-head">{{ d.row.cve_id }}{% if d.row.tier %}
-          <span class="tier tier-{{ d.row.tier|lower|replace(' ','') }}">{{ d.row.tier }}</span>{% endif %}</h2>
+        <h2 class="export-head">{{ d.row.cve_id }}
+          {%- if d.row.tier %} <span class="tier tier-{{ d.row.tier|lower|replace(' ','') }}">{{ d.row.tier }}</span>
+          {%- else %} <span class="tier">not scored</span>{% endif %}</h2>
         {% if d.row.title %}<p class="section-title">{{ d.row.title }}</p>{% endif %}
 
-        <h3 class="export-head">Why each score</h3>
-        <p class="note">Plain-language summary of each CARVER dimension. The exact rules,
-          evidence and CVSS vector are in the full breakdown below.</p>
-        {% if d.tier_why %}
-          <div class="why-card">
-            <div class="lead">Tier: {{ d.tier_why.score }}</div>
-            {% if d.tier_why.rule %}<div>{{ d.tier_why.rule }}</div>{% endif %}
-            {% if d.tier_why.evidence %}<ul>{% for e in d.tier_why.evidence %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
-          </div>
+        {% if d.a %}
+          <h3 class="export-head">Why each score</h3>
+          <p class="note">Plain-language summary of each CARVER dimension. The exact rules,
+            evidence and CVSS vector are in the full breakdown below.</p>
+          {% if d.tier_why %}
+            <div class="why-card">
+              <div class="lead">Tier: {{ d.tier_why.score }}</div>
+              {% if d.tier_why.rule %}<div>{{ d.tier_why.rule }}</div>{% endif %}
+              {% if d.tier_why.evidence %}<ul>{% for e in d.tier_why.evidence %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+            </div>
+          {% endif %}
+          {% for w in d.whys %}
+            <div class="why-card">
+              <div class="lead">{{ w.label }}{% if w.score is not none %}: {{ w.score }}{% if w.out_of %}/{{ w.out_of }}{% endif %}{% endif %}</div>
+              {% if w.blurb %}<div class="note">{{ w.blurb }}</div>{% endif %}
+              {% if w.rule %}<div>{{ w.rule }}</div>{% endif %}
+              {% if w.evidence %}<ul>{% for e in w.evidence %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+              {% if w.confidence %}<div class="note">Confidence: {{ w.confidence }}</div>{% endif %}
+            </div>
+          {% endfor %}
+        {% else %}
+          <p class="note">This CVE is in the cohort but is not scored
+            {%- if d.row.status == 'no-nvd' %} (no NVD record)
+            {%- elif d.row.status == 'rejected' %} (NVD rejected the CVE)
+            {%- endif %}. The underlying source records are below.</p>
         {% endif %}
-        {% for w in d.whys %}
-          <div class="why-card">
-            <div class="lead">{{ w.label }}{% if w.score is not none %}: {{ w.score }}{% if w.out_of %}/{{ w.out_of }}{% endif %}{% endif %}</div>
-            {% if w.blurb %}<div class="note">{{ w.blurb }}</div>{% endif %}
-            {% if w.rule %}<div>{{ w.rule }}</div>{% endif %}
-            {% if w.evidence %}<ul>{% for e in w.evidence %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
-            {% if w.confidence %}<div class="note">Confidence: {{ w.confidence }}</div>{% endif %}
-          </div>
-        {% endfor %}
-        <div class="why-card">
-          <div class="lead">Tenable VPR:
-            {% if d.row.vpr is not none %}{{ "%.1f"|format(d.row.vpr) }}{% if d.row.vpr_approx %} <span class="rollup">rollup</span>{% endif %}
-            {% else %}not available{% endif %}</div>
-          <div class="note">Tenable's 0 to 10 priority rating, read from public plugin pages;
-            not part of the CARVER score. "rollup" means it is read from a multi-CVE plugin
-            and is an upper bound for this CVE.</div>
-        </div>
 
         <hr>
-        <h2 class="export-head">Full breakdown</h2>
-        {% set a = d.a %}{% set eei = d.eei %}
-        {% include "_item_detail.html" %}
+        {% if d.raw %}{{ source_records(d.raw) }}{% endif %}
+
+        {% if d.a %}
+          <hr>
+          <h2 class="export-head">Full breakdown</h2>
+          {% set a = d.a %}{% set eei = d.eei %}
+          {% include "_item_detail.html" %}
+        {% endif %}
         <p class="row"><a class="backlink" href="#row-{{ d.row.cve_id }}">&larr; back to the list</a></p>
       </section>
-      {% endif %}
     {% endfor %}
 
     <div id="matrix-list">
       <h1>{{ label }}</h1>
       <p class="note">Exported {{ generated_at }}{% if as_of %}; scores as of {{ as_of }}{% endif %}.
-        This file is self-contained: click a CVE to see its full assessment, then use
-        "back to the list" to return. Nothing here is live or editable.</p>
+        This file is self-contained: click any row to see that CVE's full assessment and
+        its underlying source records, then use "back to the list" to return. Nothing here
+        is live or editable.</p>
       <p class="muted">An ad-hoc cohort scored in a separate database. Columns: the six
         CARVER v2 dimension scores (Criticality, Accessibility, Recuperability,
         Vulnerability, Effect, Recognizability), each 1 to 5, with total (of 30) and tier
@@ -101,10 +187,10 @@
       <div class="matrix-wrap">
         {% include "_matrix_table.html" %}
       </div>
-      <p class="note">Click a CVE in the first column to open its full drill-down: the
-        plain-language reason for each CARVER score, then the complete breakdown with
-        evidence, verified facts and source reporting. CVEs with no assessment are not
-        clickable.</p>
+      <p class="note">Click any row to open that CVE: the plain-language reason for each
+        CARVER score, the complete breakdown with evidence and verified facts, and the raw
+        source records (NVD record, CVSS, EPSS, Tenable VPR, CISA KEV, and every reference
+        link). Every row opens, scored or not.</p>
     </div>
   </main>
 </body>
