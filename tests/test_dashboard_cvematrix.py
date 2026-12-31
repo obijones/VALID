@@ -640,7 +640,9 @@ def test_registered_matrices_include_matrix_2():
     slugs = {m["slug"]: m["db"] for m in appmod._CVE_MATRICES}
     assert slugs.get("1") == "batch-b.db"
     assert slugs.get("2") == "batch-m.db"
-    assert {m["label"] for m in appmod._CVE_MATRICES} >= {"CVE Matrix 1", "CVE Matrix 2"}
+    assert slugs.get("3") == "batch-dmz.db"
+    assert {m["label"] for m in appmod._CVE_MATRICES} >= {
+        "CVE Matrix 1", "CVE Matrix 2", "CVE Matrix 3"}
 
 
 def test_two_matrices_are_isolated(tmp_path, monkeypatch):
