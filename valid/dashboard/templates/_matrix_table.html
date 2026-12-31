@@ -1,0 +1,47 @@
+      <table id="matrix-table" data-slug="{{ slug }}">
+        <thead>
+          <tr>
+            <th>CVE</th><th class="title">Title</th><th>Tier</th>
+            {% for d in dimensions %}<th class="dim" title="{{ d }}">{{ dim_abbr[d] }}</th>{% endfor %}
+            <th class="num">Total</th>
+            <th>CISA KEV</th><th class="num">EPSS Score</th><th class="num">CVSS 3.1</th>
+            <th class="num">CVSS 4.0</th><th class="num">VPR</th><th>RCE</th><th>Remotely exploitable</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+            <tr>
+              <td>{% if r.linkable %}<a href="{% if export|default(false) %}#{{ r.cve_id }}{% else %}/cve-matrix/{{ slug }}/{{ r.cve_id }}{% endif %}">{{ r.cve_id }}</a>{% else %}{{ r.cve_id }}{% endif %}</td>
+              <td class="title">{{ r.title }}</td>
+              <td>
+                {%- if not export|default(false) and r.linkable and r.tier %}<button type="button" class="why tier tier-{{ r.tier|lower|replace(' ','') }}" data-cve="{{ r.cve_id }}" data-dim="Tier">{{ r.tier }}</button>
+                {%- elif r.tier %}<span class="tier tier-{{ r.tier|lower|replace(' ','') }}">{{ r.tier }}</span>
+                {%- else %}-{% endif %}
+              </td>
+              {% for d in dimensions %}
+                {%- set sc = r.dimensions[d] %}
+                <td class="dim">
+                  {%- if not export|default(false) and r.linkable and sc is not none %}<button type="button" class="why" data-cve="{{ r.cve_id }}" data-dim="{{ d }}">{{ sc }}</button>
+                  {%- elif sc is not none %}{{ sc }}
+                  {%- else %}-{% endif %}
+                </td>
+              {% endfor %}
+              <td class="num">{% if r.total is not none %}{{ r.total }}{% if r.max_total %}/{{ r.max_total }}{% endif %}{% else %}-{% endif %}</td>
+              <td>{% if r.kev %}<span class="yes">Yes</span>{% else %}<span class="no">No</span>{% endif %}</td>
+              <td class="num">{% if r.epss is not none %}{{ "%.4f"|format(r.epss) }}{% else %}-{% endif %}</td>
+              <td class="num">{% if r.cvss_v31 is not none %}{{ "%.1f"|format(r.cvss_v31) }}{% else %}-{% endif %}</td>
+              <td class="num">{% if r.cvss_v40 is not none %}{{ "%.1f"|format(r.cvss_v40) }}{% else %}-{% endif %}</td>
+              <td class="num">{% if r.vpr is not none %}{{ "%.1f"|format(r.vpr) }}{% if r.vpr_approx %} <span class="rollup" title="Rollup: read from a multi-CVE Tenable plugin, which reports the highest VPR among its CVEs, so this is an upper bound and the CVE's own value may be lower">rollup</span>{% endif %}{% else %}-{% endif %}</td>
+              <td>{% if r.rce == 'Yes' %}<span class="yes">Yes</span>{% elif r.rce == 'No' %}<span class="no">No</span>{% else %}<span class="unk">Unknown</span>{% endif %}</td>
+              <td>{% if r.remote == 'Yes' %}<span class="yes">Yes</span>{% elif r.remote == 'No' %}<span class="no">No</span>{% else %}<span class="unk">Unknown</span>{% endif %}</td>
+              <td>
+                {%- if r.status == 'assessed' %}scored
+                {%- elif r.status == 'no-nvd' %}<span class="note">no NVD record</span>
+                {%- elif r.status == 'rejected' %}<span class="note">Rejected</span>
+                {%- else %}<span class="note">not scored</span>{% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>

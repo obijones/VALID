@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ label }} - VALID export</title>
+  {% include "_styles.html" %}
+  <style>
+    /* Export-only: self-contained, no server, no scripts. Clicking a CVE in the list
+       targets its section (:target); the list hides while a section is open. */
+    .export-item { display: none; }
+    .export-item:target { display: block; }
+    .export-item:target ~ #matrix-list { display: none; }
+    .backlink { font-weight: 600; text-decoration: none; }
+    .export-head { margin: 0.5rem 0 0.25rem; }
+    .why-card { border: 1px solid #8884; border-radius: 0.4rem; padding: 0.4rem 0.7rem;
+                margin: 0.4rem 0; }
+    .why-card > .lead { font-weight: 600; }
+    hr { border: none; border-top: 1px solid #8884; margin: 1rem 0; }
+  </style>
+</head>
+<body>
+  <a id="top"></a>
+  <header>
+    <strong>VALID</strong>
+    <span>{{ label }}</span>
+    <span class="muted">self-contained export, open from disk</span>
+  </header>
+  <main class="wide">
+
+    {# Detail sections first, hidden until their CVE anchor is targeted. #}
+    {% for d in details %}
+      {% if d.a %}
+      <section id="{{ d.row.cve_id }}" class="export-item">
+        <p class="row"><a class="backlink" href="#top">&larr; back to the list</a></p>
+
+        <h2 class="export-head">Why each score</h2>
+        <p class="note">Plain-language summary of each CARVER dimension. The exact rules,
+          evidence and CVSS vector are in the full breakdown below.</p>
+        {% if d.tier_why %}
+          <div class="why-card">
+            <div class="lead">Tier: {{ d.tier_why.score }}</div>
+            {% if d.tier_why.rule %}<div>{{ d.tier_why.rule }}</div>{% endif %}
+            {% if d.tier_why.evidence %}<ul>{% for e in d.tier_why.evidence %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+          </div>
+        {% endif %}
+        {% for w in d.whys %}
+          <div class="why-card">
+            <div class="lead">{{ w.label }}{% if w.score is not none %}: {{ w.score }}{% if w.out_of %}/{{ w.out_of }}{% endif %}{% endif %}</div>
+            {% if w.blurb %}<div class="note">{{ w.blurb }}</div>{% endif %}
+            {% if w.rule %}<div>{{ w.rule }}</div>{% endif %}
+            {% if w.evidence %}<ul>{% for e in w.evidence %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+            {% if w.confidence %}<div class="note">Confidence: {{ w.confidence }}</div>{% endif %}
+          </div>
+        {% endfor %}
+        <div class="why-card">
+          <div class="lead">Tenable VPR:
+            {% if d.row.vpr is not none %}{{ "%.1f"|format(d.row.vpr) }}{% if d.row.vpr_approx %} <span class="rollup">rollup</span>{% endif %}
+            {% else %}not available{% endif %}</div>
+          <div class="note">Tenable's 0 to 10 priority rating, read from public plugin pages;
+            not part of the CARVER score. "rollup" means it is read from a multi-CVE plugin
+            and is an upper bound for this CVE.</div>
+        </div>
+
+        <hr>
+        <h2 class="export-head">Full breakdown</h2>
+        {% set a = d.a %}{% set eei = d.eei %}
+        {% include "_item_detail.html" %}
+        <p class="row"><a class="backlink" href="#top">&larr; back to the list</a></p>
+      </section>
+      {% endif %}
+    {% endfor %}
+
+    <div id="matrix-list">
+      <h1>{{ label }}</h1>
+      <p class="note">Exported {{ generated_at }}{% if as_of %}; scores as of {{ as_of }}{% endif %}.
+        This file is self-contained: click a CVE to see its full assessment, then use
+        "back to the list" to return. Nothing here is live or editable.</p>
+      <p class="summary-chips">
+        <span>{{ counts.total }} CVEs</span>
+        <span>{{ counts.assessed }} scored</span>
+        {% if counts.kev %}<span>{{ counts.kev }} KEV-listed</span>{% endif %}
+        {% if counts.rce %}<span>{{ counts.rce }} RCE</span>{% endif %}
+        {% if counts.no_nvd %}<span>{{ counts.no_nvd }} with no NVD record</span>{% endif %}
+        {% if counts.rejected %}<span>{{ counts.rejected }} rejected</span>{% endif %}
+        <span>VPR checked {{ counts.vpr_checked }}/{{ counts.total }}{% if counts.vpr_rollup %}, {{ counts.vpr_rollup }} rollup{% endif %}</span>
+      </p>
+      <div class="matrix-wrap">
+        {% include "_matrix_table.html" %}
+      </div>
+      <p class="note">Click a CVE in the first column to open its full drill-down: the
+        plain-language reason for each CARVER score, then the complete breakdown with
+        evidence, verified facts and source reporting. CVEs with no assessment are not
+        clickable.</p>
+    </div>
+  </main>
+</body>
+</html>
