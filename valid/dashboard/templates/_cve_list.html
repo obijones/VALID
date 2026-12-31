@@ -1,0 +1,129 @@
+{# Rich daily CVE list: the CVE Matrix columns (six CARVER dimension scores shown
+   score/maximum, Total, Tier, CISA KEV, EPSS, CVSS 3.1/4.0, RCE, remotely-exploitable)
+   and the plain-language why-popover, over the daily grouped assessments. No Tenable VPR
+   here (kept out of the daily runs). Same-title CVEs stay folded into one row; the folded
+   row shows a value only when every member agrees, otherwise "varies" ("~" for a
+   dimension), and each member's own values and popovers are in the expander (in the
+   wrapping Title cell). Expects: cve_groups, dimensions, dim_abbr; each member carries
+   `mx` (from export.row_facts), `dscore` (dimension -> score) and `out_of` (the dimension
+   denominator). show_flags adds the Flags column. The table's data-why-template tells
+   matrix-why.js the daily popover URL. #}
+
+{% macro tier_badge(tier) %}<span class="tier tier-{{ tier|lower|replace(' ','') }}">{{ tier }}</span>{% endmacro %}
+
+{% macro yesno(v) %}{% if v == 'Yes' %}<span class="yes">Yes</span>{% elif v == 'No' %}<span class="no">No</span>{% else %}<span class="unk">Unknown</span>{% endif %}{% endmacro %}
+
+{% macro kevcell(v) %}{% if v is sameas true %}<span class="yes">Yes</span>{% elif v is sameas false %}<span class="no">No</span>{% else %}<span class="muted" title="members differ">varies</span>{% endif %}{% endmacro %}
+
+{% macro num(v, places) %}{% if v == 'varies' %}<span class="muted" title="members differ">varies</span>{% elif v is not none %}{{ ("%."+places+"f")|format(v) }}{% else %}-{% endif %}{% endmacro %}
+
+{% macro ynsummary(v) %}{% if v == 'varies' %}<span class="muted" title="members differ">varies</span>{% else %}{{ yesno(v) }}{% endif %}{% endmacro %}
+
+{% macro dimcell(a, d) %}
+  {%- set sc = a.dscore.get(d) %}
+  <td class="dim">{% if sc is not none %}<button type="button" class="why" data-cve="{{ a.cve_id }}" data-dim="{{ d }}">{{ sc }}/{{ a.out_of }}</button>{% else %}-{% endif %}</td>
+{%- endmacro %}
+
+{% macro dimsummary(v, out_of) %}<td class="dim">{% if v == 'varies' %}<span class="muted" title="members differ">~</span>{% elif v is not none %}{{ v }}/{{ out_of }}{% else %}-{% endif %}</td>{% endmacro %}
+
+{% macro member_line(a, dimensions, dim_abbr) %}
+  <div class="member">
+    <a href="/cve/{{ a.cve_id }}">{{ a.cve_id }}</a>
+    <button type="button" class="why tier tier-{{ a.tier|lower|replace(' ','') }}" data-cve="{{ a.cve_id }}" data-dim="Tier">{{ a.tier }}</button>
+    <span class="muted">{{ a.total }}{% if a.max_total %} / {{ a.max_total }}{% endif %}</span>
+    {% for d in dimensions %}{% set sc = a.dscore.get(d) %}{% if sc is not none %}<button type="button" class="why" data-cve="{{ a.cve_id }}" data-dim="{{ d }}" title="{{ d }}">{{ dim_abbr[d] }}&nbsp;{{ sc }}/{{ a.out_of }}</button>{% endif %}{% endfor %}
+    <span class="muted">RCE {{ yesno(a.mx.rce) }} &middot; Remote {{ yesno(a.mx.remote) }}{% if a.mx.kev %} &middot; <span class="yes">KEV</span>{% endif %}{% if a.mx.epss is not none %} &middot; EPSS {{ "%.4f"|format(a.mx.epss) }}{% endif %}{% if a.mx.cvss_v31 is not none %} &middot; CVSS3.1 {{ "%.1f"|format(a.mx.cvss_v31) }}{% endif %}{% if a.mx.cvss_v40 is not none %} &middot; CVSS4.0 {{ "%.1f"|format(a.mx.cvss_v40) }}{% endif %}{% if a.flags %} &middot; <span class="flag">flags: {{ a.flags|length }}</span>{% endif %}</span>
+  </div>
+{% endmacro %}
+
+<style>
+  /* Scoped to the daily lists (this partial only), so the matrix pages are untouched. */
+  .matrix-wrap td details.members { white-space: normal; display: inline; }
+  .matrix-wrap td details.members summary { cursor: pointer; color: #06c; margin-left: 0.3rem; }
+  .matrix-wrap .member { white-space: normal; margin: 0.25rem 0; line-height: 1.6; }
+  .matrix-wrap .member button.why:not(.tier) { font: inherit; background: none; border: none;
+    color: #06c; cursor: pointer; padding: 0 0.15rem; }
+  .matrix-wrap .member button.why:not(.tier):hover,
+  .matrix-wrap .member button.why:not(.tier):focus { text-decoration: underline; }
+  details.legend { margin: 0.3rem 0 0.6rem; }
+  details.legend summary { cursor: pointer; }
+</style>
+
+<details class="legend">
+  <summary>Columns and how they are derived</summary>
+  <p class="muted">The six CARVER dimensions are shown as score/maximum (newer rows are
+    out of 5, legacy rows out of 10): <strong>C</strong> Criticality,
+    <strong>A</strong> Accessibility, <strong>R</strong> Recuperability,
+    <strong>V</strong> Vulnerability, <strong>E</strong> Effect,
+    <strong>Rc</strong> Recognizability. <strong>CISA KEV</strong>: listed in the
+    Cybersecurity and Infrastructure Security Agency Known Exploited Vulnerabilities
+    catalog. <strong>EPSS</strong>: Exploit Prediction Scoring System probability.
+    <strong>CVSS 3.1</strong> and <strong>CVSS 4.0</strong>: Common Vulnerability
+    Scoring System base scores (4.0 is blank for CVEs published before it existed).
+    <strong>RCE</strong> (remote code execution) is derived from the CVE text (the NVD
+    description, any CISA KEV name, and the Microsoft impact): "Yes" when it states
+    remote code execution, or arbitrary code or command execution over a network; "No"
+    when the text does not; "Unknown" when there is no text or no attack vector.
+    <strong>Remotely exploitable</strong> is read from the CVSS attack vector: "Yes" for
+    a network vector, "No" for a known non-network vector (Adjacent, Local, Physical),
+    "Unknown" when no CVSS vector is available. RCE and Remotely exploitable come from
+    different sources, so they can disagree.</p>
+</details>
+
+<div class="matrix-wrap">
+  <table data-why-template="/cve/{cve}/why/{dim}">
+    <thead>
+      <tr>
+        <th>CVE</th><th class="title">Title</th><th>Tier</th>
+        {% for d in dimensions %}<th class="dim" title="{{ d }}">{{ dim_abbr[d] }}</th>{% endfor %}
+        <th class="num">Total</th>
+        <th>CISA KEV</th><th class="num">EPSS Score</th><th class="num">CVSS 3.1</th>
+        <th class="num">CVSS 4.0</th><th>RCE</th><th>Remotely exploitable</th>
+        {% if show_flags %}<th>Flags</th>{% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for g in cve_groups %}
+        {% if not g.merged %}
+          {% set a = g.members[0] %}
+          <tr>
+            <td><a href="/cve/{{ a.cve_id }}">{{ a.cve_id }}</a></td>
+            <td class="title">{{ a.facts.title }}</td>
+            <td><button type="button" class="why tier tier-{{ a.tier|lower|replace(' ','') }}" data-cve="{{ a.cve_id }}" data-dim="Tier">{{ a.tier }}</button></td>
+            {% for d in dimensions %}{{ dimcell(a, d) }}{% endfor %}
+            <td class="num">{{ a.total }}{% if a.max_total %} / {{ a.max_total }}{% endif %}</td>
+            <td>{% if a.mx.kev %}<span class="yes">Yes</span>{% else %}<span class="no">No</span>{% endif %}</td>
+            <td class="num">{{ num(a.mx.epss, '4') }}</td>
+            <td class="num">{{ num(a.mx.cvss_v31, '1') }}</td>
+            <td class="num">{{ num(a.mx.cvss_v40, '1') }}</td>
+            <td>{{ yesno(a.mx.rce) }}</td>
+            <td>{{ yesno(a.mx.remote) }}</td>
+            {% if show_flags %}<td>{% if a.flags %}<span class="flag">{{ a.flags | length }}</span>{% else %}0{% endif %}</td>{% endif %}
+          </tr>
+        {% else %}
+          {% set s = g.mx_summary %}
+          <tr>
+            <td><span class="muted">multiple ({{ g.members | length }})</span></td>
+            <td class="title">{{ g.title }}<details class="members"><summary>show the {{ g.members | length }} CVEs</summary>{% for a in g.members %}{{ member_line(a, dimensions, dim_abbr) }}{% endfor %}</details></td>
+            <td>{{ tier_badge(g.tier) }}</td>
+            {% for d in dimensions %}{{ dimsummary(s.dims[d], g.members[0].out_of) }}{% endfor %}
+            <td class="num">{{ g.total_label }}{% if g.members[0].max_total %} / {{ g.members[0].max_total }}{% endif %}</td>
+            <td>{{ kevcell(s.kev) }}</td>
+            <td class="num">{{ num(s.epss, '4') }}</td>
+            <td class="num">{{ num(s.cvss_v31, '1') }}</td>
+            <td class="num">{{ num(s.cvss_v40, '1') }}</td>
+            <td>{{ ynsummary(s.rce) }}</td>
+            <td>{{ ynsummary(s.remote) }}</td>
+            {% if show_flags %}<td>{% if g.flags %}<span class="flag">{{ g.flags }}</span>{% else %}0{% endif %}</td>{% endif %}
+          </tr>
+        {% endif %}
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="muted">Click any dimension score or a tier for the plain-language reason it
+  scored that way; the full drill-down is on the CVE. A merged "multiple" row shows a
+  value only when its CVEs agree ("~" or "varies" means they differ); open it for each
+  CVE.</p>
+{% include "_why_dialog.html" %}
+<script src="/static/matrix-why.js?v=2"></script>

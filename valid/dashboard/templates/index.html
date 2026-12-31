@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block main_class %}wide{% endblock %}
 {% block content %}
   <form method="get" action="/" class="row">
     <label>Review window:
@@ -10,40 +11,8 @@
 
   <h1>Scored CVEs ({{ items | length }})</h1>
   {% if items %}
-    <table>
-      <thead>
-        <tr><th>Tier</th><th>Total</th><th>CVE</th><th>Title</th><th>Flags</th></tr>
-      </thead>
-      <tbody>
-        {% for g in cve_groups %}
-          {% if not g.merged %}
-            {% set a = g.members[0] %}
-            <tr>
-              <td><span class="tier tier-{{ a.tier | lower | replace(' ', '') }}">{{ a.tier }}</span></td>
-              <td>{{ a.total }} / {{ a.max_total }}</td>
-              <td><a href="/cve/{{ a.cve_id }}">{{ a.cve_id }}</a></td>
-              <td>{{ a.facts.title }}</td>
-              <td>{% if a.flags %}<span class="flag">{{ a.flags | length }}</span>{% else %}0{% endif %}</td>
-            </tr>
-          {% else %}
-            <tr>
-              <td><span class="tier tier-{{ g.tier | lower | replace(' ', '') }}">{{ g.tier }}</span></td>
-              <td>{{ g.total_label }} / {{ g.members[0].max_total }}</td>
-              <td>
-                <details>
-                  <summary>multiple</summary>
-                  {% for a in g.members %}
-                    <div><a href="/cve/{{ a.cve_id }}">{{ a.cve_id }}</a> ({{ a.total }}){% if a.flags %} <span class="flag">flags: {{ a.flags | length }}</span>{% endif %}</div>
-                  {% endfor %}
-                </details>
-              </td>
-              <td>{{ g.title }}</td>
-              <td>{% if g.flags %}<span class="flag">{{ g.flags }}</span>{% else %}0{% endif %}</td>
-            </tr>
-          {% endif %}
-        {% endfor %}
-      </tbody>
-    </table>
+    {% set show_flags = true %}
+    {% include "_cve_list.html" %}
   {% else %}
     <p class="note">No scored CVEs in this window.</p>
   {% endif %}

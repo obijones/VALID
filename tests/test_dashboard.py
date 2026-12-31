@@ -143,7 +143,7 @@ def test_board_merges_same_title_cves_into_multiple_row(tmp_path):
     conn.close()
     r = _client(path, default_days=0).get("/")
     assert r.status_code == 200
-    assert "<summary>multiple</summary>" in r.text
+    assert "multiple (2)" in r.text
     assert 'href="/cve/CVE-2026-0001"' in r.text
     assert 'href="/cve/CVE-2026-0002"' in r.text
     assert "32 to 35 / 60" in r.text                  # range label

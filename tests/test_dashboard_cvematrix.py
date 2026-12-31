@@ -507,7 +507,7 @@ def test_why_dimension_fragment(tmp_path):
     assert "CVSS:3.1/AV:L" not in text               # raw CVSS vector filtered out of popup
     assert "assumes the affected product is deployed" in text        # plain evidence kept
     assert "High" in text                            # confidence
-    assert "disaster-recovery tier when deployed" in text   # the v2 dimension blurb
+    assert "estimated from its product category" in text   # dimension blurb (scale-matched)
     assert "on the drill-down" in text               # pointer to the full breakdown
     assert 'href="/cve-matrix/1/CVE-9999-0001"' in r.text   # link to full drill-down
 

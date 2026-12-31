@@ -23,8 +23,8 @@ from markupsafe import Markup
 from .. import db
 from ..pipeline import DIMENSION_NAMES
 from ..report import load_many_cves, tier_sort_key
-from .cvematrix import (DIMENSION_ABBR, DIMENSION_BLURB, build_matrix, nvd_description,
-                        plain_rule, plain_tier_evidence, popover_evidence,
+from .cvematrix import (DIMENSION_ABBR, DIMENSION_BLURB, DIMENSION_BLURB_V1, build_matrix,
+                        nvd_description, plain_rule, plain_tier_evidence, popover_evidence,
                         version_cvss, _as_dict, _nvd_obj)
 from .health import parse_ts
 from .view import eei_display, safe_href
@@ -89,6 +89,65 @@ def build_cohort_data(conn: sqlite3.Connection) -> dict[str, Any] | None:
         "vpr_rollup": sum(1 for v in vpr.values() if v["status"] == "approx"),
     }
     return {"rows": rows, "counts": counts, "as_of": as_of}
+
+
+def row_facts(conn: sqlite3.Connection, cve_ids: Any) -> dict[str, dict[str, Any]]:
+    """Matrix-style display fields for an explicit set of CVE ids from the main
+    database, keyed by CVE id: the six-dimension-independent columns the CVE Matrix
+    proved out (remote code execution verdict, remotely-exploitable, CVSS v3.1/v4.0
+    base scores, a KEV flag, EPSS). Used by the live daily lists so they show the same
+    columns without the cohort table and without Tenable VPR (deliberately excluded
+    here). Everything is derived from records the daily runs already store, so no
+    scoring or pipeline change is involved. The CVE-id list is bound via json_each, so
+    the query is one statement regardless of how many CVEs the window holds."""
+    ids = [c for c in dict.fromkeys(cve_ids) if c]  # dedupe, drop blanks, keep order
+    if not ids:
+        return {}
+    param = json.dumps(ids)
+    in_ids = "IN (SELECT value FROM json_each(?))"
+    kev = {r["cve_id"]: dict(r) for r in conn.execute(
+        f"SELECT cve_id, vendor_project, product, vulnerability_name, short_description "
+        f"FROM kev WHERE cve_id {in_ids}", (param,))} if db.has_table(conn, "kev") else {}
+    msrc = {r["cve_id"]: dict(r) for r in conn.execute(
+        f"SELECT cve_id, impact FROM msrc WHERE cve_id {in_ids}", (param,))} \
+        if db.has_table(conn, "msrc") else {}
+    epss = {r["cve_id"]: r["epss"] for r in conn.execute(
+        f"SELECT cve_id, epss FROM epss WHERE cve_id {in_ids}", (param,))} \
+        if db.has_table(conn, "epss") else {}
+    nvd = {r["cve_id"]: (r["raw_json"], bool(r["found"])) for r in conn.execute(
+        f"SELECT cve_id, found, raw_json FROM nvd WHERE cve_id {in_ids}", (param,))} \
+        if db.has_table(conn, "nvd") else {}
+    vuln = {r["cve_id"]: r["raw_json"] for r in conn.execute(
+        f"SELECT cve_id, raw_json FROM vulnrichment WHERE cve_id {in_ids} AND found = 1",
+        (param,))} if db.has_table(conn, "vulnrichment") else {}
+    rows = build_matrix(ids, assessments={}, kev=kev, msrc=msrc, epss=epss, nvd=nvd,
+                        vuln=vuln, vpr={})
+    keep = ("rce", "remote", "cvss_v31", "cvss_v40", "kev", "epss")
+    return {r["cve_id"]: {k: r[k] for k in keep} for r in rows}
+
+
+#: Shown in a merged same-title row when its CVEs do not share one value for a column.
+VARIES = "varies"
+
+
+def group_summary(members: list[dict[str, Any]]) -> dict[str, Any]:
+    """For a merged (same-title) daily group, the value to show in each column: the
+    shared value when every member agrees, else `VARIES`. Per-CVE values and the
+    why-popovers live on the members themselves; this is only the folded summary row.
+    Each member must already carry its `mx` facts (from `row_facts`)."""
+    def common(vals: list[Any]) -> Any:
+        first = vals[0]
+        return first if all(v == first for v in vals) else VARIES
+    dims: dict[str, Any] = {}
+    for dim in DIMENSION_NAMES:
+        scores = [next((d.get("score") for d in (m.get("dimensions") or [])
+                        if d.get("dimension") == dim), None) for m in members]
+        dims[dim] = common(scores)
+    mx = [m.get("mx") or {} for m in members]
+    out: dict[str, Any] = {"dims": dims}
+    for k in ("rce", "remote", "cvss_v31", "cvss_v40", "kev", "epss"):
+        out[k] = common([m.get(k) for m in mx])
+    return out
 
 
 def _one_record(cve_id: str, nvd_row: Any, vuln_row: Any, epss_row: Any,
@@ -173,10 +232,15 @@ def source_records(conn: sqlite3.Connection, cve_ids: Any) -> dict[str, dict[str
                              vpr.get(cid), kev.get(cid)) for cid in cve_ids}
 
 
-def why_context(data: dict[str, Any], dimension: str) -> dict[str, Any] | None:
+def why_context(data: dict[str, Any], dimension: str, *,
+                tier_sort_note: bool = True) -> dict[str, Any] | None:
     """Plain-language explanation of one CARVER dimension score (or the literal
     "Tier") for a stored assessment. None when the dimension is not scored. Shared with
-    the live why-popover so the wording matches."""
+    the live why-popover (matrix and daily) and the export so the wording matches. The
+    dimension blurb is chosen from the assessment's scale (max_total 30 -> v2 wording,
+    else the legacy v1 wording), so a not-yet-re-scored row is never mis-described.
+    `tier_sort_note` adds the "rows sort by tier, then total" line to the Tier popover;
+    the daily Today view is newest-first, so its route turns it off."""
     ctx: dict[str, Any] = {
         "label": dimension, "score": None, "out_of": None, "rule": None,
         "evidence": None, "confidence": None, "blurb": None, "note": None}
@@ -185,18 +249,20 @@ def why_context(data: dict[str, Any], dimension: str) -> dict[str, Any] | None:
         ctx.update(
             label="Tier", score=data.get("tier"), rule=data.get("tier_meaning"),
             evidence=[plain_tier_evidence(te)] if te else None,
-            note="Rows sort by tier severity first, then by CARVER total within a "
-                 "tier, so the most urgent CVEs are at the top.")
+            note=("Rows sort by tier severity first, then by CARVER total within a "
+                  "tier, so the most urgent CVEs are at the top." if tier_sort_note
+                  else None))
         return ctx
     det = next((d for d in data.get("dimensions", []) or []
                 if d.get("dimension") == dimension), None)
     if det is None:
         return None
     max_total = data.get("max_total") or 30
+    blurbs = DIMENSION_BLURB if int(max_total) == 30 else DIMENSION_BLURB_V1
     ctx.update(
         score=det.get("score"), out_of=max(1, int(max_total) // 6),
         rule=plain_rule(det.get("rule")), evidence=popover_evidence(det.get("evidence")),
-        confidence=det.get("confidence"), blurb=DIMENSION_BLURB.get(dimension),
+        confidence=det.get("confidence"), blurb=blurbs.get(dimension),
         note="The exact scoring rule and evidence are on the drill-down.")
     return ctx
 
