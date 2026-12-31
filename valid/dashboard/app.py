@@ -68,6 +68,7 @@ _STATS_WINDOW_DAYS = 7  # the Stats run-history table shows runs from this many 
 # filename its cohort was ingested into.
 _CVE_MATRICES = [
     {"slug": "1", "label": "CVE Matrix 1", "db": "batch-b.db"},
+    {"slug": "2", "label": "CVE Matrix 2", "db": "batch-m.db"},
 ]
 
 
