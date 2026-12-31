@@ -30,6 +30,22 @@ DIMENSION_ABBR = {
 }
 
 # One plain line per dimension, shown in the "why" popover to orient the analyst.
+# Two sets, because the live daily data is mostly still on the legacy v1 rubric (scores
+# of 10, out of 60) while the CVE Matrix cohorts are all v2 (scores 1 to 5, out of 30),
+# and the two rubrics derive several dimensions from different inputs. why_context picks
+# the set from the assessment's max_total, so a v1 row is never described with v2 wording.
+
+# CARVER v1 (legacy, /60): Accessibility and Effect come from the CVSS vector, Vulnerability
+# folds in EPSS, Recuperability from patch status and impact.
+DIMENSION_BLURB_V1 = {
+    "Criticality": "How critical the affected product is, estimated from its product category.",
+    "Accessibility": "How reachable the vulnerability is, from the CVSS attack vector and whether privileges or user interaction are required.",
+    "Recuperability": "How hard recovery would be, from whether a patch or mitigation is available and the integrity and availability impact.",
+    "Vulnerability": "Exploitation likelihood, from confirmed exploitation (CISA KEV), the EPSS percentile, and the CVSS attack complexity.",
+    "Effect": "The technical impact if exploited, from the CVSS confidentiality, integrity, and availability impact.",
+    "Recognizability": "How easily a threat actor can find exposed instances, estimated from the product category.",
+}
+
 # CARVER v2 (scores 1 to 5).
 DIMENSION_BLURB = {
     "Criticality": "The affected product's disaster-recovery tier when deployed, estimated from its category until the analyst confirms it against the DR lookup.",

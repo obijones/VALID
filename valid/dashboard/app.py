@@ -141,11 +141,35 @@ def create_app(
         finally:
             conn.close()
 
+    def _rich_cve_groups(
+        conn: sqlite3.Connection, assessments: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Attach the CVE Matrix display columns (the `mx` facts and `dscore`, the
+        dimension-to-score lookup the templates read) to each assessment, then group by
+        title and give every merged group a `mx_summary`. All of it is derived at read
+        time from records the daily runs already store; Tenable VPR is deliberately left
+        out of the daily runs."""
+        facts = export_mod.row_facts(conn, [a["cve_id"] for a in assessments])
+        for a in assessments:
+            a["mx"] = facts.get(a["cve_id"], {})
+            a["dscore"] = {d["dimension"]: d.get("score")
+                           for d in (a.get("dimensions") or [])}
+            # Per-row dimension denominator (a sixth of the total maximum: v2 /30 -> 5,
+            # legacy v1 /60 -> 10), so a bare score never misleads across the two scales.
+            a["out_of"] = max(1, int(a.get("max_total") or 30) // 6)
+        groups = group_by_title(assessments)
+        for g in groups:
+            if g["merged"]:
+                g["mx_summary"] = export_mod.group_summary(g["members"])
+        return groups
+
     def _index_context(days: int) -> dict[str, Any]:
         conn = _ro_connect(db_path)
         enabled = db.has_table(conn, "analyst_overrides")
         try:
             assessments, non_cve = assemble_day(conn, cfg, config_dir, days)
+            items = sort_assessments(assessments, cfg.rubric)
+            cve_groups = _rich_cve_groups(conn, items)
             noncve_overrides = (
                 [dict(o) for o in db.all_overrides(conn, "non_cve")] if enabled else [])
         finally:
@@ -161,12 +185,13 @@ def create_app(
                 category_names(it["type"], item_rubrics, cfg.criticality)
                 if item_rubrics else [])
             cards.append(card)
-        items = sort_assessments(assessments, cfg.rubric)
         return {
             "active": "review",
             "days": days,
             "items": items,
-            "cve_groups": group_by_title(items),
+            "cve_groups": cve_groups,
+            "dimensions": list(DIMENSION_NAMES),
+            "dim_abbr": DIMENSION_ABBR,
             "non_cve": cards,
             "card_ids": [c["card_id"] for c in cards if c["card_id"]],
             "noncve_overrides": noncve_overrides,
@@ -215,6 +240,32 @@ def create_app(
     @app.get("/cve/{cve_id}", response_class=HTMLResponse)
     def detail(request: Request, cve_id: str) -> Any:
         return _render_detail(request, cve_id)
+
+    @app.get("/cve/{cve_id}/why/{dimension}", response_class=HTMLResponse)
+    def cve_why(request: Request, cve_id: str, dimension: str) -> Any:
+        """Popover fragment for the daily lists: why `cve_id` scored `dimension` (a
+        CARVER dimension name, or the literal "Tier"). Reads the latest stored
+        assessment, which already reflects any analyst override, so the number here
+        matches the clicked cell. Shared wording with the matrix popover and the export
+        (export.why_context)."""
+        if dimension != "Tier" and dimension not in DIMENSION_NAMES:
+            raise HTTPException(status_code=404, detail=f"Unknown dimension {dimension}")
+        conn = _ro_connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT data_json FROM assessments WHERE cve_id = ? "
+                "ORDER BY scored_at DESC LIMIT 1", (cve_id,)).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"No assessment for {cve_id}")
+        ctx = export_mod.why_context(json.loads(row["data_json"]), dimension,
+                                     tier_sort_note=False)
+        if ctx is None:
+            raise HTTPException(status_code=404,
+                                detail=f"{cve_id} has no {dimension} score")
+        ctx.update(slug="", cve_id=cve_id, detail_url=f"/cve/{cve_id}")
+        return templates.TemplateResponse(request=request, name="why.html", context=ctx)
 
     # ---- operations tabs (scaffold: empty states until each view is built) ----
 
@@ -390,6 +441,7 @@ def create_app(
             # CVEs (re)scored today, newest first (processing time, not the report's
             # publish-activity window): the same shape the board renders.
             cves = db.assessments_scored_since(conn, midnight)
+            cve_groups = _rich_cve_groups(conn, cves)
             # Non-CVE items processed today: the override-respecting board cards over
             # all time, kept when a member article was triaged today. This drops
             # analyst-dismissed chatter and reflects recategorize/merge corrections.
@@ -414,8 +466,9 @@ def create_app(
                 non_cve.append({"title": title, "type": it["type"],
                                 "category": it.get("category"), "card_id": it["card_id"]})
         ctx = dict(view)
-        ctx.update({"active": "today", "cves": cves,
-                    "cve_groups": group_by_title(cves), "non_cve": non_cve})
+        ctx.update({"active": "today", "cves": cves, "cve_groups": cve_groups,
+                    "dimensions": list(DIMENSION_NAMES), "dim_abbr": DIMENSION_ABBR,
+                    "non_cve": non_cve})
         return ctx
 
     @app.get("/today", response_class=HTMLResponse)
@@ -630,7 +683,8 @@ def create_app(
         if ctx is None:
             raise HTTPException(status_code=404,
                                 detail=f"{cve_id} has no {dimension} score")
-        ctx.update(slug=matrix["slug"], cve_id=cve_id)
+        ctx.update(slug=matrix["slug"], cve_id=cve_id,
+                   detail_url=f"/cve-matrix/{matrix['slug']}/{cve_id}")
         return templates.TemplateResponse(request=request, name="why.html", context=ctx)
 
     # ---- CVE actions ----
