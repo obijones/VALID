@@ -40,11 +40,10 @@ from ..report import (
     load_one_cve,
     non_cve_item_json,
     sort_assessments,
-    tier_sort_key,
 )
 from .health import Thresholds, classify_source, parse_ts
-from .cvematrix import (DIMENSION_ABBR, DIMENSION_BLURB, build_matrix, plain_rule,
-                        plain_tier_evidence, popover_evidence)
+from . import export as export_mod
+from .cvematrix import DIMENSION_ABBR
 from .ondemand import read_request_mtime, request_state, write_request
 from .stats import build_runs_view
 from .today import active_stage, build_today_view, run_is_alive, run_state, RUN_LABELS
@@ -524,64 +523,13 @@ def create_app(
             return base
         conn = _ro_connect(adhoc)
         try:
-            if not db.has_table(conn, "batch_cohort"):
-                return base
-            cohort = [r["cve_id"] for r in conn.execute("SELECT cve_id FROM batch_cohort")]
-            assessments = {
-                r["cve_id"]: json.loads(r["data_json"])
-                for r in conn.execute(
-                    "SELECT a.cve_id, a.data_json FROM assessments a "
-                    "JOIN batch_cohort b ON a.cve_id = b.cve_id "
-                    "WHERE a.scored_at = (SELECT MAX(scored_at) FROM assessments a2 "
-                    "WHERE a2.cve_id = a.cve_id)")}
-            kev = {r["cve_id"]: dict(r) for r in conn.execute(
-                "SELECT k.cve_id, k.vendor_project, k.product, k.vulnerability_name, "
-                "k.short_description FROM kev k JOIN batch_cohort b ON k.cve_id = b.cve_id")}
-            msrc = {r["cve_id"]: dict(r) for r in conn.execute(
-                "SELECT m.cve_id, m.impact FROM msrc m "
-                "JOIN batch_cohort b ON m.cve_id = b.cve_id")} if db.has_table(conn, "msrc") else {}
-            epss = {r["cve_id"]: r["epss"] for r in conn.execute(
-                "SELECT e.cve_id, e.epss FROM epss e JOIN batch_cohort b ON e.cve_id = b.cve_id")}
-            nvd = {r["cve_id"]: (r["raw_json"], bool(r["found"])) for r in conn.execute(
-                "SELECT n.cve_id, n.found, n.raw_json FROM nvd n "
-                "JOIN batch_cohort b ON n.cve_id = b.cve_id")}
-            vuln = {r["cve_id"]: r["raw_json"] for r in conn.execute(
-                "SELECT v.cve_id, v.raw_json FROM vulnrichment v "
-                "JOIN batch_cohort b ON v.cve_id = b.cve_id WHERE v.found = 1")} \
-                if db.has_table(conn, "vulnrichment") else {}
-            vpr = {r["cve_id"]: r for r in conn.execute(
-                "SELECT v.cve_id, v.vpr_score, v.status FROM vpr v "
-                "JOIN batch_cohort b ON v.cve_id = b.cve_id")} \
-                if db.has_table(conn, "vpr") else {}
-            as_of = conn.execute(
-                "SELECT MAX(a.scored_at) AS ms FROM assessments a "
-                "JOIN batch_cohort b ON a.cve_id = b.cve_id").fetchone()["ms"]
+            data = export_mod.build_cohort_data(conn)
         finally:
             conn.close()
-        rows = build_matrix(cohort, assessments=assessments, kev=kev, msrc=msrc,
-                            epss=epss, nvd=nvd, vuln=vuln, vpr=vpr)
-        # Worst first, the way the report sorts: by tier severity (spanning both
-        # rubric versions), then CARVER total as a fraction of its own maximum;
-        # unassessed rows (tier None) rank last.
-        rows.sort(key=lambda r: tier_sort_key(
-            r["tier"], r["total"], r.get("max_total"), r["cve_id"]))
-        counts = {
-            "total": len(rows),
-            "assessed": sum(1 for r in rows if r["total"] is not None),
-            "kev": sum(1 for r in rows if r["kev"]),
-            "rce": sum(1 for r in rows if r["rce"] == "Yes"),
-            "no_nvd": sum(1 for r in rows if r["status"] == "no-nvd"),
-            "rejected": sum(1 for r in rows if r["status"] == "rejected"),
-            # VPR proof of concept: how many cohort CVEs have been looked up so far
-            # (any completed status), so a "-" is not mistaken for a finished zero.
-            "vpr_checked": sum(
-                1 for v in vpr.values() if v["status"] in ("found", "approx", "none")),
-            # How many of those are rollup (approx) scores: a multi-CVE plugin's value,
-            # an upper bound for the individual CVE, called out on the row and here.
-            "vpr_rollup": sum(1 for v in vpr.values() if v["status"] == "approx"),
-        }
-        local = parse_ts(as_of).astimezone() if as_of else None
-        base.update({"available": True, "rows": rows, "counts": counts,
+        if data is None:
+            return base
+        local = parse_ts(data["as_of"]).astimezone() if data["as_of"] else None
+        base.update({"available": True, "rows": data["rows"], "counts": data["counts"],
                      "as_of": local.strftime("%b %d %H:%M") if local else None})
         return base
 
@@ -597,6 +545,29 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"No CVE Matrix {slug}")
         return templates.TemplateResponse(
             request=request, name="cve_matrix.html", context=_cvematrix_context(matrix))
+
+    @app.get("/cve-matrix/{slug}/export", response_class=HTMLResponse)
+    def cve_matrix_export(slug: str) -> Any:
+        # Registered before the {cve_id} route so "export" is not read as a CVE id.
+        # Returns a self-contained HTML file (item table + every item's full drill-down)
+        # for a stakeholder to open from disk, no server needed.
+        matrix = _matrix_by_slug(slug)
+        if matrix is None:
+            raise HTTPException(status_code=404, detail=f"No CVE Matrix {slug}")
+        adhoc = _adhoc_path(matrix)
+        if not adhoc.exists():
+            raise HTTPException(status_code=404, detail="no ad-hoc cohort database")
+        conn = _ro_connect(adhoc)
+        try:
+            html = export_mod.render_matrix_export(
+                conn, label=matrix["label"], cfg=cfg, config_dir=config_dir)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="no cohort to export")
+        finally:
+            conn.close()
+        fname = f"cve-matrix-{matrix['slug']}.html"
+        return HTMLResponse(content=html, headers={
+            "Content-Disposition": f'attachment; filename="{fname}"'})
 
     @app.get("/cve-matrix/{slug}/{cve_id}", response_class=HTMLResponse)
     def cve_matrix_detail(request: Request, slug: str, cve_id: str) -> Any:
@@ -650,36 +621,15 @@ def create_app(
         if row is None:
             raise HTTPException(status_code=404, detail=f"{cve_id} not in this cohort")
         data = json.loads(row["data_json"])
-        ctx: dict[str, Any] = {
-            "slug": matrix["slug"], "cve_id": cve_id, "label": dimension,
-            "score": None, "out_of": None, "rule": None, "evidence": None,
-            "confidence": None, "blurb": None, "note": None}
-        if dimension == "Tier":
-            te = data.get("tier_evidence")
-            ctx.update(
-                label="Tier", score=data.get("tier"),
-                rule=data.get("tier_meaning"),
-                evidence=[plain_tier_evidence(te)] if te else None,
-                note="Rows sort by tier severity first, then by CARVER total within "
-                     "a tier, so the most urgent CVEs are at the top.")
-        else:
-            det = next((d for d in data.get("dimensions", []) or []
-                        if d.get("dimension") == dimension), None)
-            if det is None:
-                raise HTTPException(status_code=404,
-                                    detail=f"{cve_id} has no {dimension} score")
-            # The popover shows a plain-language rule and drops the raw CVSS vector
-            # line; the exact shorthand and score math stay on the drill-down.
-            # Each CARVER dimension is scored out of a sixth of the total maximum
-            # (v2 /30 -> 5, legacy v1 /60 -> 10), so a not-yet-re-scored row still
-            # shows the right denominator.
-            max_total = data.get("max_total") or 30
-            ctx.update(
-                score=det.get("score"), out_of=max(1, int(max_total) // 6),
-                rule=plain_rule(det.get("rule")),
-                evidence=popover_evidence(det.get("evidence")),
-                confidence=det.get("confidence"), blurb=DIMENSION_BLURB.get(dimension),
-                note="The exact scoring rule and evidence are on the drill-down.")
+        # Shared with the export so the live popover and the exported file word each
+        # dimension the same way. The dimension out-of is a sixth of the total maximum
+        # (v2 /30 -> 5, legacy v1 /60 -> 10), so a not-yet-re-scored row still shows the
+        # right denominator; the raw CVSS vector stays on the drill-down.
+        ctx = export_mod.why_context(data, dimension)
+        if ctx is None:
+            raise HTTPException(status_code=404,
+                                detail=f"{cve_id} has no {dimension} score")
+        ctx.update(slug=matrix["slug"], cve_id=cve_id)
         return templates.TemplateResponse(request=request, name="why.html", context=ctx)
 
     # ---- CVE actions ----

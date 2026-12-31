@@ -8,6 +8,7 @@
     python -m valid cluster              # group triaged non-CVE articles into items (deterministic)
     python -m valid eei     [--days N]   # write the EEI narrative for scored CVEs (Claude; off by default)
     python -m valid dashboard [--days N] [--host H] [--port P]  # read-only analyst web UI (needs the web extra)
+    python -m valid export  --matrix SLUG --out FILE.html  # self-contained HTML of a CVE Matrix cohort (needs the web extra)
     python -m valid report  [--days N] [--out reports]
 
 --days is the review window and defaults to 1 (a daily 24h review); use --days 2
@@ -108,6 +109,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="seconds to wait between requests (default 2)")
     vp.add_argument("--refresh", action="store_true",
                     help="re-check CVEs already looked up (default: only new and errored)")
+
+    e = sub.add_parser(
+        "export", help="write a self-contained HTML export of a CVE Matrix cohort")
+    e.add_argument("--matrix", default="1", help="matrix slug to export (default 1)")
+    e.add_argument("--out", required=True, help="path to write the HTML file")
     return p
 
 
@@ -156,6 +162,37 @@ def main(argv: list[str] | None = None) -> int:
         print(f"VALID dashboard on http://{args.host}:{args.port}  "
               "(read-only; press Ctrl-C to stop)")
         uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+        return 0
+
+    if args.command == "export":
+        # Like dashboard: handled before db.connect, so it never migrates the database.
+        # Opens the cohort database read-only and writes a static HTML file.
+        from pathlib import Path
+        try:
+            from .dashboard.export import render_matrix_export
+            from .dashboard.app import _CVE_MATRICES, _ro_connect
+        except ImportError:
+            print('export needs the web extra: pip install -e ".[web]"', file=sys.stderr)
+            return 2
+        matrix = next((m for m in _CVE_MATRICES if m["slug"] == args.matrix), None)
+        if matrix is None:
+            print(f"export: no CVE Matrix with slug {args.matrix!r}", file=sys.stderr)
+            return 2
+        adhoc = Path(args.db).resolve().parent / matrix["db"]
+        if not adhoc.exists():
+            print(f"export: cohort database not found: {adhoc}", file=sys.stderr)
+            return 2
+        roconn = _ro_connect(adhoc)
+        try:
+            html = render_matrix_export(
+                roconn, label=matrix["label"], cfg=cfg, config_dir=args.config_dir)
+        except ValueError as exc:
+            print(f"export: {exc}", file=sys.stderr)
+            return 2
+        finally:
+            roconn.close()
+        Path(args.out).write_text(html, encoding="utf-8")
+        print(f"Wrote {args.out} ({len(html)} bytes) for {matrix['label']}")
         return 0
 
     conn = db.connect(args.db)

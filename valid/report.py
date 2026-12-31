@@ -1210,6 +1210,23 @@ def load_one_cve(
     return None
 
 
+def load_many_cves(
+    conn: sqlite3.Connection, cfg: Any, config_dir: Any, cve_ids: Any,
+) -> dict[str, dict[str, Any]]:
+    """The latest assessment for each requested CVE, with live claims and EEI
+    attached, keyed by upper-cased CVE id. Scans assessments and attaches once for
+    the whole set (not per CVE), so a large export stays linear. A CVE with no
+    assessment is simply absent from the result."""
+    want = {(c or "").upper() for c in cve_ids}
+    found: dict[str, dict[str, Any]] = {}
+    for a in db.latest_assessments(conn, None):
+        key = (a.get("cve_id") or "").upper()
+        if key in want:
+            found.setdefault(key, a)
+    _attach_live(conn, cfg, config_dir, list(found.values()))
+    return found
+
+
 def render_index(
     assessments: list[dict[str, Any]], generated: str,
     non_cve: list[dict[str, Any]] | None = None,
