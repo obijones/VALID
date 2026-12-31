@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from . import admiralty, attack_chain, db, triage
 from .claims import chain_cves, claim_cves
+from .cvematrix import DIMENSION_NAMES, VARIES, group_summary
 from .eei import build_brief
 from .criticality import ASSUMPTION_LABEL
 from .item_score import NONE_FITS, THREAT_LANDSCAPE, _canon, _is_sentinel, score_item
@@ -25,15 +26,18 @@ _REPORTED_FIELDS = {"initial_access", "prerequisite"}
 KEY_TERMS = [
     ("CARVER", "Criticality, Accessibility, Recuperability, Vulnerability, Effect, Recognizability"),
     ("CVE", "Common Vulnerabilities and Exposures"),
-    ("CVSS", "Common Vulnerability Scoring System"),
-    ("EPSS", "Exploit Prediction Scoring System"),
+    ("CVSS", "Common Vulnerability Scoring System (base score; v3.1 and v4.0 shown separately)"),
+    ("EPSS", "Exploit Prediction Scoring System (probability of exploitation)"),
     ("KEV", "CISA Known Exploited Vulnerabilities catalog"),
+    ("RCE", "remote code execution, derived from the CVE text (NVD description, any KEV name, Microsoft impact): Yes when it states remote code execution, or arbitrary code or command execution with a network attack vector; No when it does not; Unknown when there is no text, the CVE is rejected, or arbitrary code or command execution is stated but no attack vector is known"),
+    ("Remotely exploitable", "read from the CVSS attack vector: Yes for a network vector, No for a known non-network vector (Adjacent, Local, Physical), Unknown when no CVSS vector is available"),
     ("MSRC", "Microsoft Security Response Center"),
     ("CISA", "Cybersecurity and Infrastructure Security Agency"),
     ("NVD", "National Vulnerability Database"),
     ("CNA", "CVE Numbering Authority"),
     ("ADP", "Authorized Data Publisher (here, CISA Vulnrichment)"),
     ("FUD", "fear, uncertainty and doubt"),
+    ("varies and -", "in a merged (same-title) row, \"varies\" means the grouped CVEs do not share one value, so open each CVE's page for its own; \"-\" means the value was not available"),
 ]
 
 # Fold typography that would violate the output standards (em and en dashes,
@@ -1033,7 +1037,7 @@ def _render_msrc(m: Any) -> list[str]:
             f"Update guide: {m['update_guide_url']}"]
 
 
-def render_item(a: dict[str, Any]) -> str:
+def render_item(a: dict[str, Any], mx: dict[str, Any] | None = None) -> str:
     f = a["facts"]
     lines = [f"# {a['cve_id']}: {f['title']}", ""]
     lines += [
@@ -1095,6 +1099,22 @@ def render_item(a: dict[str, Any]) -> str:
         lines.append(f"- **EPSS:** {e['score']:.4f} ({e['percentile'] * 100:.1f}th percentile) on {e['date']}")
     if f.get("nvd_status"):
         lines.append(f"- **NVD status:** {f['nvd_status']}")
+    if mx:
+        # Derived from the current records (matches the summary table), so these can
+        # differ from the scoring-time CVSS above; shown so a merged "varies" resolves.
+        # Both are verdicts read from data, not confirmations, so the basis is named.
+        lines.append(
+            f"- **Remote code execution (RCE), derived from the CVE text:** "
+            f"{_verdict_cell(mx.get('rce'))}")
+        lines.append(
+            f"- **Remotely exploitable, derived from the CVSS attack vector:** "
+            f"{_verdict_cell(mx.get('remote'))}")
+        v31 = mx.get("cvss_v31")
+        v40 = mx.get("cvss_v40")
+        lines.append(f"- **CVSS 3.1 base score (current):** "
+                     f"{f'{v31:.1f}' if v31 is not None else '-'}")
+        lines.append(f"- **CVSS 4.0 base score (current):** "
+                     f"{f'{v40:.1f}' if v40 is not None else '-'}")
     for label, key in (("Patch", "patch_refs"), ("Vendor advisory", "vendor_advisories"), ("Public exploit", "exploit_refs")):
         for url in f.get(key) or []:
             lines.append(f"- **{label}:** {url}")
@@ -1227,42 +1247,108 @@ def load_many_cves(
     return found
 
 
+def _kev_cell(v: Any) -> str:
+    if v == VARIES:
+        return "varies"
+    if v is None:
+        return "-"
+    return "Yes" if v else "No"
+
+
+def _num_cell(v: Any, places: int) -> str:
+    if v == VARIES:
+        return "varies"
+    if v is None:
+        return "-"
+    return f"{v:.{places}f}"
+
+
+def _verdict_cell(v: Any) -> str:
+    # RCE / Remotely exploitable: "Yes"/"No"/"Unknown", "varies" in a merged row, or "-"
+    # when the CVE has no stored facts at all (never silently "No").
+    return v if v in ("Yes", "No", "Unknown", VARIES) else "-"
+
+
+def _matrix_cells(mx: dict[str, Any] | None) -> str:
+    """The six matrix columns (CISA KEV, EPSS, CVSS 3.1, CVSS 4.0, RCE, Remotely
+    exploitable) for one CVE, as a trailing table fragment. Dash across all six when the
+    CVE has no facts."""
+    if not mx:
+        return " - | - | - | - | - | - |"
+    return (f" {_kev_cell(mx.get('kev'))} | {_num_cell(mx.get('epss'), 4)} | "
+            f"{_num_cell(mx.get('cvss_v31'), 1)} | {_num_cell(mx.get('cvss_v40'), 1)} | "
+            f"{_verdict_cell(mx.get('rce'))} | {_verdict_cell(mx.get('remote'))} |")
+
+
+def _matrix_summary_cells(summary: dict[str, Any]) -> str:
+    """The six matrix columns for a merged (same-title) row: a shared value or varies."""
+    return (f" {_kev_cell(summary['kev'])} | {_num_cell(summary['epss'], 4)} | "
+            f"{_num_cell(summary['cvss_v31'], 1)} | {_num_cell(summary['cvss_v40'], 1)} | "
+            f"{_verdict_cell(summary['rce'])} | {_verdict_cell(summary['remote'])} |")
+
+
+def _scale(a: dict[str, Any]) -> str:
+    # Per-dimension maximum (a sixth of the total maximum: v2 /30 -> 5, legacy v1 /60 ->
+    # 10), appended to the score cell so the mixed scales never read as one.
+    return f" (of {max(1, int(a.get('max_total') or 30) // 6)})"
+
+
 def render_index(
     assessments: list[dict[str, Any]], generated: str,
     non_cve: list[dict[str, Any]] | None = None,
+    facts: dict[str, dict[str, Any]] | None = None,
 ) -> str:
+    facts = facts or {}
     lines = [
         "# CARVER assessment summary",
         "",
         f"Generated {generated}. {len(assessments)} CVE item(s), highest priority first. "
         f"Scores are Criticality / Accessibility / Recuperability / Vulnerability / Effect / "
-        f"Recognizability. {ASSUMPTION_LABEL}",
+        f"Recognizability, each shown with its per-dimension maximum. {ASSUMPTION_LABEL}",
+        "",
+        "CISA KEV and EPSS here are read from the current data; a CVE's own page shows the "
+        "values from when it was scored, so the two can differ.",
         "",
     ]
     if assessments:
         lines += [
-            "| Tier | CVE | Title | Total | C / A / R / V / E / R | Change | Flags |",
-            "|---|---|---|---|---|---|---|",
+            "| Tier | CVE | Title | Total | C / A / R / V / E / R | CISA KEV | EPSS | "
+            "CVSS 3.1 | CVSS 4.0 | RCE | Remotely exploitable | Change | Flags |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for g in group_by_title(assessments):
             if not g["merged"]:
                 a = g["members"][0]
+                total = f"{a['total']}/{a['max_total']}" if a.get("max_total") else str(a["total"])
                 lines.append(
                     f"| {a['tier']} | [{a['cve_id']}](items/{a['cve_id']}.md) | {_cell(a['facts']['title'])} | "
-                    f"{a['total']} | {_score_line(a)} | {_change(a)} | {len(a['flags'])} |"
+                    f"{total} | {_score_line(a)}{_scale(a)} |"
+                    f"{_matrix_cells(facts.get(a['cve_id']))} {_change(a)} | {len(a['flags'])} |"
                 )
             else:
                 # Raw HTML is disabled when index.md is rendered to the dashboard,
                 # so the merged cell uses plain markdown links (not a <details>
                 # disclosure like the two dashboard tables), each CVE kept with its
-                # own drill-in link and score.
+                # own drill-in link and score. The group shares a tier, and the v1
+                # and v2 tier names never coincide, so one maximum covers the group.
+                mmax = g["members"][0].get("max_total")
+                def _mt(t: Any) -> str:
+                    return f"{t}/{mmax}" if mmax else str(t)
                 links = ", ".join(
-                    f"[{m['cve_id']}](items/{m['cve_id']}.md) ({m['total']})"
+                    f"[{m['cve_id']}](items/{m['cve_id']}.md) ({_mt(m['total'])})"
                     for m in g["members"]
                 )
+                total = f"{g['total_label']}/{mmax}" if mmax else g["total_label"]
+                # group_summary reads each member's `mx`; attach to throwaway copies so
+                # the assessment dicts (also dumped to assessments.json) stay untouched.
+                summary = group_summary(
+                    [{**m, "mx": facts.get(m["cve_id"])} for m in g["members"]])
+                dim_scores = " / ".join(str(summary["dims"][d]) for d in DIMENSION_NAMES)
+                scale = f" (of {max(1, int(mmax or 30) // 6)})"
                 lines.append(
                     f"| {g['tier']} | multiple: {links} | {_cell(g['title'])} | "
-                    f"{g['total_label']} | varies | {_cell(g['change_label'])} | {g['flags']} |"
+                    f"{total} | {dim_scores}{scale} |{_matrix_summary_cells(summary)} "
+                    f"{_cell(g['change_label'])} | {g['flags']} |"
                 )
     else:
         lines.append("No CVE items in the collection window.")
@@ -1350,14 +1436,20 @@ def non_cve_json(non_cve: list[dict[str, Any]]) -> dict[str, Any]:
 def write_reports(
     assessments: list[dict[str, Any]], rubric: dict[str, Any], out_dir: str | Path,
     non_cve: list[dict[str, Any]] | None = None,
+    facts: dict[str, dict[str, Any]] | None = None,
 ) -> Path:
+    """`facts` is the per-CVE matrix columns (from cvematrix.row_facts), keyed by CVE id;
+    omit it (or pass {}) to write the report without those columns."""
+    facts = facts or {}
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S")
     run_dir = Path(out_dir) / stamp
     (run_dir / "items").mkdir(parents=True, exist_ok=True)
     ordered = sort_assessments(assessments, rubric)
     for a in ordered:
-        (run_dir / "items" / f"{a['cve_id']}.md").write_text(render_item(a), encoding="utf-8")
-    (run_dir / "index.md").write_text(render_index(ordered, stamp, non_cve), encoding="utf-8")
+        (run_dir / "items" / f"{a['cve_id']}.md").write_text(
+            render_item(a, facts.get(a["cve_id"])), encoding="utf-8")
+    (run_dir / "index.md").write_text(
+        render_index(ordered, stamp, non_cve, facts), encoding="utf-8")
     # assessments.json is now an object: CVE assessments under cve_items (the old
     # bare array), non-CVE items and audit alongside. Nothing read the old array.
     payload = {"generated": stamp, "cve_items": ordered, **non_cve_json(non_cve or [])}

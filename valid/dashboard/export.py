@@ -23,9 +23,10 @@ from markupsafe import Markup
 from .. import db
 from ..pipeline import DIMENSION_NAMES
 from ..report import load_many_cves, tier_sort_key
-from .cvematrix import (DIMENSION_ABBR, DIMENSION_BLURB, DIMENSION_BLURB_V1, build_matrix,
-                        nvd_description, plain_rule, plain_tier_evidence, popover_evidence,
-                        version_cvss, _as_dict, _nvd_obj)
+from ..cvematrix import (  # noqa: F401 - row_facts/group_summary/VARIES re-exported
+    DIMENSION_ABBR, DIMENSION_BLURB, DIMENSION_BLURB_V1, VARIES, build_matrix,
+    group_summary, nvd_description, plain_rule, plain_tier_evidence, popover_evidence,
+    row_facts, version_cvss, _as_dict, _nvd_obj)
 from .health import parse_ts
 from .view import eei_display, safe_href
 
@@ -114,65 +115,6 @@ def build_window_data(
     the order given (the Review or Today page's own order, already sorted by the caller).
     Tenable VPR is off by default, so the daily export never pulls it."""
     return _matrix_payload(conn, cve_ids, include_vpr=include_vpr)
-
-
-def row_facts(conn: sqlite3.Connection, cve_ids: Any) -> dict[str, dict[str, Any]]:
-    """Matrix-style display fields for an explicit set of CVE ids from the main
-    database, keyed by CVE id: the six-dimension-independent columns the CVE Matrix
-    proved out (remote code execution verdict, remotely-exploitable, CVSS v3.1/v4.0
-    base scores, a KEV flag, EPSS). Used by the live daily lists so they show the same
-    columns without the cohort table and without Tenable VPR (deliberately excluded
-    here). Everything is derived from records the daily runs already store, so no
-    scoring or pipeline change is involved. The CVE-id list is bound via json_each, so
-    the query is one statement regardless of how many CVEs the window holds."""
-    ids = [c for c in dict.fromkeys(cve_ids) if c]  # dedupe, drop blanks, keep order
-    if not ids:
-        return {}
-    param = json.dumps(ids)
-    in_ids = "IN (SELECT value FROM json_each(?))"
-    kev = {r["cve_id"]: dict(r) for r in conn.execute(
-        f"SELECT cve_id, vendor_project, product, vulnerability_name, short_description "
-        f"FROM kev WHERE cve_id {in_ids}", (param,))} if db.has_table(conn, "kev") else {}
-    msrc = {r["cve_id"]: dict(r) for r in conn.execute(
-        f"SELECT cve_id, impact FROM msrc WHERE cve_id {in_ids}", (param,))} \
-        if db.has_table(conn, "msrc") else {}
-    epss = {r["cve_id"]: r["epss"] for r in conn.execute(
-        f"SELECT cve_id, epss FROM epss WHERE cve_id {in_ids}", (param,))} \
-        if db.has_table(conn, "epss") else {}
-    nvd = {r["cve_id"]: (r["raw_json"], bool(r["found"])) for r in conn.execute(
-        f"SELECT cve_id, found, raw_json FROM nvd WHERE cve_id {in_ids}", (param,))} \
-        if db.has_table(conn, "nvd") else {}
-    vuln = {r["cve_id"]: r["raw_json"] for r in conn.execute(
-        f"SELECT cve_id, raw_json FROM vulnrichment WHERE cve_id {in_ids} AND found = 1",
-        (param,))} if db.has_table(conn, "vulnrichment") else {}
-    rows = build_matrix(ids, assessments={}, kev=kev, msrc=msrc, epss=epss, nvd=nvd,
-                        vuln=vuln, vpr={})
-    keep = ("rce", "remote", "cvss_v31", "cvss_v40", "kev", "epss")
-    return {r["cve_id"]: {k: r[k] for k in keep} for r in rows}
-
-
-#: Shown in a merged same-title row when its CVEs do not share one value for a column.
-VARIES = "varies"
-
-
-def group_summary(members: list[dict[str, Any]]) -> dict[str, Any]:
-    """For a merged (same-title) daily group, the value to show in each column: the
-    shared value when every member agrees, else `VARIES`. Per-CVE values and the
-    why-popovers live on the members themselves; this is only the folded summary row.
-    Each member must already carry its `mx` facts (from `row_facts`)."""
-    def common(vals: list[Any]) -> Any:
-        first = vals[0]
-        return first if all(v == first for v in vals) else VARIES
-    dims: dict[str, Any] = {}
-    for dim in DIMENSION_NAMES:
-        scores = [next((d.get("score") for d in (m.get("dimensions") or [])
-                        if d.get("dimension") == dim), None) for m in members]
-        dims[dim] = common(scores)
-    mx = [m.get("mx") or {} for m in members]
-    out: dict[str, Any] = {"dims": dims}
-    for k in ("rce", "remote", "cvss_v31", "cvss_v40", "kev", "epss"):
-        out[k] = common([m.get(k) for m in mx])
-    return out
 
 
 def _one_record(cve_id: str, nvd_row: Any, vuln_row: Any, epss_row: Any,

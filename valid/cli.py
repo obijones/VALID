@@ -38,6 +38,7 @@ from .pipeline import (
     run_enrichment, run_scoring,
 )
 from .alert import run_alert_stage
+from .cvematrix import row_facts
 from .report import assemble_day, sort_assessments, write_reports
 from .triage_extract import triage_stage
 
@@ -443,7 +444,16 @@ def main(argv: list[str] | None = None) -> int:
         if not assessments and not non_cve:
             print("Nothing to report. Run collect, enrich and score first.")
         else:
-            out = write_reports(assessments, cfg.rubric, args.out, non_cve)
+            # The matrix columns (KEV, EPSS, CVSS 3.1/4.0, RCE, remotely exploitable),
+            # derived read-only from the current records. Best-effort: a failure here must
+            # not cost the report or the alert stage after it, so the report still writes.
+            try:
+                facts = row_facts(conn, [a["cve_id"] for a in assessments])
+            except Exception as exc:  # noqa: BLE001 - report must still write
+                logging.getLogger("valid.cli").warning("Matrix columns skipped: %s", exc)
+                print(f"Matrix columns skipped: {exc}", file=sys.stderr)
+                facts = {}
+            out = write_reports(assessments, cfg.rubric, args.out, non_cve, facts)
             print(f"Report: {out / 'index.md'}")
         tracker.counts(planned=len(assessments) + len(non_cve),
                        done=len(assessments) + len(non_cve),
