@@ -417,3 +417,24 @@ name to `VALID_SOURCE_TYPES` in `config.py`.
   CVSS vector for these when it has one, though its coverage is partial.
 - Some news sites block automated full-text fetches. When that happens the
   RSS summary is used, which may leave out CVE IDs that are only in the body.
+
+## Changelog
+
+### 2027-01-01
+
+Brought the CVE Matrix reference columns into the daily runs (pull requests #88,
+#89, #90). The columns are derived read-only from data the pipeline already
+stores: CISA Known Exploited Vulnerabilities (KEV) status, Exploit Prediction
+Scoring System (EPSS) probability, Common Vulnerability Scoring System (CVSS) 3.1
+and 4.0 base scores, a remote code execution (RCE) verdict read from the CVE
+text, and a remotely-exploitable verdict read from the CVSS attack vector. The
+Tenable Vulnerability Priority Rating (VPR) is deliberately not included.
+
+- Daily dashboard lists (Review and Today) show the columns plus a
+  plain-language scoring why-popover (#88).
+- A self-contained, single-file HTML export of the daily lists (#89).
+- The Markdown report carries the same columns on its index table and on each
+  per-CVE item page (#90).
+
+The columns are display only: no change to scoring, tiering, alerting, the
+briefing, or the run schedule.
