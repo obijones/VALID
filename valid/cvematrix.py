@@ -1,7 +1,13 @@
-"""Pure logic for the ad-hoc CVE Matrix tab: pull both CVSS base scores from the
-stored NVD and CISA Vulnrichment records, classify remote code execution (RCE) from a
-CVE's text, and assemble one display row per cohort CVE. No FastAPI, SQLite, or
-network here, so it unit-tests against synthetic records.
+"""Matrix-row logic shared by the dashboard, the exports and the Markdown report. The
+core (CVSS extraction, RCE classification, build_matrix) is pure: given stored NVD and
+CISA Vulnrichment records it assembles one display row per CVE, with no FastAPI or
+network, so it unit-tests against synthetic records. `row_facts` is the one thin
+database adapter: it reads the per-CVE tables (read-only) and runs them through
+build_matrix, so every surface derives the same columns the same way. Lives outside the
+dashboard package so the pipeline (report.py) can use it without the web extra.
+
+Pull both CVSS base scores from the stored NVD and CISA Vulnrichment records, classify
+remote code execution (RCE) from a CVE's text, and assemble one display row per CVE.
 
 CVSS selection matches the scoring pipeline: within a version, prefer NVD's own
 "Primary" score, and when NVD carries no score for a version, fall back to
@@ -17,11 +23,13 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from typing import Any
 
-from ..cvss import Cvss, parse_vector
-from ..pipeline import DIMENSION_NAMES
-from ..rce import classify_rce  # shared RCE classifier (also used by the scorer)
+from . import db
+from .cvss import Cvss, parse_vector
+from .pipeline import DIMENSION_NAMES
+from .rce import classify_rce  # shared RCE classifier (also used by the scorer)
 
 # Short column headers for the six CARVER dimensions, in scoring order.
 DIMENSION_ABBR = {
@@ -452,3 +460,63 @@ def build_matrix(cohort_ids: list[str], *, assessments: dict[str, dict],
             epss=epss.get(cve), nvd_raw=raw, nvd_found=found, vuln_raw=vuln.get(cve),
             vpr=vscore, vpr_approx=vapprox))
     return rows
+
+
+def row_facts(conn: sqlite3.Connection, cve_ids: Any) -> dict[str, dict[str, Any]]:
+    """Matrix-style display fields for an explicit set of CVE ids from the main
+    database, keyed by CVE id: the six-dimension-independent columns the CVE Matrix
+    proved out (remote code execution verdict, remotely-exploitable, CVSS v3.1/v4.0
+    base scores, a KEV flag, EPSS). Used by the live daily lists and the Markdown report
+    so they show the same columns without the cohort table and without Tenable VPR
+    (deliberately excluded here). Everything is derived from records the daily runs
+    already store, so no scoring or pipeline change is involved. The CVE-id list is bound
+    via json_each, so the query is one statement regardless of how many CVEs are asked
+    for. The one database-reading helper in this module; the rest is pure."""
+    ids = [c for c in dict.fromkeys(cve_ids) if c]  # dedupe, drop blanks, keep order
+    if not ids:
+        return {}
+    param = json.dumps(ids)
+    in_ids = "IN (SELECT value FROM json_each(?))"
+    kev = {r["cve_id"]: dict(r) for r in conn.execute(
+        f"SELECT cve_id, vendor_project, product, vulnerability_name, short_description "
+        f"FROM kev WHERE cve_id {in_ids}", (param,))} if db.has_table(conn, "kev") else {}
+    msrc = {r["cve_id"]: dict(r) for r in conn.execute(
+        f"SELECT cve_id, impact FROM msrc WHERE cve_id {in_ids}", (param,))} \
+        if db.has_table(conn, "msrc") else {}
+    epss = {r["cve_id"]: r["epss"] for r in conn.execute(
+        f"SELECT cve_id, epss FROM epss WHERE cve_id {in_ids}", (param,))} \
+        if db.has_table(conn, "epss") else {}
+    nvd = {r["cve_id"]: (r["raw_json"], bool(r["found"])) for r in conn.execute(
+        f"SELECT cve_id, found, raw_json FROM nvd WHERE cve_id {in_ids}", (param,))} \
+        if db.has_table(conn, "nvd") else {}
+    vuln = {r["cve_id"]: r["raw_json"] for r in conn.execute(
+        f"SELECT cve_id, raw_json FROM vulnrichment WHERE cve_id {in_ids} AND found = 1",
+        (param,))} if db.has_table(conn, "vulnrichment") else {}
+    rows = build_matrix(ids, assessments={}, kev=kev, msrc=msrc, epss=epss, nvd=nvd,
+                        vuln=vuln, vpr={})
+    keep = ("rce", "remote", "cvss_v31", "cvss_v40", "kev", "epss")
+    return {r["cve_id"]: {k: r[k] for k in keep} for r in rows}
+
+
+#: Shown in a merged same-title row when its CVEs do not share one value for a column.
+VARIES = "varies"
+
+
+def group_summary(members: list[dict[str, Any]]) -> dict[str, Any]:
+    """For a merged (same-title) group, the value to show in each column: the shared
+    value when every member agrees, else `VARIES`. Per-CVE values live on the members
+    themselves; this is only the folded summary row. Each member must already carry its
+    `mx` facts (from `row_facts`)."""
+    def common(vals: list[Any]) -> Any:
+        first = vals[0]
+        return first if all(v == first for v in vals) else VARIES
+    dims: dict[str, Any] = {}
+    for dim in DIMENSION_NAMES:
+        scores = [next((d.get("score") for d in (m.get("dimensions") or [])
+                        if d.get("dimension") == dim), None) for m in members]
+        dims[dim] = common(scores)
+    mx = [m.get("mx") or {} for m in members]
+    out: dict[str, Any] = {"dims": dims}
+    for k in ("rce", "remote", "cvss_v31", "cvss_v40", "kev", "epss"):
+        out[k] = common([m.get(k) for m in mx])
+    return out

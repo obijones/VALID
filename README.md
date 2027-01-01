@@ -124,7 +124,11 @@ collect -> enrich -> score -> follow -> claims -> triage -> cluster -> eei -> re
   `ANTHROPIC_API_KEY_VALID` set. With no key, the stage skips and the rest of the
   run still completes.
 - **report**: `reports/<timestamp>/index.md` (sorted by tier, then total),
-  one Markdown file per CVE, and `assessments.json`. That JSON is an object:
+  one Markdown file per CVE, and `assessments.json`. The index table shows the same
+  reference columns as the dashboard, derived read-only from the current records:
+  CISA KEV, EPSS, CVSS 3.1 and 4.0 base scores, a remote code execution (RCE) verdict,
+  and whether the CVE is remotely exploitable (the Tenable Vulnerability Priority
+  Rating (VPR) is not included). That JSON is an object:
   `cve_items` (the CARVER assessments, sorted as in the index), `non_cve_items`
   (the role-scored and threat-landscape non-CVE items, each with its category,
   rationale, role score and basis, facts, and source links, in the page's order,

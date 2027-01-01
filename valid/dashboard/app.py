@@ -43,7 +43,7 @@ from ..report import (
 )
 from .health import Thresholds, classify_source, parse_ts
 from . import export as export_mod
-from .cvematrix import DIMENSION_ABBR
+from ..cvematrix import DIMENSION_ABBR
 from .ondemand import read_request_mtime, request_state, write_request
 from .stats import build_runs_view
 from .today import active_stage, build_today_view, run_is_alive, run_state, RUN_LABELS

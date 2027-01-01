@@ -10,7 +10,7 @@ import json
 import pytest
 
 from valid import db
-from valid.dashboard.cvematrix import (
+from valid.cvematrix import (
     build_matrix, build_row, classify_rce, nvd_description, plain_rule,
     plain_tier_evidence, popover_evidence, remotely_exploitable, version_cvss)
 
